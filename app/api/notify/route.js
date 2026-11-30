@@ -256,7 +256,7 @@ export async function POST(req) {
       if (!cl?.email) return Response.json({ skipped: "sin_email" });
       const last = cl.deposit_email_last_at ? Date.parse(cl.deposit_email_last_at) : 0;
       if (!force && Date.now() - last < 60 * 60 * 1000) return Response.json({ skipped: "agrupado", last_at: cl.deposit_email_last_at });
-      const pk = await sb(`/rest/v1/operation_packages?client_id=eq.${client_id}&operation_id=is.null&select=id,national_tracking,origin`);
+      const pk = await sb(`/rest/v1/operation_packages?client_id=eq.${client_id}&operation_id=is.null&reenviado_at=is.null&select=id,national_tracking,origin`);
       const n = Array.isArray(pk) ? pk.length : 1;
       const origen = (Array.isArray(pk) && pk.find((x) => x.id === package_id)?.origin) || "China";
       const NAVY = "#152D54", AC = "#3B7DD8";

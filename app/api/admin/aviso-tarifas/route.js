@@ -29,7 +29,7 @@ async function esAdmin(req) {
 async function destinatarios() {
   const [ops, pks, cls, log] = await Promise.all([
     sb(`/operations?select=client_id&client_id=not.is.null`),
-    sb(`/operation_packages?select=client_id&operation_id=is.null&client_id=not.is.null`),
+    sb(`/operation_packages?select=client_id&operation_id=is.null&reenviado_at=is.null&client_id=not.is.null`),
     sb(`/clients?select=id,client_code,first_name,last_name,email,tax_condition`),
     sb(`/email_log?select=client_id&trigger=eq.${TARIFAS_TRIGGER}&ok=eq.true`),
   ]);

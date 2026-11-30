@@ -47,8 +47,9 @@ export async function POST(req) {
   if (body.client_id && (isAdmin || body.client_id === ownClientId)) clientId = body.client_id;
   if (!clientId) return Response.json({ error: "sin_cliente" }, { status: 403 });
 
-  // Los bultos tienen que ser del cliente y estar sin operación.
-  const pk = await svc(`/rest/v1/operation_packages?id=in.(${ids.join(",")})&client_id=eq.${clientId}&operation_id=is.null&select=id,origin,registered_by_agent_id,created_at&order=created_at.asc`);
+  // Los bultos tienen que ser del cliente, estar sin operación y seguir en el depósito: uno que ya se
+  // reenvió a otro depósito (reenviado_at) no está más ahí y no puede entrar en una importación (30/11/2026).
+  const pk = await svc(`/rest/v1/operation_packages?id=in.(${ids.join(",")})&client_id=eq.${clientId}&operation_id=is.null&reenviado_at=is.null&select=id,origin,registered_by_agent_id,created_at&order=created_at.asc`);
   const pkgs = Array.isArray(pk.data) ? pk.data : [];
   if (pkgs.length !== ids.length) return Response.json({ error: "bultos_invalidos", encontrados: pkgs.length }, { status: 409 });
 

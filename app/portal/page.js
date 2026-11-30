@@ -3294,7 +3294,7 @@ function Dashboard({profile,client,user,token,onLogout,onRestartTutorial}){
     if(Array.isArray(mCache))setMCargo(mCache);else setMCargoLoading(true);
     const mCargoP=ensureFreshToken(token).then(tk=>fetch(`/api/portal/maritime-cargo?client_id=${cId}`,{headers:{Authorization:`Bearer ${tk}`}})).then(r=>r.ok?r.json():null).then(d=>Array.isArray(d?.cargo)?d.cargo:null).catch(()=>null);
     mCargoP.then(c=>{setMCargoLoading(false);if(!c)return;setMCargo(c);try{localStorage.setItem(mKey,JSON.stringify(c));}catch{}});
-    dq("operation_packages",{token,filters:`?client_id=eq.${cId}&operation_id=is.null&select=*&order=created_at.asc`}).then(d=>setDepPkgs(Array.isArray(d)?d:[])).catch(()=>setDepPkgs([]));
+    dq("operation_packages",{token,filters:`?client_id=eq.${cId}&operation_id=is.null&reenviado_at=is.null&select=*&order=created_at.asc`}).then(d=>setDepPkgs(Array.isArray(d)?d:[])).catch(()=>setDepPkgs([]));
     // Vuelo de cada op aérea (05/11/2026): define si el cliente la ve en tránsito o en documentación.
     ensureFreshToken(token).then(tk=>fetch(`/api/portal/vuelos?client_id=${cId}`,{headers:{Authorization:`Bearer ${tk}`}})).then(r=>r.ok?r.json():null).then(d=>{if(d&&d.vuelos)setVuelosByOp(d.vuelos);}).catch(()=>{});
     const [r,it,pm,cp,tv,ccm]=await Promise.all([
