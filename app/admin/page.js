@@ -2,7 +2,7 @@
 import { fetchDolar, blueCrudo } from "../../lib/dolar";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { createPortal } from "react-dom";
-import { calcOpBudget, applyAntidumpingFloor, costoPuestoEnArgentina, MAX_ITEMS_FACTURA, recargoItems, tasaODefault, TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, minKgAereoDe, bateriaUsdKg, sobrepesoUsdPieza, tarifaAplica, tablaDesaduanaje, esPkBd, SVC_PK_BD, TARIFA_PK_BD, costoMaritimoBUsa, SVC_COSTO_DHL, costoAereoDhl, seguroCarga } from "../../lib/calc";
+import { calcOpBudget, applyAntidumpingFloor, costoPuestoEnArgentina, MAX_ITEMS_FACTURA, recargoItems, tasaODefault, TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, minKgAereoDe, bateriaUsdKg, sobrepesoUsdPieza, tarifaAplica, tablaDesaduanaje, esPkBd, SVC_PK_BD, TARIFA_PK_BD, costoMaritimoBUsa, SVC_COSTO_DHL, costoAereoDhl, seguroCarga, franquiciaDe, baseConFranquicia, FRANQUICIA_COURIER_USD } from "../../lib/calc";
 import { parseDsiTokens, asignarDsi } from "../../lib/dsi.js";
 import { printRecibosEntrega, printRemitos, fusionarDocs } from "../../lib/print-entregas";
 import { TIPOS_LEGAJO, llevaLegajo, listarLegajo, legajoCompleto, nombresFaltan, urlFirmada, subirLegajo, quitarLegajo, marcarSinFactura, analizarDocumento, emparejarDocumento, destinosLegajo, docEsAdjunto } from "../../lib/legajo";
@@ -1477,7 +1477,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         // abren el editor con una op parcial. Sin invoice_items_count el recargo por ítems se cobraba sobre
         // los productos de la op y no sobre los renglones de la factura (AC-0245, 19/11/2026: +USD 20
         // después de que el cliente ya había pagado); sin created_at se usaban las tarifas de hoy.
-        dq("operations",{token,filters:`?id=eq.${op.id}&select=delivery_confirmed_at,payment_split,channel,origin,has_phones,has_battery,shipping_to_door,shipping_cost,status,budget_mode,service_type,despacho_die_usd,despacho_estadistica_usd,despacho_desaduanaje_usd,despacho_iva_usd,ri_argencargo_collects_taxes,budget_tax_detail,budget_taxes,budget_total,created_at,invoice_items_count,merchandise_value_usd,delivery_cost_usd`}),
+        dq("operations",{token,filters:`?id=eq.${op.id}&select=delivery_confirmed_at,payment_split,channel,origin,has_phones,has_battery,shipping_to_door,shipping_cost,status,budget_mode,service_type,despacho_die_usd,despacho_estadistica_usd,despacho_desaduanaje_usd,despacho_iva_usd,ri_argencargo_collects_taxes,franquicia_usd,budget_tax_detail,budget_taxes,budget_total,created_at,invoice_items_count,merchandise_value_usd,delivery_cost_usd`}),
         dq("flight_invoice_items",{token,filters:`?operation_id=eq.${op.id}&select=quantity,unit_price_declared_usd`}),
         dq("calc_config",{token,filters:"?select=key,value"})
       ]);
@@ -2323,7 +2323,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         const dr=(it.import_duty_rate==null||it.import_duty_rate==="")?0:Number(it.import_duty_rate)/100;
         const te=(it.statistics_rate==null||it.statistics_rate==="")?0:Number(it.statistics_rate)/100;
         const ivaR=(it.iva_rate==null||it.iva_rate==="")?0.21:Number(it.iva_rate)/100;
-        const die=iCif*dr;const tasa=iCif*te;const bi=iCif+die+tasa;const iva=bi*ivaR;
+        const iBase=baseConFranquicia(iCif,pct,franquiciaDe(op),taxFobLocal);
+        const die=iBase*dr;const tasa=iBase*te;const bi=iCif+die+tasa;const iva=bi*ivaR;
         let t=die+tasa+iva;
         taxAuto.die+=die;taxAuto.te+=tasa;taxAuto.iva+=iva;
         if(isMaritimo){
@@ -2559,6 +2560,10 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           const setDir=async(v)=>{if(saving||v===dir)return;setSaving(true);const body={ri_entrega_directa:v};if(!v&&op.delivery_completed_at&&!op.delivery_confirmed_at&&!op.is_collected)body.delivery_completed_at=null;await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body});setOp(p=>({...p,...body}));flash(v?"Entrega directa del courier en el domicilio del cliente":"La carga viene a la oficina: flujo de retiro normal");setSaving(false);};
           const setBat=async()=>{const v=!op.has_battery;setSaving(true);await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body:{has_battery:v}});setOp(p=>({...p,has_battery:v}));if(!isManual)await autoSyncBudget(true);flash(v?`Recargo por baterías activado (USD ${bateriaUsdKg(opClient?.tax_condition==="responsable_inscripto",op.created_at?Date.parse(op.created_at):Date.now())}/kg)`:"Recargo por baterías quitado");setSaving(false);};
           const usdKg=bateriaUsdKg(opClient?.tax_condition==="responsable_inscripto",op.created_at?Date.parse(op.created_at):Date.now());
+          // Franquicia del régimen courier para uso personal (30/11/2026): los primeros USD 400 de FOB no pagan
+          // derechos ni estadística. Baja el presupuesto, así que el recálculo va forzado (no es "solo subir").
+          const franqOn=Number(op.franquicia_usd||0)>0;
+          const setFranq=async()=>{const v=franqOn?null:FRANQUICIA_COURIER_USD;setSaving(true);await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body:{franquicia_usd:v}});setOp(p=>({...p,franquicia_usd:v}));if(!isManual)await autoSyncBudget(true);flash(v?`Franquicia de USD ${v} aplicada: esa parte paga solo IVA`:"Franquicia quitada");setSaving(false);};
           // Tres ajustes en una fila (22/10/2026): Impuestos Cliente/Argencargo · Entrega Domicilio/Oficina · Baterías Sí/No.
           const seg=(t,val,opts,fn)=><div style={{flex:"1 1 200px",minWidth:0,padding:"10px 12px",borderRadius:12,background:"rgba(0,0,0,0.18)",border:"1px solid rgba(255,255,255,0.07)"}}>
             <p style={{margin:"0 0 7px",fontSize:10.5,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:"rgba(255,255,255,0.42)"}}>{t}</p>
@@ -2568,6 +2573,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
             {isRI&&seg("Impuestos",cobra?"ac":"cli",[["cli","Cliente","#60a5fa"],["ac","Argencargo","#E8D098"]],()=>setCobra())}
             {seg("Entrega",dir,[[true,"Domicilio","#60a5fa"],[false,"Oficina","#E8D098"]],(v)=>setDir(v))}
             {seg(`Baterías${op.has_battery?` · USD ${usdKg}/kg`:""}`,!!op.has_battery,[[true,"Sí","#fb923c"],[false,"No","#cbd5e1"]],()=>setBat())}
+            {seg(`Franquicia${franqOn?` · USD ${Number(op.franquicia_usd)}`:""}`,franqOn,[[true,"Sí","#4ade80"],[false,"No","#cbd5e1"]],()=>setFranq())}
           </div>;
         })()}
         {/* Aéreo A sin productos: el presupuesto que se ve acá es un cálculo en vivo (flete + seguro)
@@ -12629,7 +12635,8 @@ function AgentsPanel({token}){
         const dr=(it.import_duty_rate==null||it.import_duty_rate==="")?0:Number(it.import_duty_rate)/100;
         const te=(it.statistics_rate==null||it.statistics_rate==="")?0:Number(it.statistics_rate)/100;
         const ivaR=(it.iva_rate==null||it.iva_rate==="")?0.21:Number(it.iva_rate)/100;
-        const die=iCif*dr,tasa=iCif*te,bi=iCif+die+tasa;derechos+=die;tasaE+=tasa;iva+=bi*ivaR;
+        const iBase=baseConFranquicia(iCif,pct,franquiciaDe(o),taxFob);
+        const die=iBase*dr,tasa=iBase*te,bi=iCif+die+tasa;derechos+=die;tasaE+=tasa;iva+=bi*ivaR;
       });
       const taxCif=taxFob!==totFob?taxFob+certFl+(taxFob+certFl)*0.01:cif;
       const desembolso=o.budget_tax_detail?.desembolso_manual?Number(o.budget_tax_detail.desembolso||0):getDes(taxCif);const ivaDesembolso=desembolso*0.21;

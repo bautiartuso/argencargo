@@ -4,6 +4,7 @@
 import { fetchDolar } from "../../../../lib/dolar";
 import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta } from "../../../../lib/retiro-lugar";
 import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
+import { franquiciaDe, baseConFranquicia } from "../../../../lib/calc";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
@@ -260,6 +261,7 @@ export async function GET(req, { params }) {
       const r2 = (v) => Math.round(v * 100) / 100;
       const pct1 = (v) => String(r2(v)).replace(".", ",");
       let suma = 0, desembTot = 0;
+      const franq = franquiciaDe(op);
       const productos = items.map((it) => {
         const fob = Number(it.unit_price_usd) * Number(it.quantity || 1);
         const pct = fob / totFob;
@@ -267,10 +269,13 @@ export async function GET(req, { params }) {
         const dr = (it.import_duty_rate == null || it.import_duty_rate === "") ? 0 : Number(it.import_duty_rate) / 100;
         const te = (it.statistics_rate == null || it.statistics_rate === "") ? 0 : Number(it.statistics_rate) / 100;
         const ivaR = (it.iva_rate == null || it.iva_rate === "") ? 0.21 : Number(it.iva_rate) / 100;
-        const die = iCif * dr, tasa = iCif * te, bi = iCif + die + tasa, iva = bi * ivaR;
+        // Franquicia courier: esa parte del FOB no paga derechos ni estadística (el IVA va sobre todo).
+        const iBase = baseConFranquicia(iCif, pct, franq, totFob);
+        const die = iBase * dr, tasa = iBase * te, bi = iCif + die + tasa, iva = bi * ivaR;
         const rows = [];
-        if (die > 0.005) rows.push([`Derechos importación (${pct1(dr * 100)}%)`, r2(die)]);
-        if (tasa > 0.005) rows.push([`Tasa estadística (${pct1(te * 100)}%)`, r2(tasa)]);
+        const fq = franq > 0 ? ` sobre el excedente de USD ${pct1(Math.min(franq, totFob))}` : "";
+        if (die > 0.005) rows.push([`Derechos importación (${pct1(dr * 100)}%${fq})`, r2(die)]);
+        if (tasa > 0.005) rows.push([`Tasa estadística (${pct1(te * 100)}%${fq})`, r2(tasa)]);
         if (iva > 0.005) rows.push([`IVA de Importación (${pct1(ivaR * 100)}%)`, r2(iva)]);
         suma += die + tasa + iva;
         // Desaduanaje cargado a mano en el presupuesto (budget_tax_detail.desembolso_manual) pisa la tabla.

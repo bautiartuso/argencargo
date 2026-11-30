@@ -1183,6 +1183,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null}){
           <span style={{...cel,fontWeight:700,color:"#fff"}}>{usd(Number(x.derechos||0)+Number(x.tasaE||0)+Number(x.iva||0))}</span>
         </div>)}
         {td.confirmado&&<p style={{margin:"8px 0 0",fontSize:11,color:"#4ade80"}}>✓ {t("imp.confirmedNote")}</p>}
+        {!td.confirmado&&Number(td.franquicia||0)>0&&<p style={{margin:"8px 0 0",fontSize:11,color:"#4ade80"}}>✓ {t("imp.franchiseNote").replace("{n}",usd(td.franquicia))}</p>}
         {des>0.005&&pie(t("op.customsClearance"),des)}
         {ivaDes>0.005&&pie(pctIvaDes!=null?`${t("op.customsClearanceIva")} (${String(pctIvaDes).replace(".",",")}%)`:t("op.customsClearanceIva"),ivaDes)}
         {otros>0.005&&pie(t("op.otherTaxes"),otros)}
