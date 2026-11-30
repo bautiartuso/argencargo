@@ -302,9 +302,11 @@ export async function POST(req) {
       const asunto = asuntoVarias(guias);
       const texto = String(b.texto || "").trim() || textoVarias(((await leerPlantillas())[claveCarrier(fl[0].international_carrier)] || {}).texto, guias);
       const cc = String(b.cc || "").trim();
+      // espera_desde = ahora: al volver a pedir por el mismo hilo, la respuesta vieja del courier no cuenta
+      // como respuesta de este pedido (FL-0199, 30/11/2026: figuraba "respondió" con un mail anterior).
       const mime = armarMime({ de: cfg.email, para, cc: cc || undefined, asunto, texto });
       const enviado = await gm("/messages/send", { method: "POST", body: JSON.stringify({ raw: b64url(Buffer.from(mime, "utf8")) }) });
-      const ins = await sb(`/rest/v1/dsi_pedidos`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(fl.map((f) => ({ flight_id: f.id, guia: f.international_tracking, carrier: f.international_carrier, para, cc: cc || null, asunto, gmail_id: enviado.id || null, gmail_hilo: enviado.threadId || null, enviado_por: uid }))) });
+      const ins = await sb(`/rest/v1/dsi_pedidos`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(fl.map((f) => ({ flight_id: f.id, guia: f.international_tracking, carrier: f.international_carrier, para, cc: cc || null, asunto, gmail_id: enviado.id || null, gmail_hilo: enviado.threadId || null, enviado_por: uid, espera_desde: new Date().toISOString() }))) });
       // Lo que se mandó queda como plantilla de ese courier (la guía vuelve a {guia}); con varias guías
       // solo se guardan los destinatarios, el texto en plural no sirve de plantilla.
       const pls = await leerPlantillas();
