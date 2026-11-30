@@ -18294,6 +18294,10 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   // Cotización armada desde un chat (27/11/2026): el botón "Generar cotización" de la extensión de
   // WhatsApp Web abre /admin#cotizar=<ficha>; acá se lee el chat (/api/crm/cotizar) y se cargan cliente,
   // régimen, origen, marca, batería, productos y bultos. Queda todo a la vista para revisar y corregir.
+  // Qué adjuntos del chat entraron en la lectura y cuáles no (el aviso de los que no va en rojo).
+  const cuantos=(n,uno,varios)=>n===1?`1 ${uno}`:`${n} ${varios}`;
+  const leidoChat=(a)=>{const l=[];if(a?.fotos)l.push(cuantos(a.fotos,"foto","fotos"));if(a?.documentos)l.push(cuantos(a.documentos,"archivo","archivos"));return l.length?` · ${l.join(" y ")}`:"";};
+  const sinLeerChat=(a)=>{const l=[];if(a?.fotos_sin_leer)l.push(cuantos(a.fotos_sin_leer,"foto","fotos"));if(a?.documentos_sin_leer)l.push(cuantos(a.documentos_sin_leer,"archivo","archivos"));return l.length?`En el chat hay ${l.join(" y ")} que no pude leer. Revisá el chat antes de generar.`:"";};
   const [delChat,setDelChat]=useState(null); // null | {leyendo:true} | {falta:[],mensajes:n} | {error}
   const chatHecho=useRef(null);
   // Lo que devolvió la lectura del chat. Si el cliente pidió varias alternativas ("Opción 1 / 2 / 3")
@@ -18315,7 +18319,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     if(prods.length){setProducts(prods);firmaMarcas.current=prods.map(x=>String(x.description||"").trim().toLowerCase()).filter(Boolean);}
     if(bultos.length){setPkgs(bultos);proxPkId.current=bultos.length;}
     setAutoCalc(true);
-    setDelChat({falta:Array.isArray(d.falta)?d.falta:[],mensajes:d.mensajes||0,vacio:!prods.length,opciones:d.opciones.length>1?d.opciones.map(o=>o.nombre):null,sel:k});
+    setDelChat({falta:Array.isArray(d.falta)?d.falta:[],mensajes:d.mensajes||0,vacio:!prods.length,opciones:d.opciones.length>1?d.opciones.map(o=>o.nombre):null,sel:k,adjuntos:d.adjuntos||null});
     // NCM de cada producto, como hace "Clasificar todos" (lo ya clasificado en otra opción no se vuelve a pedir).
     const descs=[...new Set(prods.filter(x=>x.classifying).map(x=>x.description.trim()).filter(Boolean))];
     await Promise.all(descs.map(async(desc)=>{let ncm=null;try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({description:desc})});const n=await r.json();if(n?.ncm_code)ncm={ncm_code:n.ncm_code,ncm_description:n.ncm_description||desc,import_duty_rate:n.import_duty_rate??35,statistics_rate:n.statistics_rate??3,iva_rate:n.iva_rate??21,intervention:n.intervention||null,antidumping:n.antidumping||null};}catch{}
@@ -18706,7 +18710,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   return <div className="qc">
     <style>{css}</style>
     {delChat&&<div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:14,padding:"12px 16px",borderRadius:12,border:`1px solid ${delChat.error?"rgba(248,113,113,0.45)":"rgba(140,200,245,0.4)"}`,background:delChat.error?"rgba(248,113,113,0.08)":"rgba(140,200,245,0.08)",fontSize:13,color:"#fff"}}>
-      <span style={{flex:1,minWidth:200,lineHeight:1.5}}>{delChat.leyendo?"Leyendo el chat…":delChat.error?delChat.error:delChat.vacio?<>En el chat no encontré mercadería para cotizar.{delChat.falta?.length?` ${delChat.falta.join(" · ")}`:""}</>:<><b>Armada con el chat</b> ({delChat.mensajes} mensajes).{delChat.opciones?` Pidió ${delChat.opciones.length} alternativas: estás viendo ${delChat.opciones[delChat.sel]}.`:""}{delChat.falta?.length?<span style={{color:"#fbbf24"}}> Falta: {delChat.falta.join(" · ")}</span>:""}</>}</span>
+      <span style={{flex:1,minWidth:200,lineHeight:1.5}}>{delChat.leyendo?"Leyendo el chat…":delChat.error?delChat.error:delChat.vacio?<>En el chat no encontré mercadería para cotizar.{delChat.falta?.length?` ${delChat.falta.join(" · ")}`:""}</>:<><b>Armada con el chat</b> ({delChat.mensajes} mensajes{leidoChat(delChat.adjuntos)}).{delChat.opciones?` Pidió ${delChat.opciones.length} alternativas: estás viendo ${delChat.opciones[delChat.sel]}.`:""}{delChat.falta?.length?<span style={{color:"#fbbf24"}}> Falta: {delChat.falta.join(" · ")}</span>:""}</>}{!delChat.leyendo&&!delChat.error&&sinLeerChat(delChat.adjuntos)&&<span style={{display:"block",marginTop:6,color:"#fca5a5",fontWeight:700}}>⚠ {sinLeerChat(delChat.adjuntos)}</span>}</span>
       {delChat.opciones&&<span style={{display:"flex",gap:6,flexWrap:"wrap"}}>{delChat.opciones.map((nm,k)=>{const on=delChat.sel===k;return <button key={k} type="button" onClick={()=>cargarOpcionChat(k)} style={{height:30,padding:"0 13px",borderRadius:999,border:`1px solid ${on?"rgba(140,200,245,0.9)":"rgba(255,255,255,0.18)"}`,background:on?"rgba(140,200,245,0.22)":"transparent",color:on?"#fff":"rgba(255,255,255,0.7)",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{nm}</button>;})}</span>}
       {!delChat.leyendo&&<button type="button" onClick={()=>setDelChat(null)} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",padding:0}}>✕</button>}
     </div>}

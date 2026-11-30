@@ -1,15 +1,60 @@
 // POST /api/crm/cotizar {contact_id} — arma los datos de una cotización leyendo el chat (27/11/2026).
 // Lo usa el botón "Generar cotización" de la extensión de WhatsApp Web: abre la calculadora del admin,
-// que llama acá. Se leen los últimos mensajes de TEXTO guardados de ese contacto (audios, fotos y
-// archivos no) y Claude saca productos, precio, cantidad y bultos. No guarda nada: devuelve los datos
-// y la calculadora los muestra para revisar; la cotización recién existe cuando Bautista la genera.
+// que llama acá. Se leen los últimos mensajes guardados de ese contacto y Claude saca productos, precio,
+// cantidad y bultos. Desde el 30/11/2026 también lee los adjuntos: las fotos, los PDF y las planillas
+// del chat se le pasan al modelo en su lugar dentro de la conversación (una lista de precios mandada
+// como foto vale igual que escrita). Lo que no se pudo abrir se avisa aparte para que no parezca
+// completo algo que no lo está. No guarda nada: devuelve los datos y la calculadora los muestra para
+// revisar; la cotización recién existe cuando Bautista la genera.
+import * as XLSX from "xlsx";
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText } from "../../../../lib/anthropic";
+import { GRAPH_CRM, tokenVigente } from "../../../../lib/crm-wa";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const sbh = () => { const k = process.env.SUPABASE_SERVICE_ROLE; return { apikey: k, Authorization: `Bearer ${k}` }; };
 const leer = (p) => fetch(`${SB_URL}/rest/v1${p}`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
+
+// Adjuntos: se leen los más nuevos, con tope de cantidad y de peso (el pedido a Claude tiene límite).
+const MAX_FOTOS = 8, MAX_DOCS = 3, MAX_BYTES = 4.5e6, MAX_TOTAL = 16e6;
+const mimeDe = (v) => String(v || "").split(";")[0].trim().toLowerCase();
+const ES_FOTO = /^image\/(jpeg|png|webp|gif)$/;
+// "foto" | "pdf" | "planilla" | "otro" (un archivo que no se sabe leer) | null (no es foto ni documento)
+const claseDe = (m) => {
+  if (m.type === "image") return "foto";
+  if (m.type !== "document") return null;
+  const mime = mimeDe(m.media_mime), nombre = String(m.media_filename || "");
+  if (ES_FOTO.test(mime)) return "foto";
+  if (mime === "application/pdf" || /\.pdf$/i.test(nombre)) return "pdf";
+  if (/spreadsheetml|ms-excel|text\/csv/.test(mime) || /\.(xlsx?|csv)$/i.test(nombre)) return "planilla";
+  return "otro";
+};
+// Meta guarda el archivo; se pide en el momento (la URL vence a los 5 minutos).
+async function bajar(mediaId, token) {
+  try {
+    const meta = await fetch(`${GRAPH_CRM}/${mediaId}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((r) => r.json());
+    if (!meta?.url || Number(meta.file_size) > MAX_BYTES) return null;
+    const f = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+    if (!f.ok) return null;
+    const buf = Buffer.from(await f.arrayBuffer());
+    if (!buf.length || buf.length > MAX_BYTES) return null;
+    return { buf, mime: mimeDe(meta.mime_type || f.headers.get("content-type")) };
+  } catch { return null; }
+}
+// El bloque que entiende Claude para cada adjunto; null si no sirve.
+function bloqueDe(clase, a) {
+  try {
+    if (clase === "foto") return ES_FOTO.test(a.mime) ? { type: "image", source: { type: "base64", media_type: a.mime, data: a.buf.toString("base64") } } : null;
+    if (clase === "pdf") return a.buf.subarray(0, 5).toString("latin1") === "%PDF-" ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: a.buf.toString("base64") } } : null;
+    if (clase === "planilla") {
+      const wb = XLSX.read(a.buf, { type: "buffer" });
+      const hojas = wb.SheetNames.slice(0, 4).map((n) => `Hoja "${n}":\n${XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false }).slice(0, 8000)}`).filter((t) => t.length > 12);
+      return hojas.length ? { type: "text", text: `Contenido de la planilla:\n${hojas.join("\n\n")}` } : null;
+    }
+  } catch {}
+  return null;
+}
 
 const NUM = { type: ["number", "null"] };
 const PRODUCTOS = { type: "array", items: { type: "object", additionalProperties: false, required: ["descripcion", "precio_usd", "cantidad"], properties: { descripcion: { type: "string" }, precio_usd: NUM, cantidad: NUM } } };
@@ -30,7 +75,7 @@ const SYSTEM = `Sos el asistente de cotizaciones de Argencargo, una empresa arge
 Te paso los últimos mensajes de un chat de WhatsApp entre el vendedor ("Argencargo") y una persona que quiere importar ("Cliente"). Sacá los datos para armar la cotización de lo que quiere traer AHORA (lo último que se está hablando).
 
 Devolvé:
-- opciones: normalmente UNA sola, con "nombre" vacío. Si el cliente pide cotizar varias alternativas del mismo pedido para comparar (por ejemplo "Opción 1 / Opción 2 / Opción 3" con distintas cantidades, o "cotizame 100 y 500 unidades"), devolvé una opción por cada alternativa, en el orden en que las pasó, con el "nombre" que les puso ("Opción 1", "500 unidades"). Cada opción lleva sus propios productos y bultos, completos, y en "total_usd" el valor total de la mercadería de esa opción si el cliente lo dice ("Total: USD 7.325"); si no lo dice, null.
+- opciones: normalmente UNA sola, con "nombre" vacío. Si el cliente pide cotizar varias alternativas del mismo pedido para comparar (por ejemplo "Opción 1 / Opción 2 / Opción 3" con distintas cantidades, o "cotizame 100 y 500 unidades"), devolvé una opción por cada alternativa, en el orden en que las pasó, con el "nombre" que les puso ("Opción 1", "500 unidades"). También van opciones separadas cuando el cliente pasa pedidos distintos, cada uno con su mercadería y sus cajas (por ejemplo una máquina por un lado y después una lista de accesorios, en mensajes o fotos distintos) y pide que le presupuesten "los dos", "ambos", "cada uno" o "por separado": una opción por pedido, con un nombre corto de la mercadería ("Camas de pilates", "Accesorios de gimnasio"). Un solo pedido con varios productos es una sola opción. Cada opción lleva sus propios productos y bultos, completos, y en "total_usd" el valor total de la mercadería de esa opción si el cliente lo dice ("Total: USD 7.325"); si no lo dice, null.
 - productos (de cada opción): uno por cada producto distinto. Si un mismo producto viene en variantes con precio distinto (350 estampados a 3,50 y 250 lisos a 2,50), va una línea por variante.
   Variantes sin precio propio: si de un producto dan el total y la cantidad de cada variante pero no el precio de cada una ("1.500 u. – USD 4.700 (950 estampados + 550 lisos)"), usá los precios por variante que el cliente haya dado en otra parte del chat si con ellos la cuenta da ese total (950 × 3,50 + 550 × 2,50 = 4.700). Si no los dio o la cuenta no cierra, no separes: una sola línea con la cantidad total y precio_usd = total ÷ cantidad. Nunca dejes precio_usd en null cuando el chat da un total para esa línea. "descripcion": la mercadería y nada más, en castellano, corta y sin adjetivos ("Cortinas", "Auriculares inalámbricos", "Camperas y prendas de ropa"). No pongas "muestras de", "lote de", "pedido de" ni para qué es. "precio_usd": el precio por unidad en dólares que le pasó su proveedor. "cantidad": el total de unidades que quiere traer.
   Si dan el total de una línea y su cantidad pero no el precio por unidad ("1.500 u. – USD 4.700"): precio_usd = total ÷ cantidad, con hasta 4 decimales, y cantidad = esa cantidad.
@@ -46,10 +91,13 @@ Devolvé:
 Reglas:
 - Lo último que se dijo corrige lo anterior ("40 unidades, perdón" reemplaza a "30 unidades").
 - No inventes números: lo que no está en el chat va en null y se anota en "falta".
-- Los audios, fotos y archivos no los podés leer (aparecen como [audio], [foto], [documento]). Si parece que un dato se pasó por ahí, anotalo en "falta".
+- Fotos y archivos: las fotos, los PDF y las planillas del chat van intercalados, justo después del mensaje que los trae. Leelos como parte de la conversación: una lista de precios, una proforma o una tabla de productos vale igual que si estuviera escrita. Una foto que solo muestra el producto sirve para saber qué es.
+  En una tabla de proveedor va un producto por renglón. "cantidad" = el total de unidades del renglón (unidades por caja × cajas, si no lo da directo) y un bulto por renglón con sus cajas, sus medidas y el peso de UNA caja. Un renglón sin precio en número ("Combo", "a confirmar", vacío) va igual, con precio_usd null, y se anota en "falta" con el nombre del producto.
+  Si una foto o un archivo trae datos que no se llegan a leer (borrosa, cortada, muy chica), no adivines: anotalo en "falta" ("no se lee bien la foto del 27/11").
+- Los audios y los videos no los podés leer (aparecen como [audio], [video]), ni lo que figura como "no se pudo abrir". Si parece que un dato se pasó por ahí, anotalo en "falta".
 - Si en el chat no se habla de ninguna mercadería para importar, devolvé opciones vacío y explicalo en "falta".`;
 
-const VISTA = { image: "[foto]", video: "[video]", audio: "[audio]", document: "[documento]", sticker: "[sticker]", location: "[ubicación]", contacts: "[contacto]", media_placeholder: "[adjunto]" };
+const VISTA = { image: "[foto]", video: "[video]", audio: "[audio]", document: "[documento]", sticker: "[sticker]", location: "[ubicación]", contacts: "[contacto]", media_placeholder: "[adjunto]", revoke: "[mensaje eliminado]" };
 const diaHora = (iso) => { const d = new Date(new Date(iso).getTime() - 3 * 3600e3); return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
 const num = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : null);
 
@@ -61,21 +109,51 @@ export async function POST(req) {
   const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id,client_id,name,wa_name`))[0];
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
   const desde = new Date(Date.now() - 30 * 864e5).toISOString();
-  const [cl, msgs] = await Promise.all([
+  const [cl, msgs, numeros] = await Promise.all([
     con.client_id ? leer(`/clients?id=eq.${con.client_id}&select=id,client_code,first_name,last_name,tax_condition`) : [],
-    leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,ts&order=ts.desc&limit=90`),
+    leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,media_id,media_mime,media_filename,ts&order=ts.desc&limit=90`),
+    leer(`/crm_numbers?select=phone_number_id,token&status=eq.conectado&order=connected_at.desc&limit=1`),
   ]);
   const c = cl[0] || null;
   const cliente = c ? { id: c.id, code: c.client_code || "", nombre: [c.first_name, c.last_name].filter(Boolean).join(" ").trim(), regimen: c.tax_condition === "responsable_inscripto" ? "responsable_inscripto" : "monotributo" } : { id: null, code: "", nombre: con.name || con.wa_name || "", regimen: null };
   // Quien todavía no es cliente no tiene condición fiscal cargada: vale la que dijo en el chat.
-  if (!msgs.length) return Response.json({ ok: true, cliente, origen: "China", bateria: null, marca: null, productos: [], bultos: [], opciones: [], falta: ["No hay mensajes guardados de este chat"], mensajes: 0 });
+  if (!msgs.length) return Response.json({ ok: true, cliente, origen: "China", bateria: null, marca: null, productos: [], bultos: [], opciones: [], falta: ["No hay mensajes guardados de este chat"], mensajes: 0, adjuntos: null });
 
-  const lineas = [...msgs].reverse().map((m) => `[${diaHora(m.ts)}] ${m.direction === "out" ? "Argencargo" : "Cliente"}: ${String(m.text || VISTA[m.type] || `[${m.type}]`).slice(0, 5000)}`);
-  let d;
+  // Adjuntos a leer: los más nuevos primero, hasta el tope. El resto queda como "no se pudo abrir".
+  const token = numeros[0] ? await tokenVigente(numeros[0]).catch(() => null) : null;
+  let nf = 0, nd = 0;
+  const elegidos = msgs.filter((m) => { const k = claseDe(m); if (!k || k === "otro" || !/^\d+$/.test(String(m.media_id || ""))) return false; return k === "foto" ? nf++ < MAX_FOTOS : nd++ < MAX_DOCS; });
+  const bajados = token ? await Promise.all(elegidos.map((m) => bajar(m.media_id, token))) : [];
+  const bloques = new Map(); let peso = 0;
+  elegidos.forEach((m, i) => { const a = bajados[i]; if (!a || peso + a.buf.length > MAX_TOTAL) return; const bl = bloqueDe(claseDe(m), a); if (bl) { bloques.set(m, bl); peso += a.buf.length; } });
+
+  const quien = (m) => `[${diaHora(m.ts)}] ${m.direction === "out" ? "Argencargo" : "Cliente"}: `;
+  const NOMBRE = { foto: "foto", pdf: "PDF", planilla: "planilla", otro: "archivo" };
+  // con = con los adjuntos intercalados; sin = el mismo chat, solo texto (por si el pedido con adjuntos falla).
+  const armar = (con) => {
+    const partes = []; let txt = "Chat:";
+    for (const m of [...msgs].reverse()) {
+      const k = claseDe(m), bl = con ? bloques.get(m) : null, pie = String(m.text || "").slice(0, 5000);
+      if (!k) { txt += `\n${quien(m)}${pie || VISTA[m.type] || `[${m.type}]`}`; continue; }
+      const nombre = `${NOMBRE[k]}${m.media_filename ? ` "${String(m.media_filename).slice(0, 80)}"` : ""}`;
+      if (!bl) { txt += `\n${quien(m)}[${nombre} que no se pudo abrir]${pie ? ` ${pie}` : ""}`; continue; }
+      txt += `\n${quien(m)}[${nombre}, va a continuación]${pie ? ` ${pie}` : ""}`;
+      partes.push({ type: "text", text: txt }, bl); txt = "";
+    }
+    if (txt) partes.push({ type: "text", text: txt });
+    return con ? partes : partes.map((p) => p.text).join("");
+  };
+  const pedir = (user) => callClaudeText({ system: SYSTEM, user, max_tokens: 4000, json_schema: SCHEMA, feature: "crm-cotizar", sin_respaldo: Array.isArray(user) });
+  let d, conAdjuntos = bloques.size > 0;
   try {
-    const out = await callClaudeText({ system: SYSTEM, user: `Chat:\n${lineas.join("\n")}`, max_tokens: 3000, json_schema: SCHEMA, feature: "crm-cotizar" });
+    let out;
+    if (conAdjuntos) { try { out = await pedir(armar(true)); } catch (e) { console.error("[crm-cotizar] con adjuntos", e?.message || e); conAdjuntos = false; } }
+    if (!conAdjuntos) out = await pedir(armar(false));
     d = JSON.parse(String(out).replace(/```json\s*|\s*```/g, "").trim());
   } catch (e) { console.error("[crm-cotizar]", e?.message || e); return Response.json({ error: "No se pudo leer el chat" }, { status: 502 }); }
+  // Qué adjuntos entraron y cuáles no, para que la calculadora lo diga claro.
+  const adjuntos = { fotos: 0, documentos: 0, fotos_sin_leer: 0, documentos_sin_leer: 0 };
+  for (const m of msgs) { const k = claseDe(m); if (!k) continue; const ok = conAdjuntos && bloques.has(m); adjuntos[`${k === "foto" ? "fotos" : "documentos"}${ok ? "" : "_sin_leer"}`]++; }
   const prodDe = (l) => (Array.isArray(l) ? l : []).map((p) => ({ descripcion: String(p.descripcion || "").trim().slice(0, 120), precio_usd: num(p.precio_usd), cantidad: num(p.cantidad) })).filter((p) => p.descripcion).slice(0, 30);
   const bultoDe = (l) => (Array.isArray(l) ? l : []).map((k) => ({ cantidad: Math.max(1, Math.round(num(k.cantidad) || 1)), largo_cm: num(k.largo_cm), ancho_cm: num(k.ancho_cm), alto_cm: num(k.alto_cm), peso_kg: num(k.peso_kg) || (num(k.peso_total_kg) ? Math.round((num(k.peso_total_kg) / Math.max(1, Math.round(num(k.cantidad) || 1))) * 100) / 100 : null), volumen_m3: num(k.largo_cm) && num(k.ancho_cm) && num(k.alto_cm) ? null : num(k.volumen_m3) })).filter((k) => k.largo_cm || k.peso_kg || k.volumen_m3).slice(0, 30);
   // Red de seguridad: si una línea quedó sin precio y se conoce el total de la opción, lo que falta
@@ -96,5 +174,5 @@ export async function POST(req) {
   const sinPrecio = opciones.some((o) => o.productos.some((p) => !p.precio_usd));
   const { productos, bultos } = opciones[0] || { productos: [], bultos: [] };
   if (!cliente.id && ["responsable_inscripto", "monotributo"].includes(d.regimen)) cliente.regimen = d.regimen;
-  return Response.json({ ok: true, cliente, origen: d.origen === "USA" ? "USA" : "China", bateria: d.bateria === true, marca: d.marca === true, productos, bultos, opciones, falta: [...(Array.isArray(d.falta) ? d.falta : []).map((x) => String(x).slice(0, 120)).filter((x) => sinPrecio || !/precio/i.test(x)), ...(promediados.length ? [`precio por variante en ${promediados.join(" y ")} (puse el promedio para que cierre el total)`] : [])].slice(0, 8), mensajes: msgs.length });
+  return Response.json({ ok: true, cliente, origen: d.origen === "USA" ? "USA" : "China", bateria: d.bateria === true, marca: d.marca === true, productos, bultos, opciones, falta: [...(Array.isArray(d.falta) ? d.falta : []).map((x) => String(x).slice(0, 120)).filter((x) => sinPrecio || !/precio/i.test(x)), ...(promediados.length ? [`precio por variante en ${promediados.join(" y ")} (puse el promedio para que cierre el total)`] : [])].slice(0, 8), mensajes: msgs.length, adjuntos });
 }
