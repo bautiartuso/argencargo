@@ -309,7 +309,10 @@ export async function POST(req) {
       // solo se guardan los destinatarios, el texto en plural no sirve de plantilla.
       const pls = await leerPlantillas();
       const k = claveCarrier(fl[0].international_carrier);
-      pls[k] = { ...(pls[k] || {}), para, cc, ...(fl.length === 1 ? { texto: texto.split(guias[0]).join("{guia}") } : {}) };
+      // El texto solo queda de plantilla si pide la DSI: un mensaje puntual por el mismo hilo (reclamar la
+      // guía aérea, por ejemplo) pisaba la plantilla y los pedidos siguientes salían con ese texto (30/11/2026).
+      const pideDsi = /\bDSI\b|destinaci[oó]n(es)? simplificadas?/i.test(texto);
+      pls[k] = { ...(pls[k] || {}), para, cc, ...(fl.length === 1 && pideDsi ? { texto: texto.split(guias[0]).join("{guia}") } : {}) };
       await guardarPlantillas(pls).catch(() => {});
       if (!ins.ok) return json({ ok: true, aviso: "Se mandó el mail pero falta correr el SQL de dsi_pedidos" });
       return json({ ok: true, pedidos: lista(ins), pedido: lista(ins)[0] });
