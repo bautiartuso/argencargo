@@ -9873,8 +9873,61 @@ function CarrierPickupBlock({flight,token,onReload}){
     setSaving(false);
     onReload();
   };
+  // Movimientos de UPS pegados desde el vuelo (01/12/2026): UPS no tiene seguimiento automático y antes
+  // había que pegarlos operación por operación. Acá se pegan una vez y quedan en todas las del vuelo.
+  const [pegar,setPegar]=useState(null); // null = cerrado · {ops:[{id,operation_code}], ya:Set("opId|external_id")}
+  const [pegTexto,setPegTexto]=useState("");
+  const [pegGuardando,setPegGuardando]=useState(false);
+  const pegEventos=useMemo(()=>parseUpsTracking(pegTexto),[pegTexto]);
+  const abrirPegar=async()=>{
+    setPegTexto("");setPegar({ops:[],ya:new Set(),cargando:true});
+    const fo=await dq("flight_operations",{token,filters:`?flight_id=eq.${flight.id}&select=operations(id,operation_code,status)`});
+    const ops=(Array.isArray(fo)?fo:[]).map(x=>x.operations).filter(o=>o&&o.status!=="cancelada");
+    const ev=ops.length?await dq("tracking_events",{token,filters:`?operation_id=in.(${ops.map(o=>o.id).join(",")})&source=eq.ups_manual&select=operation_id,external_id`}):[];
+    setPegar({ops,ya:new Set((Array.isArray(ev)?ev:[]).map(e=>`${e.operation_id}|${e.external_id}`))});
+  };
+  const pegFilas=pegar&&!pegar.cargando?pegar.ops.flatMap(o=>pegEventos.filter(p=>!pegar.ya.has(`${o.id}|${p.external_id}`)).map(p=>({operation_id:o.id,title:sinUps(p.title),description:sinUps(p.description),location:sinUps(p.location),occurred_at:p.occurred_at,is_visible_to_client:true,source:"ups_manual",carrier:"UPS",external_id:p.external_id,created_by:null}))):[];
+  const pegNuevos=pegar&&!pegar.cargando?pegEventos.filter(p=>pegar.ops.some(o=>!pegar.ya.has(`${o.id}|${p.external_id}`))).length:0;
+  const guardarPegados=async()=>{
+    if(!pegFilas.length||pegGuardando)return;
+    setPegGuardando(true);
+    const r=await dq("tracking_events",{method:"POST",token,body:pegFilas,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}});
+    setPegGuardando(false);
+    if(r&&r.message){toast("No se pudieron guardar los movimientos: "+r.message,"error");return;}
+    toast(`${pegNuevos} movimiento${pegNuevos!==1?"s":""} en ${pegar.ops.length} operación${pegar.ops.length!==1?"es":""}`,"success");
+    setPegar(null);setPegTexto("");onReload();
+  };
   return <div style={{padding:"14px 16px",background:"rgba(0,0,0,0.18)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16}}>
-    <p style={{fontSize:10.5,fontWeight:800,color:"#E8D098",margin:"0 0 12px",textTransform:"uppercase",letterSpacing:"0.1em"}}>Recolección del carrier</p>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,margin:"0 0 12px"}}>
+      <p style={{fontSize:10.5,fontWeight:800,color:"#E8D098",margin:0,textTransform:"uppercase",letterSpacing:"0.1em"}}>Recolección del carrier</p>
+      {carrierKey(flight.international_carrier)==="ups"&&<button type="button" onClick={abrirPegar} style={{height:30,padding:"0 12px",borderRadius:9,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(232,208,152,0.1)",color:"#E8D098",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>Pegar movimientos de UPS</button>}
+    </div>
+    {pegar&&<div onClick={()=>!pegGuardando&&setPegar(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:720,maxHeight:"90vh",overflowY:"auto",background:"#0F1F3A",border:"1px solid rgba(255,255,255,0.12)",borderRadius:14,padding:"20px 22px",boxShadow:"0 24px 60px rgba(0,0,0,0.5)"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,marginBottom:14}}>
+          <div style={{minWidth:0}}>
+            <p style={{margin:0,fontSize:16,fontWeight:700,color:"#fff"}}>Movimientos de UPS · {flight.flight_code}</p>
+            <p style={{margin:"3px 0 0",fontSize:12,color:"rgba(255,255,255,0.55)"}}>{pegar.cargando?"Cargando…":pegar.ops.length?pegar.ops.map(o=>o.operation_code).join(" · "):"El vuelo no tiene operaciones"}</p>
+          </div>
+          <button type="button" onClick={()=>!pegGuardando&&setPegar(null)} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:22,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
+        </div>
+        <textarea autoFocus data-enter-libre value={pegTexto} onChange={e=>setPegTexto(e.target.value)} placeholder="Pegá el texto de UPS acá…" rows={7} style={{width:"100%",padding:"12px 14px",fontSize:12,fontFamily:"ui-monospace, monospace",border:"1px solid rgba(255,255,255,0.12)",borderRadius:10,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",resize:"vertical",boxSizing:"border-box",marginBottom:14}}/>
+        {pegEventos.length>0&&<div style={{maxHeight:260,overflowY:"auto",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,marginBottom:14}}>
+          {pegEventos.map((p,i)=>{const dup=!pegar.cargando&&pegar.ops.length>0&&pegar.ops.every(o=>pegar.ya.has(`${o.id}|${p.external_id}`));const d=new Date(p.occurred_at);return <div key={i} style={{padding:"9px 14px",borderBottom:i===pegEventos.length-1?"none":"1px solid rgba(255,255,255,0.06)",display:"flex",alignItems:"flex-start",gap:10,opacity:dup?0.4:1}}>
+            <span style={{fontSize:10,fontWeight:700,padding:"2px 7px",borderRadius:4,background:dup?"rgba(255,255,255,0.08)":"rgba(127,176,105,0.18)",color:dup?"rgba(255,255,255,0.5)":"#7FB069",letterSpacing:"0.06em",textTransform:"uppercase",flexShrink:0,marginTop:2}}>{dup?"Ya está":"Nuevo"}</span>
+            <div style={{flex:1,minWidth:0}}>
+              <p style={{margin:0,fontSize:13,fontWeight:600,color:"#fff"}}>{sinUps(p.title)}</p>
+              <p style={{margin:"2px 0 0",fontSize:11,color:"rgba(255,255,255,0.55)"}}>{d.toLocaleString("es-AR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})}{p.location?` · ${sinUps(p.location)}`:""}</p>
+            </div>
+          </div>;})}
+        </div>}
+        {pegTexto&&pegEventos.length===0&&<p style={{margin:"0 0 14px",fontSize:12,color:"#fbbf24"}}>No encontré movimientos en ese texto.</p>}
+        <div style={{display:"flex",justifyContent:"flex-end",gap:8,paddingTop:14,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
+          <Btn onClick={()=>!pegGuardando&&setPegar(null)} variant="secondary" small>Cancelar</Btn>
+          <Btn onClick={guardarPegados} disabled={pegGuardando||!pegFilas.length} small>{pegGuardando?"Guardando…":pegEventos.length&&!pegFilas.length&&!pegar.cargando?"Ya estaban cargados":`Guardar ${pegNuevos||""} movimiento${pegNuevos===1?"":"s"}`.replace("  "," ")}</Btn>
+        </div>
+      </div>
+    </div>}
     <div style={{display:"flex",alignItems:"flex-end",gap:14,flexWrap:"wrap"}}>
       {isUps?<>
         <div style={{minWidth:200}}>
