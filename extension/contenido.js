@@ -161,12 +161,37 @@
   }
   // ¿Algo de WhatsApp está tapando este elemento? Se miran dos puntos para no confundir el visor con un
   // menú chico que se abre arriba.
-  const tapado = (el) => {
+  const tapado = (el, fy = 0.5) => {
     if (!el) return false;
     const r = el.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return true;
-    const libre = (fx) => { const en = document.elementFromPoint(r.left + r.width * fx, r.top + r.height / 2); return !en || el.contains(en); };
+    const libre = (fx) => { const en = document.elementFromPoint(r.left + r.width * fx, r.top + r.height * fy); return !en || el.contains(en); };
     return !libre(0.25) && !libre(0.6);
+  };
+  // Al adjuntar una foto, un video o un documento, WhatsApp abre su editor ENCIMA del chat pero deja el
+  // encabezado: su barra de herramientas (lápiz, recorte, texto…) cae justo donde va la tira y quedaba
+  // tapada (01/12/2026). Se mira el renglón de la tira: si ahí debajo hay botones o íconos de WhatsApp, la
+  // tira no se dibuja. El lugar de la tira se sigue reservando, así lo normal del chat nunca cae en ese
+  // renglón y la tira vuelve sola al cerrar el editor o enviar.
+  const esControl = (el) => {
+    for (let i = 0, n = el; n && i < 4 && n.id !== "main" && n.id !== "app"; i++, n = n.parentElement) {
+      if (!(n instanceof SVGElement) && !n.matches('button, [role="button"], input, canvas, [contenteditable="true"]')) continue;
+      const r = n.getBoundingClientRect();
+      if (r.width > 0 && r.width <= 220 && r.height <= 120) return true;
+    }
+    return false;
+  };
+  const estorbaTira = (cab) => {
+    const r = cab.getBoundingClientRect(), y = r.bottom + 17;
+    for (let x = r.left + 10; x < r.right - 10; x += 22) {
+      for (const el of document.elementsFromPoint(x, y)) {
+        if (el === html || el === document.body) break;
+        if (el.closest("#ac-tira, #ac-tag, #ac-tab, #ac-rapidas, #ac-panel")) continue;
+        if (esControl(el)) return true;
+        break;
+      }
+    }
+    return false;
   };
   // El visor de fotos y archivos de WhatsApp se arma con el ancho de toda la ventana, así que con el panel
   // abierto el archivo quedaba cortado. Primero se probó esconder el panel mientras tanto; Bautista lo quiere
@@ -205,8 +230,11 @@
     const visor = tapado(cab);
     html.classList.toggle("ac-visor", visor);
     if (visor) encajarVisor(cab); else soltarVisor();
-    const conTira = !!(hayTira && cab && !visor), conRapidas = !!(hayRapidas && pie && !visor);
-    html.classList.toggle("ac-con-tira", conTira);
+    // Editor de adjuntos: tapa la caja de texto (o la saca) y pone su barra donde va la tira.
+    const editor = !!(pie && !visor && tapado(pie, 0.75));
+    const reserva = !!(hayTira && cab && !visor);
+    const conTira = reserva && !editor && !estorbaTira(cab), conRapidas = !!(hayRapidas && pie && !visor && !editor);
+    html.classList.toggle("ac-con-tira", reserva);
     html.classList.toggle("ac-con-rapidas", conRapidas);
     tira.style.display = conTira ? "flex" : "none";
     rapidas.style.display = conRapidas ? "flex" : "none";
@@ -230,7 +258,7 @@
     Object.assign(tag.style, { display: conTag ? "block" : "none", visibility: conTag ? "visible" : "hidden" });
     if (conRapidas) { const r = pie.getBoundingClientRect(); Object.assign(rapidas.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px` }); }
     // El botón para reabrir el panel va justo debajo del encabezado (o de la tira): antes quedaba detrás de la tira.
-    tab.style.top = cab ? `${Math.round(cab.getBoundingClientRect().bottom + (conTira ? 34 : 0) + 10)}px` : "";
+    tab.style.top = cab ? `${Math.round(cab.getBoundingClientRect().bottom + (reserva ? 34 : 0) + 10)}px` : "";
   }
   setInterval(ubicar, 300);
   window.addEventListener("resize", ubicar);
