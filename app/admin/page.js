@@ -17422,10 +17422,35 @@ function QuotesList({token,abrirId,onAbierta}){
     const volumetric=editPkgs.reduce((s,p)=>{const q=Number(p.qty||1),l=Number(p.length||0),wd=Number(p.width||0),h=Number(p.height||0);return s+(l&&wd&&h?((l*wd*h)/5000)*q:0);},0);
     return{gross,cbm,billable,volumetric};
   };
+  // Costo total de la importación por una vía (01/12/2026): al responsable inscripto Argencargo no le cobra
+  // los impuestos del aéreo (los paga al courier) y calcOpBudget los deja fuera de totalAbonar. Para el
+  // cliente el número que vale es el total con impuestos, igual que en la calculadora y en el portal: sin
+  // sumarlos, el link mostraba el aéreo sin la parte impositiva y lo marcaba como la más económica.
+  const totalVia=(c)=>Number(c?.totalAbonar||0)+(c?.taxesBilledByArgencargo===false?Number(c?.totalTax||0):0);
+  // Por qué una vía no se puede ofrecer con la carga cargada (null = disponible). La usa el editor para
+  // mostrar el motivo y el guardado para no mandarle al cliente una vía que no corresponde.
+  const motivoVia=(k)=>{
+    const tt=computePackagesTotals();
+    if(!channelsForOrigin(editOrigin).map(c=>c.key).includes(k))return `No operamos esta vía desde ${editOrigin}.`;
+    if(k==="aereo_a_china"){
+      const owPk=editPkgs.find(pk=>Number(pk.weight||0)>=46);
+      if(owPk)return `Un bulto de ${Number(owPk.weight||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg supera los 50 kg por pieza que permite el régimen courier. Dividiendo la carga en bultos de hasta 50 kg, la vía vuelve a estar disponible.`;
+      if(!(tt.billable>0))return "Falta el peso o las medidas de los bultos: sin peso facturable no se puede cotizar el aéreo.";
+      return null;
+    }
+    if(k==="maritimo_a_china"){
+      if(!(tt.cbm>0))return "Sin las dimensiones de los bultos no hay volumen (m³) para cotizar el marítimo.";
+      // 16/10/2026: ropa/calzado sin restricción (antes pedían un mínimo de m³).
+      if(tt.cbm<0.5)return `El marítimo LCL/FCL arranca en 0,5 m³ y esta carga tiene ${tt.cbm.toFixed(3)} m³.`;
+      return null;
+    }
+    if(k==="maritimo_b"&&!(tt.cbm>0))return "Sin las dimensiones de los bultos no hay volumen (m³) para cotizar el marítimo.";
+    return null;
+  };
   const saveQuoteEdit=async()=>{if(!selQuote)return;setSaving(true);const newFob=editProds.reduce((s,p)=>s+Number(p.unit_price||0)*Number(p.quantity||1),0);
     // Recalc totales derivados de bultos
     let totW=0,totCBM=0;editPkgs.forEach(p=>{const q=Number(p.qty||1);const w=Number(p.weight||0);totW+=w*q;const l=Number(p.length||0),wd=Number(p.width||0),h=Number(p.height||0);if(l&&wd&&h)totCBM+=((l*wd*h)/1000000)*q;});
-    const allChannels=computeAllChannels();
+    const allChannels=computeAllChannels().filter(c=>!motivoVia(c.key));
     const red2=(v)=>Math.round(Number(v||0)*100)/100;
     const itemsEd=editProds.map(pr=>({description:(pr.description||"").trim(),unit_price_usd:Number(pr.unit_price||0),quantity:Number(pr.quantity||1),ncm_code:pr.ncm?.ncm_code||null,package_ids:Array.isArray(pr.package_ids)&&pr.package_ids.length?pr.package_ids:null}));
     const pksEd=editPkgs.map(pk=>({id:pk.id,quantity:Number(pk.qty||1),gross_weight_kg:Number(pk.weight||0),length_cm:Number(pk.length||0),width_cm:Number(pk.width||0),height_cm:Number(pk.height||0)}));
@@ -17459,11 +17484,16 @@ function QuotesList({token,abrirId,onAbierta}){
         fob:red2(r.fob),fobUnit:red2(r.fobUnit),tax:red2(r.tax),taxUnit:red2(r.taxUnit),
         svc:red2(r.svc),svcUnit:red2(r.svcUnit),total:red2(r.total),totalUnit:red2(r.totalUnit),
       }));
-      return {key:c.key,name:c.name,info:c.info,type:c.type,totalTax:c.totalTax||0,flete:c.flete||0,overweight:ow,seguro:c.seguro||0,shipCost:c.shipCost||0,totalAbonar:c.totalAbonar||0,detail,landed};
+      return {key:c.key,name:c.name,info:c.info,type:c.type,totalTax:c.totalTax||0,flete:c.flete||0,overweight:ow,seguro:c.seguro||0,shipCost:c.shipCost||0,totalAbonar:totalVia(c),detail,landed};
     });
-    // El "canal seleccionado" de la quote se mantiene para PDF + UI. Si el admin no tocó, conserva el original.
-    const currentBr=computeBreakdown(selQuote.channel_key);
-    const body={products:editProds,packages:editPkgs,total_fob:newFob,origin:editOrigin,has_battery:editBatt,total_cost:currentBr?.totalAbonar||Number(editTotalCost)||selQuote.total_cost,total_weight:totW,total_cbm:totCBM,tax_breakdown:currentBr?{totalTax:currentBr.totalTax,flete:currentBr.flete,seguro:currentBr.seguro,shipCost:currentBr.shipCost}:null,channel_alternatives:channelAlternatives};
+    // El "canal seleccionado" de la quote se mantiene para PDF + UI. Si el admin no tocó, conserva el original;
+    // si esa vía dejó de estar disponible con la carga corregida, pasa a ser la más económica de las que quedan.
+    const sigue=channelAlternatives.some(a=>a.key===selQuote.channel_key);
+    const principal=sigue||!channelAlternatives.length?null:channelAlternatives.reduce((x,y)=>Number(x.totalAbonar||0)<=Number(y.totalAbonar||0)?x:y);
+    const currentBr=computeBreakdown(principal?principal.key:selQuote.channel_key);
+    // Lo que el admin eligió mostrar se conserva, sin las vías que ya no existen.
+    const visPrev=Array.isArray(selQuote.visible_channels)?selQuote.visible_channels.filter(k=>channelAlternatives.some(a=>a.key===k)):null;
+    const body={products:editProds,packages:editPkgs,total_fob:newFob,origin:editOrigin,has_battery:editBatt,total_cost:(currentBr?totalVia(currentBr):0)||Number(editTotalCost)||selQuote.total_cost,total_weight:totW,total_cbm:totCBM,tax_breakdown:currentBr?{totalTax:currentBr.totalTax,flete:currentBr.flete,seguro:currentBr.seguro,shipCost:currentBr.shipCost}:null,channel_alternatives:channelAlternatives,...(principal?{channel_key:principal.key,channel_name:principal.name}:{}),...(Array.isArray(selQuote.visible_channels)?{visible_channels:visPrev&&visPrev.length?visPrev:null}:{})};
     await dq("quotes",{method:"PATCH",token,filters:`?id=eq.${selQuote.id}`,body});setQuotes(p=>p.map(q=>q.id===selQuote.id?{...q,...body}:q));setSelQuote(p=>({...p,...body}));setDirty(false);setSavedAt(new Date().toISOString());setSaving(false);
     return true;
   };
@@ -17737,28 +17767,12 @@ function QuotesList({token,abrirId,onAbierta}){
       const ALL3=[{key:"aereo_a_china",name:"Aéreo Courier Comercial",info:editOrigin==="USA"?"3-5 días hábiles":"7-10 días hábiles",type:"aereo_a"},
                   {key:"maritimo_a_china",name:"Marítimo Carga LCL/FCL",info:"60-70 días",type:"maritimo_a"},
                   {key:"maritimo_b",name:"Marítimo Integral AC",info:editOrigin==="USA"?"40 días":"60-70 días",type:"maritimo_b"}];
-      const enOrigen=channelsForOrigin(editOrigin).map(c=>c.key);
-      const motivoDe=(k)=>{
-        if(!enOrigen.includes(k))return `No operamos esta vía desde ${editOrigin}.`;
-        if(k==="aereo_a_china"){
-          if(owPk)return `Un bulto de ${u2(owPk.weight)} kg supera los 50 kg por pieza que permite el régimen courier. Dividiendo la carga en bultos de hasta 50 kg, la vía vuelve a estar disponible.`;
-          if(!(tt.billable>0))return "Falta el peso o las medidas de los bultos: sin peso facturable no se puede cotizar el aéreo.";
-          return null;
-        }
-        if(k==="maritimo_a_china"){
-          if(!(tt.cbm>0))return "Sin las dimensiones de los bultos no hay volumen (m³) para cotizar el marítimo.";
-          // 16/10/2026: ropa/calzado sin restricción (antes pedían un mínimo de m³).
-          if(tt.cbm<0.5)return `El marítimo LCL/FCL arranca en 0,5 m³ y esta carga tiene ${tt.cbm.toFixed(3)} m³.`;
-          return null;
-        }
-        if(k==="maritimo_b"&&!(tt.cbm>0))return "Sin las dimensiones de los bultos no hay volumen (m³) para cotizar el marítimo.";
-        return null;
-      };
+      const motivoDe=motivoVia;
       const canales=ALL3.map(ch=>{const motivo=motivoDe(ch.key);if(motivo)return{...ch,motivo};
         const br=computeBreakdown(ch.key);
         return br?{...ch,...br}:{...ch,motivo:"No se pudo calcular esta vía con los datos cargados."};});
       const okCanales=canales.filter(c=>!c.motivo);
-      const barata=okCanales.length>1?okCanales.reduce((a,b)=>a.totalAbonar<=b.totalAbonar?a:b):null;
+      const barata=okCanales.length>1?okCanales.reduce((a,b)=>totalVia(a)<=totalVia(b)?a:b):null;
       // Desglose línea por línea, igual que el link público
       const rateU=(fld,def)=>{const set=[...new Set(editProds.filter(p=>Number(p.unit_price)>0).map(p=>{const v=p.ncm?.[fld];return (v==null||v==="")?def:Number(v);}))];return set.length===1?set[0]:null;};
       const pctL=(l,r)=>r!=null?`${l} (${String(r).replace(".",",")}%)`:l;
@@ -17782,7 +17796,7 @@ function QuotesList({token,abrirId,onAbierta}){
       const pdfCanal=(c)=>{
         const td=c.taxDetail||{};const isB=c.type==="maritimo_b"||c.type==="aereo_b";
         const bd={...td,isBlanco:!isB,isAereo:c.key.includes("aereo"),isMaritimo:c.key.includes("maritimo")};
-        abrirCotizacionPdf(armarDatosAdmin({ch:{...c,bd},eff:{bd,desEff:Number(td.desembolso||0),ivaDesEff:Number(td.ivaDesembolso||0),recargoValor:isB?Number(c.surcharge||0):0,effTotal:Number(c.totalAbonar||0)},products:editProds,pkgs:editPkgs,origin:editOrigin,taxCond:cl?.tax_condition||"",clientName:q.client_name||"",codigo:numQ(q)}));
+        abrirCotizacionPdf(armarDatosAdmin({ch:{...c,bd},eff:{bd,desEff:Number(td.desembolso||0),ivaDesEff:Number(td.ivaDesembolso||0),recargoValor:isB?Number(c.surcharge||0):0,effTotal:totalVia(c)},products:editProds,pkgs:editPkgs,origin:editOrigin,taxCond:cl?.tax_condition||"",clientName:q.client_name||"",codigo:numQ(q)}));
       };
       const link=q.public_token?`https://argencargo.com.ar/presupuesto/${q.public_token}`:null;
       const prodDesc=editProds.map(p=>p.description||p.type).filter(Boolean).join(", ");
@@ -17917,7 +17931,7 @@ function QuotesList({token,abrirId,onAbierta}){
                 </div>}
                 <div style={{padding:"8px 14px",borderRadius:10,border:"1px solid rgba(232,208,152,0.45)",background:"rgba(184,149,106,0.14)",minWidth:126}}>
                   <p style={{...lbl,color:GOLD_LIGHT}}>Total a abonar</p>
-                  <p style={{margin:"3px 0 0",fontSize:18,fontWeight:900,color:GOLD_LIGHT,fontVariantNumeric:"tabular-nums"}}>USD {u2(c.totalAbonar)}</p>
+                  <p style={{margin:"3px 0 0",fontSize:18,fontWeight:900,color:GOLD_LIGHT,fontVariantNumeric:"tabular-nums"}}>USD {u2(totalVia(c))}</p>
                 </div>
               </div>
               <div style={{display:"flex",gap:7,flexWrap:"wrap"}}>
