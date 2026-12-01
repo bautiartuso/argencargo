@@ -6099,6 +6099,22 @@ function EntregasPanel({token,onOpenOp,vista}){
       setRows(p=>p.map(x=>x.id===o.id?{...x,delivery_ready_at:new Date().toISOString()}:x));
     }
   };
+  // Recordatorio de pago por el bot (01/12/2026): muestra el texto exacto con el total en pesos del momento
+  // y recién lo manda al confirmar. El servidor arma el mensaje, así lo que se ve es lo que llega.
+  const [recordando,setRecordando]=useState(null);
+  const recordarPago=async(o)=>{
+    if(recordando)return;setRecordando(o.id);
+    try{
+      const pedir=async(enviar)=>{const tk=await ensureFreshToken(token);const r=await fetch("/api/admin/bot",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${tk}`},body:JSON.stringify({action:"recordar_pago",op_id:o.id,enviar})});return r.json().catch(()=>({error:"Sin respuesta del servidor"}));};
+      const v=await pedir(false);
+      if(!v?.ok){toast(v?.error||"No se pudo armar el recordatorio","error");return;}
+      const nombre=o.clients?`${o.clients.first_name||""} ${o.clients.last_name||""}`.trim():"el cliente";
+      if(!await confirmDialog(`${v.veces>0?`Ya se le recordó ${v.veces} ${v.veces===1?"vez":"veces"} por el bot.\n\n`:""}Le llega esto a ${nombre} por el WhatsApp del bot:\n\n${v.texto}`,{confirmText:"Mandar recordatorio"}))return;
+      const e=await pedir(true);
+      if(!e?.ok){toast(e?.error||"No se pudo mandar","error");return;}
+      toast(`Recordatorio enviado a ${nombre}`,"success");
+    }finally{setRecordando(null);}
+  };
   const waSimple=(o,texto)=>{
     const dc=o.delivery_contact||{};
     const num=String(dc.telefono||o.clients?.whatsapp||"").replace(/[^0-9]/g,"");
@@ -6164,7 +6180,7 @@ function EntregasPanel({token,onOpenOp,vista}){
       const acciones=contexto==="aviso"?[mb("📨 Avisar",()=>enviarAviso(o),true),mb("💬 WA",()=>waAviso(o)),mb("📋 Link",()=>copyLink(o))]
         :contexto==="esperando"?[mb("🔁 Recordar",()=>waAviso(o),true),mb("Coordinar",()=>setCoordinarModal(o)),mb("📋",()=>copyLink(o))]
         :contexto==="porentregar"?[mb("💬 WA",()=>waSimple(o)),mb("🖊 Editar",()=>setCoordinarModal(o)),mb("✓ Entregar",()=>entregar(o),true)]
-        :contexto==="acobrar"?[mb("💬 WA",()=>waSimple(o,`Hola! Te escribimos de Argencargo por el saldo pendiente de tu operación ${o.operation_code}.`)),mb("↺",()=>undoDelivered(o)),mb("→ CC",()=>cerrarACC([o])),mb("💰 Cobrar",()=>setCobroModal({op:o,soloCobro:true}),true)]
+        :contexto==="acobrar"?[mb("🔔 Recordar",()=>recordarPago(o)),mb("💬 WA",()=>waSimple(o,`Hola! Te escribimos de Argencargo por el saldo pendiente de tu operación ${o.operation_code}.`)),mb("↺",()=>undoDelivered(o)),mb("→ CC",()=>cerrarACC([o])),mb("💰 Cobrar",()=>setCobroModal({op:o,soloCobro:true}),true)]
         :contexto==="docs"?[mb("📂 Abrir legajo",()=>onOpenOp(o),true)]
         :[];
       const tel=dc.telefono||o.clients?.whatsapp;
@@ -6245,6 +6261,7 @@ function EntregasPanel({token,onOpenOp,vista}){
           <Btn small onClick={()=>entregar(o)}>✓ Entregar</Btn>
         </>)}
         {contexto==="acobrar"&&<>
+          <Btn small variant="secondary" disabled={recordando===o.id} onClick={()=>recordarPago(o)}>{recordando===o.id?"Armando…":"🔔 Recordar pago"}</Btn>
           <Btn small variant="secondary" onClick={()=>waSimple(o,`Hola! Te escribimos de Argencargo por el saldo pendiente de tu operación ${o.operation_code}.`)}>WA</Btn>
           <Btn small variant="secondary" title="Cerrar la operación y pasar el saldo a la cuenta corriente" onClick={()=>cerrarACC([o])}>→ Cuenta corriente</Btn>
           <Btn small onClick={()=>setCobroModal({op:o,soloCobro:true})}>💰 Cobrar</Btn>

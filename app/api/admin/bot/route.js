@@ -10,7 +10,8 @@
 //
 // Todo con service role: bot_messages no tiene policies, así que el cliente nunca la toca.
 
-import { sendWaText, sendWaTemplate, ensureWaTemplate, uploadWaMedia, forwardWaMedia, sendWaMediaTemplate, waNumber } from "../../../../lib/wa";
+import { sendWaText, sendWaTemplate, ensureWaTemplate, uploadWaMedia, forwardWaMedia, sendWaMediaTemplate, waNumber, waTemplateText } from "../../../../lib/wa";
+import { fetchDolar } from "../../../../lib/dolar";
 import { igBotConfig, igTexts, igSaveTexts, igStats } from "../../../../lib/ig";
 import { payloadVerificado } from "../../../../lib/auth-server";
 
@@ -224,6 +225,44 @@ export async function POST(req) {
     });
     if (r.ok) await sb(`/invoices?id=eq.${f.id}`, { method: "PATCH", body: JSON.stringify({ wa_sent_at: new Date().toISOString() }) });
     return Response.json(r, { status: r.ok ? 200 : 400 });
+  }
+
+  // Recordatorio de pago por el bot (01/12/2026). El bot manda el cobro una sola vez por operación; esto lo
+  // vuelve a mandar cuando el admin lo pide, a una operación ya entregada con saldo, con el total en pesos
+  // del momento y la cuenta para transferir (plantilla ri_saldo_pendiente). Sin `enviar` solo devuelve el
+  // texto exacto, para mostrarlo antes de mandar: nada le llega al cliente sin que alguien lo confirme.
+  if (body.action === "recordar_pago") {
+    const id = String(body.op_id || "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Falta la operación" }, { status: 400 });
+    const o = await sb(`/operations?id=eq.${id}&select=id,operation_code,description,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_completed_at,bot_pay_reminder_count,clients(first_name,whatsapp)&limit=1`);
+    const op = Array.isArray(o.body) && o.body[0];
+    if (!op) return Response.json({ error: "Operación no encontrada" }, { status: 404 });
+    if (!op.delivery_completed_at) return Response.json({ error: "Esa operación todavía no se entregó" }, { status: 400 });
+    if (!waNumber(op.clients?.whatsapp)) return Response.json({ error: "El cliente no tiene WhatsApp cargado" }, { status: 400 });
+    // Mismo saldo que el panel de Entregas y el cobro automático: los cobros registrados pisan al legacy.
+    const pg = await sb(`/operation_client_payments?operation_id=eq.${id}&select=amount_usd`);
+    const pag = (Array.isArray(pg.body) ? pg.body : []).reduce((t, x) => t + Number(x.amount_usd || 0), 0);
+    const legacy = !op.is_collected ? 0 : op.collection_currency === "ARS" ? (Number(op.collection_exchange_rate) > 0 ? Number(op.collected_amount || 0) / Number(op.collection_exchange_rate) : 0) : Number(op.collected_amount || 0);
+    const saldo = Math.round(Math.max(0, Number(op.budget_total || 0) + Number(op.debt_applied_usd || 0) - Number(op.total_anticipos || 0) - (pag > 0 ? pag : legacy) - Number(op.credit_applied_usd || 0) - Number(op.discount_applied_usd || 0)) * 100) / 100;
+    if (saldo <= 0.005) return Response.json({ error: "Esa operación no tiene saldo pendiente" }, { status: 400 });
+    const d = await fetchDolar({ signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const tc = Number(d?.venta) > 0 ? Number(d.venta) : 0;
+    if (!tc) return Response.json({ error: "No pude leer el dólar. Probá de nuevo en un momento." }, { status: 502 });
+    const stg = await sb(`/gi_settings?select=payment_alias,payment_titular&limit=1`);
+    const cuenta = Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {};
+    const lineas = [...String(cuenta.payment_alias || "").split(/\s*[·|,]\s*/).map((x) => x.trim()).filter(Boolean), cuenta.payment_titular ? `Titular: ${cuenta.payment_titular}` : ""].filter(Boolean);
+    while (lineas.length < 3) lineas.push("Argencargo");
+    const ars = Math.round(saldo * tc);
+    const params = [op.clients.first_name || "Hola", op.description ? `${op.description} (${op.operation_code})` : op.operation_code, `$ ${ars.toLocaleString("es-AR")}`, lineas[0], lineas[1], lineas[2]];
+    const texto = waTemplateText("ri_saldo_pendiente", params);
+    if (!body.enviar) return Response.json({ ok: true, vista: true, texto, ars, tc, saldo, veces: Number(op.bot_pay_reminder_count || 0) });
+    const estado = await ensureWaTemplate("ri_saldo_pendiente");
+    if (estado !== "APPROVED") return Response.json({ error: estado === "PENDING" || estado === "IN_APPEAL" ? "La plantilla del recordatorio está en revisión de Meta. Probá de nuevo en un rato." : "La plantilla del recordatorio no está disponible en Meta." }, { status: 400 });
+    const w = await sendWaTemplate(op.clients.whatsapp, "ri_saldo_pendiente", params);
+    if (!w?.ok) return Response.json({ error: w?.skipped ? "WhatsApp no configurado" : (w?.error || "Meta rechazó el envío") }, { status: 400 });
+    await sb(`/operations?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ bot_pay_reminder_at: new Date().toISOString(), bot_pay_reminder_count: Number(op.bot_pay_reminder_count || 0) + 1 }) });
+    await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: id, type: "whatsapp", direction: "out", content: `Recordatorio de pago por el bot: total a abonar $ ${ars.toLocaleString("es-AR")} (USD ${saldo} × TC ${tc}) con los datos para transferir.` }) }).catch(() => {});
+    return Response.json({ ok: true, enviado: true, ars, tc, saldo });
   }
 
   const phone = digits(body.phone);
