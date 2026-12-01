@@ -12,6 +12,7 @@
 
 import { sendWaText, sendWaTemplate, ensureWaTemplate, uploadWaMedia, forwardWaMedia, sendWaMediaTemplate, waNumber, waTemplateText } from "../../../../lib/wa";
 import { fetchDolar } from "../../../../lib/dolar";
+import { armarRecordatorioPago, lineasCuenta } from "../../../../lib/recordatorio-pago";
 import { igBotConfig, igTexts, igSaveTexts, igStats } from "../../../../lib/ig";
 import { payloadVerificado } from "../../../../lib/auth-server";
 
@@ -234,7 +235,7 @@ export async function POST(req) {
   if (body.action === "recordar_pago") {
     const id = String(body.op_id || "");
     if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Falta la operación" }, { status: 400 });
-    const o = await sb(`/operations?id=eq.${id}&select=id,operation_code,description,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_completed_at,bot_pay_reminder_count,clients(first_name,whatsapp)&limit=1`);
+    const o = await sb(`/operations?id=eq.${id}&select=id,operation_code,description,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_completed_at,bot_pay_reminder_count,sent_notifications,clients(first_name,whatsapp)&limit=1`);
     const op = Array.isArray(o.body) && o.body[0];
     if (!op) return Response.json({ error: "Operación no encontrada" }, { status: 404 });
     if (!op.delivery_completed_at) return Response.json({ error: "Esa operación todavía no se entregó" }, { status: 400 });
@@ -249,19 +250,16 @@ export async function POST(req) {
     const tc = Number(d?.venta) > 0 ? Number(d.venta) : 0;
     if (!tc) return Response.json({ error: "No pude leer el dólar. Probá de nuevo en un momento." }, { status: 502 });
     const stg = await sb(`/gi_settings?select=payment_alias,payment_titular&limit=1`);
-    const cuenta = Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {};
-    const lineas = [...String(cuenta.payment_alias || "").split(/\s*[·|,]\s*/).map((x) => x.trim()).filter(Boolean), cuenta.payment_titular ? `Titular: ${cuenta.payment_titular}` : ""].filter(Boolean);
-    while (lineas.length < 3) lineas.push("Argencargo");
-    const ars = Math.round(saldo * tc);
-    const params = [op.clients.first_name || "Hola", op.description ? `${op.description} (${op.operation_code})` : op.operation_code, `$ ${ars.toLocaleString("es-AR")}`, lineas[0], lineas[1], lineas[2]];
-    const texto = waTemplateText("ri_saldo_pendiente", params);
-    if (!body.enviar) return Response.json({ ok: true, vista: true, texto, ars, tc, saldo, veces: Number(op.bot_pay_reminder_count || 0) });
-    const estado = await ensureWaTemplate("ri_saldo_pendiente");
+    const rec = armarRecordatorioPago({ op, saldo, tc, lineas: lineasCuenta(Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {}) });
+    const ars = rec.ars;
+    const texto = waTemplateText(rec.plantilla, rec.params);
+    if (!body.enviar) return Response.json({ ok: true, vista: true, texto, ars, tc, saldo, con_monto: rec.conMonto, informado: rec.informado, veces: Number(op.bot_pay_reminder_count || 0) });
+    const estado = await ensureWaTemplate(rec.plantilla);
     if (estado !== "APPROVED") return Response.json({ error: estado === "PENDING" || estado === "IN_APPEAL" ? "La plantilla del recordatorio está en revisión de Meta. Probá de nuevo en un rato." : "La plantilla del recordatorio no está disponible en Meta." }, { status: 400 });
-    const w = await sendWaTemplate(op.clients.whatsapp, "ri_saldo_pendiente", params);
+    const w = await sendWaTemplate(op.clients.whatsapp, rec.plantilla, rec.params);
     if (!w?.ok) return Response.json({ error: w?.skipped ? "WhatsApp no configurado" : (w?.error || "Meta rechazó el envío") }, { status: 400 });
-    await sb(`/operations?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ bot_pay_reminder_at: new Date().toISOString(), bot_pay_reminder_count: Number(op.bot_pay_reminder_count || 0) + 1 }) });
-    await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: id, type: "whatsapp", direction: "out", content: `Recordatorio de pago por el bot: total a abonar $ ${ars.toLocaleString("es-AR")} (USD ${saldo} × TC ${tc}) con los datos para transferir.` }) }).catch(() => {});
+    await sb(`/operations?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ bot_pay_reminder_at: new Date().toISOString(), bot_pay_reminder_count: Number(op.bot_pay_reminder_count || 0) + 1, ...(rec.conMonto ? { sent_notifications: { ...(op.sent_notifications || {}), wa_pago_ars: ars, wa_pago_tc: tc } } : {}) }) });
+    await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: id, type: "whatsapp", direction: "out", content: rec.conMonto ? `Recordatorio de pago por el bot: total a abonar $ ${ars.toLocaleString("es-AR")} (USD ${saldo} × TC ${tc}) con los datos para transferir.` : "Recordatorio de pago por el bot: sin monto, sigue valiendo el total informado antes." }) }).catch(() => {});
     return Response.json({ ok: true, enviado: true, ars, tc, saldo });
   }
 

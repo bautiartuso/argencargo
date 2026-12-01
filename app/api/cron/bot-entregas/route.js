@@ -22,6 +22,7 @@
 // Sin credenciales de Meta todo es no-op. ?dry=1 devuelve qué mandaría sin mandar.
 
 import { fetchDolar } from "../../../../lib/dolar";
+import { armarRecordatorioPago, lineasCuenta, PLANTILLAS_RECORDATORIO } from "../../../../lib/recordatorio-pago";
 import { sendWaTemplate, waConfigured, waNumber, ensureWaTemplate, WA_TEMPLATE_NAMES, uploadWaMedia, sendWaMediaTemplate } from "../../../../lib/wa";
 import { tokenRetiro, nombreCargas } from "../../../../lib/link-retiro";
 import { ahorroReempaque, paramsReempaque, recalcularPresupuestoOp, fmtUsd } from "../../../../lib/reempaque-aviso";
@@ -240,6 +241,57 @@ export async function GET(req) {
       }
     }
   } catch (e) { console.error("[bot-entregas] ri_cobro", e.message); out.ri_error = e.message; }
+
+  // ── Recordatorio de pago (01/12/2026, pedido de Bautista: "quiero que se lo mande el bot, no yo") ──
+  // Operación ya entregada que sigue con saldo: el bot recuerda solo cada 3 días, hasta 3 veces, con el
+  // texto que arma lib/recordatorio-pago.js (sin monto si el total en pesos no subió). Cuenta desde el último contacto
+  // por plata: el aviso de cobro, el recordatorio anterior o, si no hubo ninguno, la entrega. Mismo horario
+  // que el cobro (día hábil de 9 a 20 h). No va a las silenciadas, a las de pago diferido ni a las cerradas
+  // (su saldo pasó a la cuenta corriente). El botón "Recordar pago" de Entregas usa el mismo contador.
+  const RECORDAR_CADA_MS = 3 * 86400000, RECORDAR_TOPE = 3;
+  out.recordatorios_pago = [];
+  try {
+    const desdeR = new Date(now - 120 * 86400000).toISOString();
+    const rr = await sb(`/operations?delivery_completed_at=gte.${encodeURIComponent(desdeR)}&is_collected=eq.false&status=eq.entregada&select=id,operation_code,description,service_type,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_deferred,delivery_completed_at,sent_notifications,bot_pay_reminder_at,bot_pay_reminder_count,clients(first_name,whatsapp)`);
+    const cand = (Array.isArray(rr.body) ? rr.body : []).filter((op) => {
+      if (op.service_type === "gestion_integral" || op.collection_deferred || op.sent_notifications?.silenciada) return false;
+      if (Number(op.bot_pay_reminder_count || 0) >= RECORDAR_TOPE || !waNumber(op.clients?.whatsapp)) return false;
+      const ultimo = Math.max(Date.parse(op.bot_pay_reminder_at || 0) || 0, Date.parse(op.sent_notifications?.wa_ri_cobro || 0) || 0, Date.parse(op.delivery_completed_at) || 0);
+      return ultimo > 0 && now - ultimo >= RECORDAR_CADA_MS;
+    });
+    if (cand.length) {
+      const pr = await sb(`/operation_client_payments?operation_id=in.(${cand.map((o) => o.id).join(",")})&select=operation_id,amount_usd`);
+      const pagosR = {};
+      for (const pg of Array.isArray(pr.body) ? pr.body : []) pagosR[pg.operation_id] = (pagosR[pg.operation_id] || 0) + Number(pg.amount_usd || 0);
+      const saldoR = (op) => Math.round(Math.max(0, Number(op.budget_total || 0) + Number(op.debt_applied_usd || 0) - Number(op.total_anticipos || 0) - (pagosR[op.id] || 0) - Number(op.credit_applied_usd || 0) - Number(op.discount_applied_usd || 0)) * 100) / 100;
+      let tcR = 0, lineasR = null;
+      // Las dos plantillas se dan de alta en Meta apenas hay una operación para recordar (aunque sea fuera
+      // de horario): así la aprobación ya está cuando toca mandar.
+      const estadosR = {};
+      for (const op of cand) {
+        const saldo = saldoR(op);
+        if (saldo <= 0.005) continue;
+        const nro = Number(op.bot_pay_reminder_count || 0) + 1;
+        if (!dry && !Object.keys(estadosR).length) for (const n of PLANTILLAS_RECORDATORIO) estadosR[n] = (await ensureWaTemplate(n)) || "sin_estado";
+        if (!tcR) {
+          const d = await fetchDolar({ signal: AbortSignal.timeout(4000) }).then((r) => r.ok ? r.json() : null).catch(() => null);
+          tcR = Number(d?.venta) > 0 ? Number(d.venta) : 0;
+          if (!tcR) { out.recordatorio_error = "sin tipo de cambio (DolarAPI) — se reintenta en 5 min"; break; }
+          const stg = await sb(`/gi_settings?select=payment_alias,payment_titular&limit=1`);
+          lineasR = lineasCuenta(Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {});
+        }
+        const rec = armarRecordatorioPago({ op, saldo, tc: tcR, lineas: lineasR });
+        out.recordatorios_pago.push(`${op.operation_code} → recordatorio ${nro} de ${RECORDAR_TOPE} · ${rec.conMonto ? `con total $ ${rec.ars.toLocaleString("es-AR")}` : "sin monto (el total de hoy no supera el informado)"} (USD ${saldo})${diaHabil ? "" : " · espera día hábil 9-20 h"}`);
+        if (dry || !diaHabil) continue;
+        if (estadosR[rec.plantilla] !== "APPROVED") { out.recordatorio_plantilla = `${rec.plantilla}: ${estadosR[rec.plantilla]} en Meta — se reintenta en 5 min`; continue; }
+        const w = await sendWaTemplate(op.clients?.whatsapp, rec.plantilla, rec.params);
+        if (!w?.ok) { console.error("[bot-entregas] recordatorio de pago falló", op.operation_code, w?.error); out.recordatorio_error = `${op.operation_code}: ${w?.error || "envío falló"}`; continue; }
+        out.recordatorios_enviados = (out.recordatorios_enviados || 0) + 1;
+        await sb(`/operations?id=eq.${op.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ bot_pay_reminder_at: new Date().toISOString(), bot_pay_reminder_count: nro, ...(rec.conMonto ? { sent_notifications: { ...(op.sent_notifications || {}), wa_pago_ars: rec.ars, wa_pago_tc: tcR } } : {}) }) });
+        await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: op.id, type: "whatsapp", direction: "out", content: rec.conMonto ? `Argy (recordatorio de pago ${nro} de ${RECORDAR_TOPE}): total a abonar $ ${rec.ars.toLocaleString("es-AR")} (USD ${saldo} × TC ${tcR}) con los datos para transferir.` : `Argy (recordatorio de pago ${nro} de ${RECORDAR_TOPE}): sin monto, sigue valiendo el total informado antes.` }) }).catch(() => {});
+      }
+    }
+  } catch (e) { console.error("[bot-entregas] recordatorio de pago", e.message); out.recordatorio_error = e.message; }
 
   // ── Reempaque con ahorro: se le cuenta al cliente ──
   // (20/11/2026) Cuando un reempaque baja el peso facturable y con eso el flete, el bot le dice
