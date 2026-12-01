@@ -9873,6 +9873,22 @@ function CarrierPickupBlock({flight,token,onReload}){
     setSaving(false);
     onReload();
   };
+  // Fecha estimada de llegada de UPS (01/12/2026): en FedEx y DHL la trae el seguimiento automático; en UPS
+  // se copia a mano de ups.com. Se carga acá una vez y queda en todas las operaciones del vuelo.
+  const esUps=carrierKey(flight.international_carrier)==="ups";
+  const [etaUps,setEtaUps]=useState("");
+  const [etaGuardando,setEtaGuardando]=useState(false);
+  const opsDelVuelo=async()=>{const fo=await dq("flight_operations",{token,filters:`?flight_id=eq.${flight.id}&select=operations(id,operation_code,status,eta)`});return (Array.isArray(fo)?fo:[]).map(x=>x.operations).filter(o=>o&&o.status!=="cancelada");};
+  useEffect(()=>{if(!esUps)return;let vivo=true;opsDelVuelo().then(ops=>{if(vivo)setEtaUps(ops.map(o=>o.eta).filter(Boolean).map(e=>String(e).slice(0,10)).sort()[0]||"");});return()=>{vivo=false;};},[flight.id,esUps]);
+  const guardarEta=async(v)=>{
+    setEtaUps(v||"");setEtaGuardando(true);
+    const ops=await opsDelVuelo();
+    const r=ops.length?await dq("operations",{method:"PATCH",token,filters:`?id=in.(${ops.map(o=>o.id).join(",")})`,body:{eta:v||null},headers:{Prefer:"return=minimal"}}):null;
+    setEtaGuardando(false);
+    if(r&&r.message){toast("No se pudo guardar la fecha: "+r.message,"error");return;}
+    toast(v?`Llegada estimada cargada en ${ops.length} operación${ops.length!==1?"es":""}`:"Llegada estimada quitada","success");
+    onReload();
+  };
   // Movimientos de UPS pegados desde el vuelo (01/12/2026): UPS no tiene seguimiento automático y antes
   // había que pegarlos operación por operación. Acá se pegan una vez y quedan en todas las del vuelo.
   const [pegar,setPegar]=useState(null); // null = cerrado · {ops:[{id,operation_code}], ya:Set("opId|external_id")}
@@ -9933,6 +9949,10 @@ function CarrierPickupBlock({flight,token,onReload}){
         <div style={{minWidth:200}}>
           <Inp label="Fecha de recolección (manual UPS)" type="date" value={localPickup} onChange={savePickup}/>
           {saving&&<p style={{fontSize:10,color:"rgba(255,255,255,0.4)",margin:"4px 0 0",fontStyle:"italic"}}>Guardando...</p>}
+        </div>
+        <div style={{minWidth:200}}>
+          <Inp label="Llegada estimada (ETA)" type="date" value={etaUps} onChange={guardarEta}/>
+          {etaGuardando&&<p style={{fontSize:10,color:"rgba(255,255,255,0.4)",margin:"4px 0 0",fontStyle:"italic"}}>Guardando...</p>}
         </div>
       </>:<>
         <div>
