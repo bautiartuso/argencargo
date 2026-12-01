@@ -20999,7 +20999,6 @@ function MaritimePanel({token,allClients=[]}){
             </div>
             <div style={{display:"flex",gap:5}}>
               {verPlata&&<button onClick={()=>openCostModalForContainer(c)} title="Cargar el costo de cada operación" style={btnMini("#4ade80")}>💲 Costos</button>}
-              <button onClick={()=>setContainerStatus(c,"en_transito")} title="Volver a en viaje" style={btnGhost}>↶</button>
               <button onClick={()=>setEditingContainer(c)} style={btnMini("#60a5fa",{padding:"5px 9px"})}>✎</button>
               <button onClick={()=>delContainer(c)} style={btnMini("#f87171",{padding:"5px 9px"})}>🗑</button>
             </div>
@@ -22510,7 +22509,7 @@ function MtHistorial({ctx}){
   const toggle=(id)=>setOpen(p=>{const n=new Set(p);if(n.has(id))n.delete(id);else n.add(id);return n;});
   const run=async(key,fn)=>{if(busy)return;setBusy(key);try{await fn();}catch(e){console.error(e);toast(`Error: ${e?.message||e}`,"error");}finally{setBusy(null);}};
   const crearOps=(c)=>run(`${c.id}:ops`,async()=>{const r=await actions.createOpsForContainer(c);if(r?.msg)actions.flash(`✅ ${c.code}${r.msg}`);await Promise.resolve(actions.reload());hist.refresh();});
-  const volver=(c)=>run(`${c.id}:volver`,async()=>{await actions.setContainerStatus(c,"en_transito");hist.refresh();});
+  // El botón "volver a en tránsito" se sacó el 01/12/2026: un toque sin querer sacaba el contenedor de arribados.
   const th=(t,extra)=><th style={{...mtxS.th,...(extra||{})}}>{t}</th>;
 
   return <div>
@@ -22562,7 +22561,6 @@ function MtHistorial({ctx}){
                     {r.sinOperar>0&&(verPlata?<MtxBtn color={MTX.green} disabled={b("ops")} onClick={()=>crearOps(c)} title="Crear las operaciones de las cargas sin operar">{b("ops")?"⏳":"Crear ops"}</MtxBtn>:<span style={{fontSize:10.5,color:MTX.amber,fontStyle:"italic",alignSelf:"center"}}>esperando a Bautista</span>)}
                     <MtxBtn color={IC} onClick={()=>actions.linkOperated(c)} title="Vincular cargas ya operadas (sin contenedor) a este contenedor">🔗</MtxBtn>
                     {verPlata&&<MtxBtn color={MTX.green} onClick={()=>actions.openCostModal(c)} title="Cargar el costo de cada operación">💲</MtxBtn>}
-                    <MtxBtn color="#9ca3af" disabled={b("volver")} onClick={()=>volver(c)} title="Volver a en tránsito">↶</MtxBtn>
                     <MtxBtn color={MTX.blue} onClick={()=>actions.editContainer(c)} title="Editar contenedor">✎</MtxBtn>
                   </div>
                 </td>
