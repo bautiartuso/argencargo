@@ -990,8 +990,14 @@ function parseUpsTracking(text){
     let h=0;for(let k=0;k<hashSrc.length;k++){h=((h<<5)-h+hashSrc.charCodeAt(k))|0;}
     const external_id=`ups_paste_${Math.abs(h).toString(36)}`;
     return {occurred_at:iso,title:realTitle,description:realDescription,location:realLocation,external_id};
-  }).filter(Boolean);
+  }).filter(Boolean)
+    // "Label Created" no es un movimiento: el courier todavía no tiene el paquete (01/12/2026).
+    .filter(e=>!/^(label created|etiqueta creada)$/i.test(String(e.title||"").trim())&&!/^(label created|etiqueta creada)$/i.test(String(e.description||"").trim()));
 }
+// El courier ya tiene el paquete: en UPS es el movimiento "We Have Your Package". Devuelve la fecha (AAAA-MM-DD)
+// del más viejo de los pegados, o null.
+const UPS_RECOLECCION=/we have your package|tenemos (su|tu) paquete/i;
+const fechaRecoleccionUps=(evs)=>(evs||[]).filter(e=>UPS_RECOLECCION.test(`${e.title||""} ${e.description||""}`)).map(e=>String(e.occurred_at).slice(0,10)).sort()[0]||null;
 
 // Notas internas + recordatorios por op (admin only)
 function OperationNotesPanel({opId,token}){
@@ -9904,18 +9910,23 @@ function CarrierPickupBlock({flight,token,onReload}){
   };
   const pegFilas=pegar&&!pegar.cargando?pegar.ops.flatMap(o=>pegEventos.filter(p=>!pegar.ya.has(`${o.id}|${p.external_id}`)).map(p=>({operation_id:o.id,title:sinUps(p.title),description:sinUps(p.description),location:sinUps(p.location),occurred_at:p.occurred_at,is_visible_to_client:true,source:"ups_manual",carrier:"UPS",external_id:p.external_id,created_by:null}))):[];
   const pegNuevos=pegar&&!pegar.cargando?pegEventos.filter(p=>pegar.ops.some(o=>!pegar.ya.has(`${o.id}|${p.external_id}`))).length:0;
+  // La fecha de recolección sale sola del movimiento "We Have Your Package" (01/12/2026). Solo se marca si
+  // el vuelo todavía no la tiene: una fecha ya cargada no se pisa.
+  const pegRecoleccion=!flight.carrier_pickup_at&&!localPickup?fechaRecoleccionUps(pegEventos):null;
   const guardarPegados=async()=>{
-    if(!pegFilas.length||pegGuardando)return;
+    if((!pegFilas.length&&!pegRecoleccion)||pegGuardando)return;
     setPegGuardando(true);
-    const r=await dq("tracking_events",{method:"POST",token,body:pegFilas,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}});
+    const r=pegFilas.length?await dq("tracking_events",{method:"POST",token,body:pegFilas,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}}):null;
+    if(r&&r.message){setPegGuardando(false);toast("No se pudieron guardar los movimientos: "+r.message,"error");return;}
+    if(pegRecoleccion){await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}&carrier_pickup_at=is.null`,body:{carrier_pickup_at:pegRecoleccion+"T12:00:00-03",carrier_pickup_source:"manual_ups"}});setLocalPickup(pegRecoleccion);}
     setPegGuardando(false);
-    if(r&&r.message){toast("No se pudieron guardar los movimientos: "+r.message,"error");return;}
-    toast(`${pegNuevos} movimiento${pegNuevos!==1?"s":""} en ${pegar.ops.length} operación${pegar.ops.length!==1?"es":""}`,"success");
+    const partes=[];if(pegNuevos)partes.push(`${pegNuevos} movimiento${pegNuevos!==1?"s":""} en ${pegar.ops.length} operación${pegar.ops.length!==1?"es":""}`);if(pegRecoleccion)partes.push(`recolección el ${pegRecoleccion.split("-").reverse().join("/")}`);
+    toast(partes.join(" · "),"success");
     setPegar(null);setPegTexto("");onReload();
   };
   return <div style={{padding:"14px 16px",background:"rgba(0,0,0,0.18)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,margin:"0 0 12px"}}>
-      <p style={{fontSize:10.5,fontWeight:800,color:"#E8D098",margin:0,textTransform:"uppercase",letterSpacing:"0.1em"}}>Recolección del carrier</p>
+      <p style={{fontSize:10.5,fontWeight:800,color:"#E8D098",margin:0,textTransform:"uppercase",letterSpacing:"0.1em"}}>Recolección del courier</p>
       {carrierKey(flight.international_carrier)==="ups"&&<button type="button" onClick={abrirPegar} style={{height:30,padding:"0 12px",borderRadius:9,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(232,208,152,0.1)",color:"#E8D098",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>Pegar movimientos de UPS</button>}
     </div>
     {pegar&&<div onClick={()=>!pegGuardando&&setPegar(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
@@ -9938,9 +9949,10 @@ function CarrierPickupBlock({flight,token,onReload}){
           </div>;})}
         </div>}
         {pegTexto&&pegEventos.length===0&&<p style={{margin:"0 0 14px",fontSize:12,color:"#fbbf24"}}>No encontré movimientos en ese texto.</p>}
+        {pegRecoleccion&&<p style={{margin:"0 0 14px",fontSize:12.5,color:"#E8D098",fontWeight:700}}>Recolección del courier: {pegRecoleccion.split("-").reverse().join("/")}</p>}
         <div style={{display:"flex",justifyContent:"flex-end",gap:8,paddingTop:14,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
           <Btn onClick={()=>!pegGuardando&&setPegar(null)} variant="secondary" small>Cancelar</Btn>
-          <Btn onClick={guardarPegados} disabled={pegGuardando||!pegFilas.length} small>{pegGuardando?"Guardando…":pegEventos.length&&!pegFilas.length&&!pegar.cargando?"Ya estaban cargados":`Guardar ${pegNuevos||""} movimiento${pegNuevos===1?"":"s"}`.replace("  "," ")}</Btn>
+          <Btn onClick={guardarPegados} disabled={pegGuardando||(!pegFilas.length&&!pegRecoleccion)} small>{pegGuardando?"Guardando…":pegFilas.length?`Guardar ${pegNuevos} movimiento${pegNuevos===1?"":"s"}`:pegRecoleccion?"Marcar la recolección":pegEventos.length&&!pegar.cargando?"Ya estaban cargados":"Guardar"}</Btn>
         </div>
       </div>
     </div>}
@@ -9957,7 +9969,7 @@ function CarrierPickupBlock({flight,token,onReload}){
       </>:<>
         <div>
           <p style={{fontSize:10,color:"rgba(255,255,255,0.4)",margin:"0 0 3px",textTransform:"uppercase",letterSpacing:"0.06em",fontWeight:700}}>{car.toUpperCase()}</p>
-          <p style={{fontSize:13,color:"#fff",margin:0,fontWeight:600}}>{flight.carrier_pickup_at?formatDate(flight.carrier_pickup_at):<span style={{color:"#fbbf24"}}>Pendiente · esperando 1er evento del carrier</span>}</p>
+          <p style={{fontSize:13,color:"#fff",margin:0,fontWeight:600}}>{flight.carrier_pickup_at?formatDate(flight.carrier_pickup_at):<span style={{color:"#fbbf24"}}>Pendiente · esperando 1er evento del courier</span>}</p>
           <p style={{fontSize:10,color:"rgba(255,255,255,0.4)",margin:"3px 0 0",fontStyle:"italic"}}>Se completa automáticamente con la API</p>
         </div>
       </>}
@@ -11332,7 +11344,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           <FeDato label="Bultos" value={nB}/>
           <FeDato label="Bruto" value={kg(tBruto)}/>
           <FeDato label="Facturable" value={kg(tFact)} color={GOLD_LIGHT} sub={`agente ↑ ${kg(tFactAg)}${tFactAg>tFact?` (+${n2(tFactAg-tFact)})`:""}`} title="Máx. bruto vs volumétrico con el divisor del agente. El agente redondea cada bulto al medio kilo para arriba."/>
-          <FeDato label="/6000 ↑" value={kg(tFact6)} color="#93c5fd" title="Facturable con volumétrico a /6000 y redondeo ↑ por bulto (lo que suele cobrar el carrier)"/>
+          <FeDato label="/6000 ↑" value={kg(tFact6)} color="#93c5fd" title="Facturable con volumétrico a /6000 y redondeo ↑ por bulto (lo que suele cobrar el courier)"/>
           <FeDato label="Valor declarado" value={usd(totalDeclaredUSD)} sub={`${items.length} ítem${items.length!==1?"s":""} en factura`}/>
           {flight.international_carrier&&<FeDato label="Courier" value={flight.international_carrier} sub={flight.international_tracking||null} mono/>}
           {!esEmpleado()&&Number(flight.total_cost_usd||0)>0&&<FeDato label="Costo agente" value={usd(flight.total_cost_usd)} color="#4ade80" sub={Number(flight.total_weight_kg||0)>0?`${Number(flight.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg · ${usd(Number(flight.total_cost_usd)/Number(flight.total_weight_kg))}/kg`:null}/>}
@@ -13743,7 +13755,7 @@ function AgentsPanel({token}){
                 // UPS sin cargar → ? que invita a completar manualmente
                 if(car==="ups")return {txt:"?",color:"#a78bfa",title:"UPS · cargar fecha de pickup manual desde el detalle del vuelo"};
                 // DHL/FedEx esperando primer evento del carrier → celda vacía (sin "—" ni "0.0")
-                return {txt:"",color:"rgba(255,255,255,0.3)",title:"Esperando primer evento del carrier"};
+                return {txt:"",color:"rgba(255,255,255,0.3)",title:"Esperando primer evento del courier"};
               }
               const days=(new Date(f.carrier_pickup_at)-new Date(desde))/86400000;
               const color=days<=2?"#22c55e":days<=4?"#fbbf24":"#f87171";
