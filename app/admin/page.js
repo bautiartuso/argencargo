@@ -12529,6 +12529,65 @@ function HuerfanosPanel({token,unassigned,setUnassigned,signups,onFlash}){
   </div>;
 }
 
+// Cotización de una operación del depósito por una vía, en el formato nuevo de PDF (01/12/2026).
+// "aereo_a_china" es el presupuesto de la op tal cual (tarifa vigente de la op). Las marítimas cotizan la misma
+// mercadería y los mismos bultos por barco con las tarifas de hoy. Devuelve el total que ve el cliente
+// (con impuestos, aunque los pague aparte) y los datos listos para abrirCotizacionPdf.
+const VIAS_COTIZAR={
+  aereo_a_china:{key:"aereo_a_china",name:"Aéreo Courier Comercial",type:"aereo_a",channel:"aereo_blanco"},
+  maritimo_a_china:{key:"maritimo_a_china",name:"Marítimo Carga LCL/FCL",type:"maritimo_a",channel:"maritimo_blanco"},
+  maritimo_b:{key:"maritimo_b",name:"Marítimo Integral AC",type:"maritimo_b",channel:"maritimo_negro"},
+};
+function cotizarOpPorVia({o,clave,items,pkgs,tarifas,config,overrides,client}){
+  const v=VIAS_COTIZAR[clave];const isUSA=o.origin==="USA";const esAereo=clave==="aereo_a_china";
+  const r=esAereo
+    ?calcOpBudget({...o,channel:"aereo_blanco"},items,pkgs,tarifas,config,overrides,client)
+    :calcOpBudget({channel:v.channel,origin:o.origin||"China",shipping_to_door:false,shipping_cost:0,has_battery:!!o.has_battery,has_phones:!!o.has_phones},items,pkgs,tarifas,config,overrides,client);
+  const c={...v,info:esAereo?(isUSA?"3-5 días hábiles":"7-10 días hábiles"):(isUSA?"40 días":"60-70 días"),...r};
+  const td=c.taxDetail||{};const esIntegral=c.type==="maritimo_b";
+  const bd={...td,isBlanco:!esIntegral,isAereo:esAereo,isMaritimo:!esAereo};
+  // Desaduanaje cargado a mano en el presupuesto de la op: pisa la tabla (solo en el aéreo).
+  const desManual=esAereo&&o.budget_tax_detail?.desembolso_manual;
+  const desEff=desManual?Number(o.budget_tax_detail.desembolso||0):Number(td.desembolso||0);
+  const ivaDesEff=desManual?desEff*0.21:Number(td.ivaDesembolso||0);
+  const total=Number(c.totalAbonar||0)+(c.taxesBilledByArgencargo===false?Number(c.totalTax||0):0)+(desEff+ivaDesEff)-(Number(td.desembolso||0)+Number(td.ivaDesembolso||0));
+  const datos=armarDatosAdmin({
+    ch:{...c,bd},
+    eff:{bd,desEff,ivaDesEff,recargoValor:esIntegral?Number(c.surcharge||0):0,effTotal:total},
+    products:items.map(it=>({description:it.description,quantity:it.quantity,unit_price:it.unit_price_usd,package_ids:it.package_ids||null,ncm:{ncm_code:it.ncm_code,import_duty_rate:it.import_duty_rate,statistics_rate:it.statistics_rate,iva_rate:it.iva_rate,intervention:it.intervention||null}})),
+    pkgs:pkgs.map(pk=>({id:pk.id,qty:pk.quantity||1,length:pk.length_cm,width:pk.width_cm,height:pk.height_cm,weight:pk.gross_weight_kg})),
+    origin:o.origin||"China",taxCond:client?.tax_condition||"",
+    clientName:client?`${client.first_name||""} ${client.last_name||""}`.trim():(o.clients?`${o.clients.first_name||""}`.trim():""),
+    codigo:o.operation_code,
+  });
+  return {clave,nombre:v.name,total,datos};
+}
+// Un botón por vía marítima posible, con el total que ve el cliente a la vista; al tocarlo abre el PDF de esa
+// vía. LCL/FCL arranca en 0,5 m³ y no sale de USA; el Integral está siempre que haya medidas. Sin la NCM de
+// todos los productos el LCL/FCL no se puede calcular (los impuestos dependen de la posición).
+function BotonesMaritimo({o,items,pkgs,token}){
+  const [vias,setVias]=useState(null);
+  const firma=`${o.id}|${o.origin}|${items.map(i=>`${i.id}:${i.quantity}:${i.unit_price_usd}:${i.ncm_code}:${i.import_duty_rate}:${i.statistics_rate}:${i.iva_rate}`).join(",")}|${pkgs.map(pk=>`${pk.id}:${pk.quantity}:${pk.length_cm}:${pk.width_cm}:${pk.height_cm}:${pk.gross_weight_kg}`).join(",")}`;
+  useEffect(()=>{let vivo=true;(async()=>{
+    const cbm=pkgs.reduce((t,pk)=>{const l=Number(pk.length_cm||0),w=Number(pk.width_cm||0),h=Number(pk.height_cm||0);return t+(l&&w&&h?(l*w*h/1e6)*Number(pk.quantity||1):0);},0);
+    if(!(cbm>0)){if(vivo)setVias([]);return;}
+    try{
+      const [tar,cfg,ovr,cl]=await Promise.all([
+        dq("tariffs",{token,filters:"?select=*"}),dq("calc_config",{token,filters:"?select=*"}),
+        o.client_id?dq("client_tariff_overrides",{token,filters:`?client_id=eq.${o.client_id}&select=*`}):Promise.resolve([]),
+        o.client_id?dq("clients",{token,filters:`?id=eq.${o.client_id}&select=*&limit=1`}):Promise.resolve([]),
+      ]);
+      const config={};(Array.isArray(cfg)?cfg:[]).forEach(r=>{config[r.key]=Number(r.value);});
+      const base={o,items,pkgs,tarifas:Array.isArray(tar)?tar:[],config,overrides:Array.isArray(ovr)?ovr:[],client:Array.isArray(cl)?cl[0]:null};
+      const sinNcm=items.some(it=>!isValidNcmCode(it.ncm_code));
+      const claves=o.origin==="USA"||cbm<0.5?["maritimo_b"]:["maritimo_a_china","maritimo_b"];
+      const out=claves.map(clave=>clave==="maritimo_a_china"&&sinNcm?{clave,nombre:VIAS_COTIZAR[clave].name,falta:"falta la NCM"}:cotizarOpPorVia({...base,clave}));
+      if(vivo)setVias(out);
+    }catch(e){console.error("cotizar marítimo",e);if(vivo)setVias([]);}
+  })();return()=>{vivo=false;};},[firma,token]);
+  if(!vias)return <span style={{padding:"6px 12px",fontSize:11,fontWeight:700,color:"rgba(147,197,253,0.6)"}}>Cotizando marítimo…</span>;
+  return <>{vias.map(v=><button key={v.clave} type="button" disabled={!!v.falta} onClick={(e)=>{e.stopPropagation();if(v.datos)abrirCotizacionPdf(v.datos);}} title={v.falta?"Clasificá la NCM de todos los productos para cotizar esta vía":"Abrir el PDF de la cotización por esta vía"} style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(96,165,250,0.45)",background:"rgba(96,165,250,0.1)",color:"#93c5fd",cursor:v.falta?"not-allowed":"pointer",opacity:v.falta?0.55:1,whiteSpace:"nowrap"}}>🚢 {v.nombre} · {v.falta||`USD ${Number(v.total||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`}</button>)}</>;
+}
 function AgentsPanel({token}){
   // Persistimos también la sub-tab (depósito/vuelos/cc agentes/...) y el vuelo seleccionado
   // para que al recargar dentro del panel de agentes volvamos al mismo subview.
@@ -12688,12 +12747,9 @@ function AgentsPanel({token}){
   const [pdfBusy,setPdfBusy]=useState(null);
   // Presupuesto PDF (formato "Cotización Argencargo"), SOLO aéreo A (Courier Comercial).
   // Auto-clasifica la NCM de los productos que no la tengan (IA) antes de armar la coti.
-  // via "aereo" = el presupuesto de la op tal cual. via "maritimo" (01/12/2026) = la misma mercadería y los
-  // mismos bultos cotizados por barco, con las tarifas de hoy: menos de 0,5 m³ va por Integral; desde 0,5 m³
-  // el responsable inscripto va por LCL/FCL y el resto por la más barata de las dos. Desde USA solo Integral.
-  // Las dos salen en el formato nuevo de cotización (lib/cotizacion-pdf.js), el mismo de la calculadora.
-  const exportQuotePdf=async(o,via="aereo")=>{
-    setPdfBusy(via==="maritimo"?`${o.id}:mar`:o.id);
+  // Sale en el formato nuevo de cotización (lib/cotizacion-pdf.js), el mismo de la calculadora (01/12/2026).
+  const exportQuotePdf=async(o)=>{
+    setPdfBusy(o.id);
     try{
       let [tar,cfg,its,pks,ovr,cl]=await Promise.all([
         dq("tariffs",{token,filters:"?select=*"}),
@@ -12719,37 +12775,8 @@ function AgentsPanel({token}){
           }
         }catch(e){console.error("ncm auto",it.id,e);}
       }
-      const tarifas=Array.isArray(tar)?tar:[];
-      const isUSA=o.origin==="USA",isRI=client?.tax_condition==="responsable_inscripto";
-      const totalDe=(r)=>Number(r.totalAbonar||0)+(r.taxesBilledByArgencargo===false?Number(r.totalTax||0):0);
-      let c=null;
-      if(via==="maritimo"){
-        const cbm=pkgs.reduce((t,pk)=>{const l=Number(pk.length_cm||0),w=Number(pk.width_cm||0),h=Number(pk.height_cm||0);return t+(l&&w&&h?(l*w*h/1e6)*Number(pk.quantity||1):0);},0);
-        if(!(cbm>0)){toast("Faltan las medidas de los bultos para cotizar el marítimo","error");setPdfBusy(null);return;}
-        const VIAS={maritimo_a_china:{key:"maritimo_a_china",name:"Marítimo Carga LCL/FCL",info:"60-70 días",type:"maritimo_a",channel:"maritimo_blanco"},maritimo_b:{key:"maritimo_b",name:"Marítimo Integral AC",info:isUSA?"40 días":"60-70 días",type:"maritimo_b",channel:"maritimo_negro"}};
-        const claves=isUSA||cbm<0.5?["maritimo_b"]:isRI?["maritimo_a_china"]:["maritimo_a_china","maritimo_b"];
-        const calc=claves.map(k=>({...VIAS[k],...calcOpBudget({channel:VIAS[k].channel,origin:o.origin||"China",shipping_to_door:false,shipping_cost:0,has_battery:!!o.has_battery,has_phones:!!o.has_phones},items,pkgs,tarifas,config,overrides,client)}));
-        c=calc.reduce((x,y)=>totalDe(x)<=totalDe(y)?x:y);
-      }else{
-        // Flete/seguro/total con la tarifa vigente de la op; desglose de impuestos por NCM.
-        c={key:"aereo_a_china",name:"Aéreo Courier Comercial",info:isUSA?"3-5 días hábiles":"7-10 días hábiles",type:"aereo_a",...calcOpBudget(o,items,pkgs,tarifas,config,overrides,client)};
-      }
-      const td=c.taxDetail||{};const esIntegral=c.type==="maritimo_b";
-      const bd={...td,isBlanco:!esIntegral,isAereo:c.key.includes("aereo"),isMaritimo:c.key.includes("maritimo")};
-      // Desaduanaje cargado a mano en el presupuesto de la op: pisa la tabla (solo en el aéreo).
-      const desManual=via!=="maritimo"&&o.budget_tax_detail?.desembolso_manual;
-      const desEff=desManual?Number(o.budget_tax_detail.desembolso||0):Number(td.desembolso||0);
-      const ivaDesEff=desManual?desEff*0.21:Number(td.ivaDesembolso||0);
-      const effTotal=totalDe(c)+(desEff+ivaDesEff)-(Number(td.desembolso||0)+Number(td.ivaDesembolso||0));
-      abrirCotizacionPdf(armarDatosAdmin({
-        ch:{...c,bd},
-        eff:{bd,desEff,ivaDesEff,recargoValor:esIntegral?Number(c.surcharge||0):0,effTotal},
-        products:items.map(it=>({description:it.description,quantity:it.quantity,unit_price:it.unit_price_usd,package_ids:it.package_ids||null,ncm:{ncm_code:it.ncm_code,import_duty_rate:it.import_duty_rate,statistics_rate:it.statistics_rate,iva_rate:it.iva_rate,intervention:it.intervention||null}})),
-        pkgs:pkgs.map(pk=>({id:pk.id,qty:pk.quantity||1,length:pk.length_cm,width:pk.width_cm,height:pk.height_cm,weight:pk.gross_weight_kg})),
-        origin:o.origin||"China",taxCond:client?.tax_condition||"",
-        clientName:client?`${client.first_name||""} ${client.last_name||""}`.trim():(o.clients?`${o.clients.first_name||""}`.trim():""),
-        codigo:o.operation_code,
-      }));
+      // Flete/seguro/total con la tarifa vigente de la op; desglose de impuestos por NCM.
+      abrirCotizacionPdf(cotizarOpPorVia({o,clave:"aereo_a_china",items,pkgs,tarifas:Array.isArray(tar)?tar:[],config,overrides,client}).datos);
     }catch(e){console.error("export presupuesto",e);alertDialog("No se pudo generar el presupuesto: "+(e.message||e));}
     setPdfBusy(null);
   };
@@ -13291,7 +13318,7 @@ function AgentsPanel({token}){
                       <span style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.4)",textTransform:"uppercase",letterSpacing:"0.05em"}}>Detalle de {o.operation_code}</span>
                       <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
                         {itemsOfOp.length>0&&pkgsOfOp.length>0&&<button onClick={(e)=>{e.stopPropagation();exportQuotePdf({...o,channel:"aereo_blanco"});}} disabled={pdfBusy===o.id} title="Generar presupuesto en PDF para el cliente (clasifica la NCM faltante con IA)" style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:pdfBusy===o.id?"wait":"pointer",opacity:pdfBusy===o.id?0.6:1}}>{pdfBusy===o.id?"Clasificando y generando…":"📄 Presupuesto PDF"}</button>}
-                        {itemsOfOp.length>0&&pkgsOfOp.length>0&&<button onClick={(e)=>{e.stopPropagation();exportQuotePdf(o,"maritimo");}} disabled={pdfBusy===`${o.id}:mar`} title="Cotiza esta misma mercadería y estos bultos por barco, en PDF" style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(96,165,250,0.45)",background:"rgba(96,165,250,0.1)",color:"#93c5fd",cursor:pdfBusy===`${o.id}:mar`?"wait":"pointer",opacity:pdfBusy===`${o.id}:mar`?0.6:1}}>{pdfBusy===`${o.id}:mar`?"Cotizando…":"🚢 Presupuestar marítimo"}</button>}
+                        {itemsOfOp.length>0&&pkgsOfOp.length>0&&<BotonesMaritimo o={o} items={itemsOfOp} pkgs={pkgsOfOp} token={token}/>}
                         {rpk?.status==="pending"&&<span style={{fontSize:11,fontWeight:700,padding:"5px 10px",borderRadius:6,background:"rgba(251,191,36,0.12)",color:"#fbbf24",border:"1px solid rgba(251,191,36,0.3)"}}>⏳ Reempaque pedido</span>}
                         {rpk?.status==="done"&&(()=>{const before=Number(rpk.original_billable_kg||0),after=Number(rpk.new_billable_kg||0),delta=before-after;const hasSnap=Array.isArray(rpk.original_packages_snapshot)||Array.isArray(rpk.new_packages_snapshot);const isOpen=expandedRepack===o.id;return <>
                           <span title={`${before.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg → ${after.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`} style={{fontSize:11,fontWeight:700,padding:"5px 10px",borderRadius:6,background:"rgba(34,197,94,0.12)",color:"#22c55e",border:"1px solid rgba(34,197,94,0.3)"}}>✅ Reempaque hecho{delta>0?` (−${delta.toFixed(1)} kg)`:""}</span>
