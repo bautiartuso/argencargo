@@ -21031,7 +21031,25 @@ function MaritimePanel({token,allClients=[]}){
           </div>
           {abierto&&<>
             {lista.length>0&&!compacta&&<div className="mt-v-grid mt-v-head" style={{gridTemplateColumns:COLS_CONT}}><div/><div/><div>Cliente</div><div>Mercadería</div><div>Tipo</div><div>Bultos · Volumen{verPlata?" · Costo · Ganancia":""}</div><div style={{textAlign:"right"}}>Acciones</div></div>}
-            {lista.length===0?vacio(todas.length?"Nada coincide con la búsqueda.":"Sin cargas. Tildalas en En depósito y usá 🚢 Contenedor."):lista.map(sh=>filaCont(sh,todas))}
+            {lista.length===0?vacio(todas.length?"Nada coincide con la búsqueda.":"Sin cargas. Tildalas en En depósito y usá 🚢 Contenedor."):(()=>{
+              // Cargas del mismo cliente juntas (02/12/2026): siguen siendo cargas separadas, pero van una debajo
+              // de la otra dentro de un mismo bloque, con el subtotal del cliente arriba. El orden entre clientes
+              // es el de siempre (por la primera carga de cada uno); las cargas sin cliente no se agrupan.
+              const grupos=[];const pos={};
+              lista.forEach(sh=>{const k=sh.client_id||`_${sh.id}`;if(pos[k]==null){pos[k]=grupos.length;grupos.push([]);}grupos[pos[k]].push(sh);});
+              return grupos.map(g=>{
+                if(g.length<2)return filaCont(g[0],todas);
+                const cl=cliMap[g[0].client_id];const bG=g.reduce((a,x)=>a+bultosOf(x.id),0),mG=sumCbm(g);
+                return <div key={`g:${g[0].client_id}`} style={{borderLeft:"3px solid rgba(232,208,152,0.6)",background:"rgba(232,208,152,0.035)"}}>
+                  <div style={{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",padding:"8px 18px 6px",borderBottom:"1px solid rgba(255,255,255,0.06)"}}>
+                    <span style={{fontSize:12.5,fontWeight:900,color:GOLD_LIGHT,fontFamily:"'JetBrains Mono','SF Mono',monospace"}}>{cl?.client_code||"—"}</span>
+                    <span style={{fontSize:12,color:"rgba(255,255,255,0.75)"}}>{cl?`${cl.first_name||""} ${cl.last_name||""}`.trim():""}</span>
+                    <span style={{fontSize:11.5,fontWeight:700,color:"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums"}}>{g.length} cargas · {bG} bulto{bG!==1?"s":""} · {fm3(mG)} m³</span>
+                  </div>
+                  {g.map(sh=>filaCont(sh,todas))}
+                </div>;
+              });
+            })()}
           </>}
         </>)}</div>;
       })}</>;
