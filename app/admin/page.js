@@ -20460,6 +20460,12 @@ function MaritimePanel({token,allClients=[]}){
   };
   const depActivos=whs.filter(w=>!w.archived).sort((x,y)=>(Number(x.sort_order)||99)-(Number(y.sort_order)||99));
   const whSel=warehouseFilter==="all"?null:whByName[warehouseFilter]||null;
+  // Solapas por depósito (02/12/2026): cada depósito muestra solo las etapas que usa (ajustes.etapas en
+  // maritime_warehouses; sin esa clave, todas). Si la solapa abierta no existe en el depósito elegido,
+  // se pasa a la primera que sí.
+  const ETAPAS_MT=["esperando","camino","deposito","contenedores","historial"];
+  const etapasVis=Array.isArray(whSel?.ajustes?.etapas)&&whSel.ajustes.etapas.length?ETAPAS_MT.filter(k=>whSel.ajustes.etapas.includes(k)):ETAPAS_MT;
+  useEffect(()=>{if(!etapasVis.includes(tabMt))setTabMtRaw(etapasVis[0]);},[warehouseFilter,etapasVis.join(","),tabMt]); // eslint-disable-line react-hooks/exhaustive-deps
   const enDep=(s)=>warehouseFilter==="all"||s.warehouse===warehouseFilter;
   const qn=qMt.trim().toLowerCase();
   const coincide=(s)=>{if(!qn)return true;const c=cliMap[s.client_id];return `${c?.client_code||""} ${c?.first_name||""} ${c?.last_name||""} ${s.client_name_snapshot||""} ${s.tracking_number||""} ${s.product_description||""} ${s.shipment_code||""}`.toLowerCase().includes(qn);};
@@ -20582,7 +20588,7 @@ function MaritimePanel({token,allClients=[]}){
     const usaTipo=!!whRow?.usa_tipo;
     const shPkgs=packages.filter(p=>p.shipment_id===sh.id),shItems=items.filter(it=>it.shipment_id===sh.id);
     const cCheck=<div onClick={e=>e.stopPropagation()}>{etapa!=="esperando"&&<input type="checkbox" checked={isSel} onChange={()=>toggleSelectShipment(sh.id)} style={{cursor:"pointer",accentColor:IC,width:15,height:15}}/>}</div>;
-    const cFoto=<div onClick={e=>{e.stopPropagation();if(todasF.length)setFotoGrande({fotos:todasF,i:0});else{setPegarEn({id:sh.id,kind:"bulto"});setExpanded(prev=>new Set(prev).add(sh.id));}}}>
+    const cFoto=whRow?.ajustes?.sin_fotos&&!todasF.length?<div/>:<div onClick={e=>{e.stopPropagation();if(todasF.length)setFotoGrande({fotos:todasF,i:0});else{setPegarEn({id:sh.id,kind:"bulto"});setExpanded(prev=>new Set(prev).add(sh.id));}}}>
           {todasF.length
             ?<div style={{width:64,height:64,borderRadius:10,backgroundImage:`url(${todasF[0].u})`,backgroundSize:"cover",backgroundPosition:"center",border:`1px solid ${MT_BORDE}`,position:"relative",cursor:"zoom-in"}}>
               {fotos.length>0&&fotosM.length>0&&<span style={{position:"absolute",left:3,bottom:3,width:24,height:24,borderRadius:6,backgroundImage:`url(${fotosM[0]})`,backgroundSize:"cover",backgroundPosition:"center",border:"1.5px solid #fff"}}/>}
@@ -20672,7 +20678,7 @@ function MaritimePanel({token,allClients=[]}){
   const detalleDe=(sh,imp,fotos,bul,shPkgs,shItems)=>{
     return <div style={compacta?{padding:"6px 12px 14px",display:"grid",gridTemplateColumns:"minmax(0,1fr)",gap:14,borderTop:`1px dashed ${MT_BORDE}`}:{padding:"4px 18px 18px 120px",display:"grid",gridTemplateColumns:"minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.3fr)",gap:18}} className={compacta?undefined:"mt-v-det"}>
         <div>
-          {[["bulto","Foto del bulto",sh.fotos||[]],["merc","Foto de la mercadería",sh.fotos_mercaderia||[]]].map(([kind,tit,lst])=>{const activa=pegarEn?.id===sh.id&&pegarEn?.kind===kind;const sub=subiendoFoto===`${sh.id}:${kind}`;const todas=[...(sh.fotos||[]).map(u=>({u,k:"Bulto"})),...(sh.fotos_mercaderia||[]).map(u=>({u,k:"Mercadería"}))];return <div key={kind} onClick={()=>setPegarEn({id:sh.id,kind})} style={{marginBottom:10,padding:"8px 10px",borderRadius:10,border:`1.5px ${activa?"solid":"dashed"} ${activa?"rgba(184,149,106,0.7)":"rgba(255,255,255,0.1)"}`,background:activa?"rgba(184,149,106,0.07)":"transparent",cursor:"pointer"}}>
+          {[["bulto","Foto del bulto",sh.fotos||[]],["merc","Foto de la mercadería",sh.fotos_mercaderia||[]]].filter(([,,lst])=>!whByName[sh.warehouse]?.ajustes?.sin_fotos||lst.length>0).map(([kind,tit,lst])=>{const activa=pegarEn?.id===sh.id&&pegarEn?.kind===kind;const sub=subiendoFoto===`${sh.id}:${kind}`;const todas=[...(sh.fotos||[]).map(u=>({u,k:"Bulto"})),...(sh.fotos_mercaderia||[]).map(u=>({u,k:"Mercadería"}))];return <div key={kind} onClick={()=>setPegarEn({id:sh.id,kind})} style={{marginBottom:10,padding:"8px 10px",borderRadius:10,border:`1.5px ${activa?"solid":"dashed"} ${activa?"rgba(184,149,106,0.7)":"rgba(255,255,255,0.1)"}`,background:activa?"rgba(184,149,106,0.07)":"transparent",cursor:"pointer"}}>
             <p className="mt-v-det-t" style={{display:"flex",justifyContent:"space-between",gap:6}}><span>{tit}</span>{!celu&&<span style={{color:activa?IC:"rgba(255,255,255,0.35)",textTransform:"none",letterSpacing:0,fontWeight:700}}>{activa?"⌘V para pegar":"tocá y pegá con ⌘V"}</span>}</p>
             <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
               {lst.map(u=><div key={u} style={{position:"relative"}}>
@@ -20738,7 +20744,7 @@ function MaritimePanel({token,allClients=[]}){
     {k:"contenedores",ic:"🚢",l:"Contenedores",c:IC,lista:etapas.contenedores,h:"Contenedores en viaje a Buenos Aires."},
     {k:"historial",ic:"⚓",l:"Historial",c:"rgba(255,255,255,0.6)",lista:null,h:"Contenedores arribados."},
   ];
-  const tabAct=TABS.find(x=>x.k===tabMt)||TABS[1];
+  const tabAct=TABS.find(x=>x.k===tabMt&&etapasVis.includes(x.k))||TABS.find(x=>etapasVis.includes(x.k))||TABS[1];
   const sinValorTab=tabAct.lista?tabAct.lista.filter(s=>!(valorOf(s.id)>0)).length:0;
   const listaTab=tabAct.lista?tabAct.lista.filter(coincide).filter(s=>!soloSinValor||!(valorOf(s.id)>0)):null;
 
@@ -20783,12 +20789,16 @@ function MaritimePanel({token,allClients=[]}){
     {/* Barra: depósitos + acciones */}
     {celu&&<button onClick={()=>{setEditingId(null);setShowNew(true);}} style={{width:"100%",padding:"13px 20px",fontSize:15,fontWeight:900,borderRadius:12,border:"none",cursor:"pointer",fontFamily:"inherit",background:GOLD_GRADIENT,color:"#0A1628",marginBottom:10}}>+ Nuevo pedido</button>}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:celu?8:12,flexWrap:"wrap",marginBottom:14}}>
-      <div className="mt-top-deps" style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center",flex:"1 1 auto",minWidth:0}}>
-        {!celu&&<button onClick={()=>{setEditingId(null);setShowNew(true);}} style={{padding:"11px 20px",fontSize:14,fontWeight:900,borderRadius:12,border:"none",cursor:"pointer",fontFamily:"inherit",background:GOLD_GRADIENT,color:"#0A1628",boxShadow:"0 8px 22px rgba(184,149,106,0.3)",whiteSpace:"nowrap"}}>＋ Nuevo pedido</button>}
-        {!celu&&<span style={{width:1,alignSelf:"stretch",background:"rgba(255,255,255,0.1)",margin:"0 4px"}}/>}
-        {depActivos.map(w=>{const pr=String(w.name).split(/\s+-\s+/).filter(Boolean);return {name:w.name,label:pr.length>2?pr.slice(0,2).join(" · "):pr.join(" · "),w};}).map(d=>{const on=warehouseFilter===d.name;const n=d.name==="all"?shipments.filter(s=>etapaDe(s)).length:activasPorDep(d.name);return <button key={d.name} onClick={()=>elegirDep(d.name)} style={{padding:"7px 13px",fontSize:12,fontWeight:700,borderRadius:999,cursor:"pointer",fontFamily:"inherit",border:`1px solid ${on?"transparent":"rgba(255,255,255,0.1)"}`,background:on?GOLD_GRADIENT:"rgba(255,255,255,0.03)",color:on?"#0A1628":"rgba(255,255,255,0.7)",display:"inline-flex",alignItems:"center",gap:6}}>
-          {d.w&&<span>{d.w.origin==="usa"?"🇺🇸":"🇨🇳"}</span>}{d.label}<span style={{fontSize:10.5,fontWeight:800,padding:"0 6px",borderRadius:999,background:on?"rgba(10,22,40,0.15)":"rgba(255,255,255,0.08)"}}>{n}</span>
-        </button>;})}
+      <div className="mt-top-deps" style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",flex:"1 1 auto",minWidth:0}}>
+        {/* Depósitos agrupados por país (02/12/2026): una bandeja por origen, con su nombre adelante. */}
+        {[["china","🇨🇳","China"],["usa","🇺🇸","Estados Unidos"]].map(([org,flag,pais])=>{const deps=depActivos.filter(w=>(w.origin==="usa"?"usa":"china")===org);if(!deps.length)return null;
+          return <div key={org} style={{display:"inline-flex",alignItems:"center",gap:6,flexWrap:"wrap",padding:"5px 6px 5px 12px",borderRadius:16,background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.07)"}}>
+            <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:10.5,fontWeight:800,letterSpacing:".09em",textTransform:"uppercase",color:"rgba(255,255,255,0.45)",marginRight:2,whiteSpace:"nowrap"}}><span style={{fontSize:13}}>{flag}</span>{pais}</span>
+            {deps.map(w=>{const pr=String(w.name).split(/\s+-\s+/).filter(Boolean);const label=pr.length>2?pr.slice(0,2).join(" · "):pr.join(" · ");const on=warehouseFilter===w.name;const n=activasPorDep(w.name);
+              return <button key={w.name} onClick={()=>elegirDep(w.name)} style={{padding:"7px 13px",fontSize:12.5,fontWeight:on?800:700,borderRadius:999,cursor:"pointer",fontFamily:"inherit",border:`1px solid ${on?"transparent":"rgba(255,255,255,0.1)"}`,background:on?GOLD_GRADIENT:"rgba(255,255,255,0.03)",color:on?"#0A1628":"rgba(255,255,255,0.75)",display:"inline-flex",alignItems:"center",gap:7,whiteSpace:"nowrap"}}>
+                {label}<span style={{fontSize:10.5,fontWeight:800,padding:"0 6px",borderRadius:999,background:on?"rgba(10,22,40,0.15)":"rgba(255,255,255,0.08)"}}>{n}</span>
+              </button>;})}
+          </div>;})}
       </div>
       <div className="mt-top-acc" style={{display:"flex",gap:6,alignItems:"center",position:"relative",marginLeft:"auto"}}>
         {whSel&&<button onClick={()=>copiarLinkDep(whSel)} title={`Copiar el link de la planilla de ${whSel.name}`} style={btnMini("#60a5fa",{padding:"7px 11px",fontSize:12})}>🔗 Link</button>}
@@ -20813,8 +20823,9 @@ function MaritimePanel({token,allClients=[]}){
     {msg&&<div style={{padding:"10px 14px",background:"rgba(34,197,94,0.08)",border:"1px solid rgba(34,197,94,0.3)",borderRadius:10,color:"#22c55e",fontSize:13,fontWeight:600,marginBottom:14}}>{msg}</div>}
 
     {/* Etapas */}
-    <div className="mt-tabs" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:8,marginBottom:12}}>
-      {TABS.map(x=>{const on=tabMt===x.k;const n=x.k==="historial"?containers.filter(c=>c.status==="arribado"&&(warehouseFilter==="all"||c.warehouse===warehouseFilter)).length:x.lista.length;const nb=x.lista?x.lista.reduce((a,sh)=>a+bultosOf(sh.id),0):0;const nCli=x.lista?new Set(x.lista.map(sh=>sh.client_id||sh.client_name_snapshot||sh.id)).size:0;const nCont=contActivos.filter(c=>warehouseFilter==="all"||c.warehouse===warehouseFilter).length;
+    <div style={{display:"flex",gap:8,alignItems:"stretch",marginBottom:12}}>
+    <div className="mt-tabs" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:8,flex:1,minWidth:0}}>
+      {TABS.filter(x=>etapasVis.includes(x.k)).map(x=>{const on=tabMt===x.k;const n=x.k==="historial"?containers.filter(c=>c.status==="arribado"&&(warehouseFilter==="all"||c.warehouse===warehouseFilter)).length:x.lista.length;const nb=x.lista?x.lista.reduce((a,sh)=>a+bultosOf(sh.id),0):0;const nCli=x.lista?new Set(x.lista.map(sh=>sh.client_id||sh.client_name_snapshot||sh.id)).size:0;const nCont=contActivos.filter(c=>warehouseFilter==="all"||c.warehouse===warehouseFilter).length;
           // Subtítulos (21/10/2026): proveedor = clientes; confirmación y depósito = bultos y m³; contenedores = cuántos y m³.
           const sub=x.k==="historial"?`${n} contenedor${n!==1?"es":""}`:x.k==="contenedores"?`${nCont} contenedor${nCont!==1?"es":""} · ${fm3(sumCbm(x.lista))} m³`:x.k==="esperando"?`${nCli} cliente${nCli!==1?"s":""}`:`${nb} bulto${nb!==1?"s":""} · ${fm3(sumCbm(x.lista))} m³`;
         return <button key={x.k} onClick={()=>setTabMt(x.k)} className="mt-v-tab" style={on?{background:"rgba(184,149,106,0.12)",borderColor:"rgba(184,149,106,0.55)",boxShadow:"0 8px 24px rgba(0,0,0,0.25)"}:undefined}>
@@ -20824,6 +20835,8 @@ function MaritimePanel({token,allClients=[]}){
             <span style={{fontSize:11,color:on?GOLD_LIGHT:"rgba(255,255,255,0.4)",marginTop:1,whiteSpace:"nowrap"}}>{sub}</span>
           </span>
         </button>;})}
+    </div>
+    {!celu&&<button onClick={()=>{setEditingId(null);setShowNew(true);}} style={{padding:"0 22px",fontSize:14,fontWeight:900,borderRadius:14,border:"none",cursor:"pointer",fontFamily:"inherit",background:GOLD_GRADIENT,color:"#0A1628",boxShadow:"0 8px 22px rgba(184,149,106,0.3)",whiteSpace:"nowrap",flexShrink:0}}>＋ Nuevo pedido</button>}
     </div>
 
     <div className="mt-desc-row" style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",marginBottom:tabMt==="contenedores"?16:12}}>
@@ -20911,7 +20924,7 @@ function MaritimePanel({token,allClients=[]}){
         const imp=verPlata?importeOfShip(sh,grupo):0,cost=costOfShip(sh),gan=imp-cost;
         const toggleExp=()=>setExpanded(prev=>{const n=new Set(prev);if(n.has(sh.id))n.delete(sh.id);else n.add(sh.id);return n;});
         const kCheck=<div onClick={e=>e.stopPropagation()}><input type="checkbox" checked={isSel} onChange={()=>toggleSelectShipment(sh.id)} style={{cursor:"pointer",accentColor:IC,width:15,height:15}}/></div>;
-        const kFoto=(()=>{const todasF=[...(sh.fotos||[]).map(u=>({u,k:"Bulto"})),...(sh.fotos_mercaderia||[]).map(u=>({u,k:"Mercadería"}))];return <div onClick={e=>{if(!todasF.length)return;e.stopPropagation();setFotoGrande({fotos:todasF,i:0});}}>{todasF.length?<div style={{width:52,height:52,borderRadius:9,backgroundImage:`url(${todasF[0].u})`,backgroundSize:"cover",backgroundPosition:"center",border:`1px solid ${MT_BORDE}`,cursor:"zoom-in",position:"relative"}}>{todasF.length>1&&<span style={{position:"absolute",right:-5,bottom:-5,minWidth:18,height:18,padding:"0 5px",borderRadius:999,background:"#0A1628",border:`1px solid ${MT_BORDE}`,color:"#fff",fontSize:10,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>{todasF.length}</span>}</div>:<div style={{width:52,height:52,borderRadius:9,border:"1px dashed rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,0.25)",fontSize:16}}>📷</div>}</div>;})();
+        const kFoto=(()=>{const todasF=[...(sh.fotos||[]).map(u=>({u,k:"Bulto"})),...(sh.fotos_mercaderia||[]).map(u=>({u,k:"Mercadería"}))];if(whByName[sh.warehouse]?.ajustes?.sin_fotos&&!todasF.length)return <div/>;return <div onClick={e=>{if(!todasF.length)return;e.stopPropagation();setFotoGrande({fotos:todasF,i:0});}}>{todasF.length?<div style={{width:52,height:52,borderRadius:9,backgroundImage:`url(${todasF[0].u})`,backgroundSize:"cover",backgroundPosition:"center",border:`1px solid ${MT_BORDE}`,cursor:"zoom-in",position:"relative"}}>{todasF.length>1&&<span style={{position:"absolute",right:-5,bottom:-5,minWidth:18,height:18,padding:"0 5px",borderRadius:999,background:"#0A1628",border:`1px solid ${MT_BORDE}`,color:"#fff",fontSize:10,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>{todasF.length}</span>}</div>:<div style={{width:52,height:52,borderRadius:9,border:"1px dashed rgba(255,255,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,0.25)",fontSize:16}}>📷</div>}</div>;})();
         const kCli=<div style={{minWidth:0}}>
               <span style={{display:"block",fontSize:14.5,fontWeight:900,color:"#fff",fontFamily:"'JetBrains Mono','SF Mono',monospace"}}>{c?.client_code||"—"}</span>
               <span style={{display:"block",fontSize:12.5,color:"rgba(255,255,255,0.75)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c?`${c.first_name||""} ${c.last_name||""}`.trim():(sh.client_name_snapshot||"Sin identificar")}</span>
@@ -23195,6 +23208,9 @@ function ContainerForm({token,editing,warehouse,warehouses=[],onSave,onCancel}){
   </div>;
 }
 
+// Carga sin seguimiento, dicho a propósito (02/12/2026): se guarda este texto en vez de dejar el tracking vacío.
+const SIN_SEGUIMIENTO="Sin seguimiento";
+const esSinSeguimiento=(t)=>{const x=String(t||"").trim();return x==="-"||x.toLowerCase()===SIN_SEGUIMIENTO.toLowerCase();};
 function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehouses=[],shipments=[],containers=[],onCreateWarehouse,onSave,onCancel}){
   const celuF=useEsCelu(700);
   // editing con id = edición real; editing sin id = solo prellenado (depósito del chip activo,
@@ -23210,8 +23226,9 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
   const [supplierName,setSupplierName]=useState(editing?.supplier_name||"");
   // El "SEA…" inventado es una clave interna: nunca se muestra en el input (spec MUELLE).
   const trackingEsPlaceholder=/^SEA[A-Z]*$/i.test((editing?.tracking_number||"").trim());
-  const [trackingNumber,setTrackingNumber]=useState(editing?.awaiting_supplier&&trackingEsPlaceholder?"":(editing?.tracking_number||""));
+  const [trackingNumber,setTrackingNumber]=useState((editing?.awaiting_supplier&&trackingEsPlaceholder)||esSinSeguimiento(editing?.tracking_number)?"":(editing?.tracking_number||""));
   const [receivedAt,setReceivedAt]=useState(editing?.received_at||"");
+  const [sinSeg,setSinSeg]=useState(esSinSeguimiento(editing?.tracking_number));
   const [clientId,setClientId]=useState(editing?.client_id||"");
   const [clientName,setClientName]=useState(editing?.client_name_snapshot||"");
   const [containerId,setContainerId]=useState(editing?.container_id||"");
@@ -23279,16 +23296,22 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
   const tarifaTipo=(w,t)=>(t==="blanca"?Number(w?.cost_cbm_blanca):t==="negra"?Number(w?.cost_cbm_negra):0)||Number(w?.default_cost_per_cbm)||0;
   // Blanca/negra solo en los depósitos con usa_tipo (Luna 1 y 2, 03/11/2026).
   const usaTipo=!!selectedWh?.usa_tipo;
+  // Ajustes del depósito (02/12/2026): sin fotos, mercadería opcional, seguimiento obligatorio (o "Sin
+  // seguimiento" explícito) y depósitos sin las etapas previas, donde el pedido entra directo a En depósito.
+  const ajWh=selectedWh?.ajustes||{};
+  const sinFotosWh=!!ajWh.sin_fotos,mercOpcional=!!ajWh.mercaderia_opcional,trkObligatorio=!!ajWh.tracking_obligatorio;
+  const directoDep=Array.isArray(ajWh.etapas)&&ajWh.etapas.length>0&&!ajWh.etapas.includes("esperando")&&!ajWh.etapas.includes("camino");
   const cbmLive=(p)=>{const l=Number(p.length_cm),w=Number(p.width_cm),h=Number(p.height_cm),q=Number(p.quantity||1);return l&&w&&h?((l*w*h)/1000000)*q:0;};
   const cbmTotal=pkgs.reduce((s,p)=>s+cbmLive(p),0);
 
   const save=async()=>{
     if(!selectedWh){setErr("Elegí un depósito");return;}
     const itsValidos=its.filter(it=>it.description?.trim());
-    if(itsValidos.length===0){setErr("Cargá al menos un producto en Mercadería");return;}
+    if(itsValidos.length===0&&!mercOpcional){setErr("Cargá al menos un producto en Mercadería");return;}
+    if(trkObligatorio&&!awaiting&&!sinSeg&&!trackingNumber.trim()){setErr("Cargá el seguimiento o marcá Sin seguimiento");return;}
     setErr("");
     // La descripcion general del pedido se arma con las descripciones de los items.
-    const productDescription=itsValidos.map(it=>it.description.trim()).join(" · ");
+    const productDescription=itsValidos.length?itsValidos.map(it=>it.description.trim()).join(" · "):"Sin detalle";
     setSaving(true);
     // Auto-generar shipment_code como #N por depósito
     // - Si es nuevo: siguiente número del depósito
@@ -23311,8 +23334,8 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
     const body={
       shipment_code:code,
       // Si sigue esperando y el input quedó vacío se conserva la clave interna (SEA…) que ya tenía.
-      tracking_number:trackingNumber.trim()||(awaiting?(editing?.tracking_number||null):null),
-      received_at:awaiting?null:(receivedAt||null),
+      tracking_number:sinSeg&&!awaiting?SIN_SEGUIMIENTO:(trackingNumber.trim()||(awaiting?(editing?.tracking_number||null):null)),
+      received_at:awaiting?null:(receivedAt||(directoDep&&!isEdit?hoy:null)),
       product_description:productDescription,
       origin:selectedWh.origin||"china",
       warehouse_id:selectedWh.id,
@@ -23342,7 +23365,7 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
     // Regla única de estado: proveedor (esperando / en camino) → en_deposito (con received_at)
     // → en_camino_ar (⇔ contenedor). Al crear se manda siempre el status; al editar solo cuando
     // el form cambia algo que lo determina.
-    if(!isEdit)body.status=awaiting?"proveedor":(receivedAt?"en_deposito":"proveedor");
+    if(!isEdit)body.status=awaiting?"proveedor":(receivedAt||directoDep?"en_deposito":"proveedor");
     else if(awaiting)body.status="proveedor";
     else if(editing?.status==="proveedor"&&receivedAt)body.status="en_deposito";
     // Sincronizar estado con la asignación de contenedor (igual que el picker del tablero):
@@ -23457,7 +23480,7 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
             </>}
         </div>
 
-        {puedeAwaiting&&<button type="button" onClick={()=>{const v=!awaiting;setAwaiting(v);if(v){setReceivedAt("");setContainerId("");}}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"11px 14px",borderRadius:14,cursor:"pointer",textAlign:"left",fontFamily:"inherit",border:`1px solid ${awaiting?"rgba(167,139,250,0.7)":"rgba(255,255,255,0.1)"}`,background:awaiting?"rgba(167,139,250,0.12)":"rgba(255,255,255,0.025)",color:"#fff"}}>
+        {puedeAwaiting&&!directoDep&&<button type="button" onClick={()=>{const v=!awaiting;setAwaiting(v);if(v){setReceivedAt("");setContainerId("");}}} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"11px 14px",borderRadius:14,cursor:"pointer",textAlign:"left",fontFamily:"inherit",border:`1px solid ${awaiting?"rgba(167,139,250,0.7)":"rgba(255,255,255,0.1)"}`,background:awaiting?"rgba(167,139,250,0.12)":"rgba(255,255,255,0.025)",color:"#fff"}}>
           <span style={{fontSize:18}}>⏳</span>
           <span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:13.5,fontWeight:800}}>El proveedor todavía no despachó</span><span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.55)",marginTop:1}}>{awaiting?"Queda en Esperando proveedor. El tracking lo sumás cuando despache.":"Prendelo si todavía no hay tracking."}</span></span>
           <span style={{width:44,height:26,borderRadius:999,background:awaiting?"#a78bfa":"rgba(255,255,255,0.15)",position:"relative",flexShrink:0,transition:"background .15s"}}><span style={{position:"absolute",top:3,left:awaiting?21:3,width:20,height:20,borderRadius:999,background:"#fff",transition:"left .15s"}}/></span>
@@ -23471,8 +23494,11 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
           {tit(usaTipo?"Seguimiento y tipo":"Seguimiento",usaTipo?"El depósito lo identifica por el tracking y confirma el tipo al recibirlo":"El depósito lo identifica por el tracking")}
           <div style={{display:"grid",gridTemplateColumns:celuF||!usaTipo?"1fr":"minmax(0,1.2fr) minmax(0,1fr)",gap:10,alignItems:"start"}}>
             <div>
-              <input value={trackingNumber} onChange={e=>setTrackingNumber(e.target.value)} placeholder="Código de seguimiento (SF… / KY… / YT…)" style={{...inS,height:44,fontFamily:"'JetBrains Mono',monospace",letterSpacing:".02em"}}/>
-              {!trackingNumber.trim()&&<p style={{fontSize:11,color:"#fbbf24",margin:"6px 2px 0"}}>Sin tracking el depósito no puede identificar la carga.</p>}
+              <div style={{display:"flex",gap:8,alignItems:"stretch"}}>
+                <input value={sinSeg?"":trackingNumber} disabled={sinSeg} onChange={e=>setTrackingNumber(e.target.value)} placeholder={sinSeg?"Sin seguimiento":"Código de seguimiento (SF… / KY… / YT…)"} style={{...inS,height:44,fontFamily:"'JetBrains Mono',monospace",letterSpacing:".02em",flex:1,minWidth:0,opacity:sinSeg?0.5:1}}/>
+                {trkObligatorio&&<button type="button" onClick={()=>setSinSeg(v=>!v)} style={{height:44,padding:"0 14px",borderRadius:11,cursor:"pointer",fontFamily:"inherit",fontSize:12.5,fontWeight:800,whiteSpace:"nowrap",border:sinSeg?`2px solid ${IC}`:"1px solid rgba(255,255,255,0.14)",background:sinSeg?"rgba(184,149,106,0.16)":"rgba(255,255,255,0.04)",color:sinSeg?GOLD_LIGHT:"rgba(255,255,255,0.75)"}}>Sin seguimiento</button>}
+              </div>
+              {!trkObligatorio&&!trackingNumber.trim()&&<p style={{fontSize:11,color:"#fbbf24",margin:"6px 2px 0"}}>Sin tracking el depósito no puede identificar la carga.</p>}
             </div>
             {usaTipo&&<div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
               {[["negra","◼ Negra"],["blanca","◻ Blanca"]].map(([k,l])=>{const on=tipo===k;const tar=tarifaTipo(selectedWh,k);return <button key={k} type="button" onClick={()=>setTipo(on?"":k)} style={{height:44,padding:"0 12px",borderRadius:11,cursor:"pointer",fontFamily:"inherit",textAlign:"left",border:on?`2px solid ${IC}`:"1px solid rgba(255,255,255,0.12)",background:k==="negra"?(on?"#05080f":"rgba(0,0,0,0.3)"):(on?"#f8fafc":"rgba(255,255,255,0.06)"),color:k==="blanca"&&on?"#0A1628":"#fff",display:"flex",flexDirection:"column",justifyContent:"center"}}>
@@ -23485,7 +23511,7 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
         </div>}
 
         <div style={CARD}>
-          {tit("Mercadería","Cargá la factura y se completa sola, o a mano",<div style={{display:"flex",gap:8}}>
+          {tit(mercOpcional?"Mercadería (opcional)":"Mercadería","Cargá la factura y se completa sola, o a mano",<div style={{display:"flex",gap:8}}>
             <button type="button" disabled={leyendoFactura} onClick={()=>facturaInputRef.current?.click()} style={{...btnMas,background:"rgba(96,165,250,0.12)",color:"#93c5fd",borderColor:"rgba(96,165,250,0.4)",opacity:leyendoFactura?0.6:1}}>{leyendoFactura?"⏳ Leyendo…":"📄 Factura"}</button>
             <button type="button" onClick={()=>setIts(p=>[...p,{description:"",quantity:1,unit_price_usd:""}])} style={btnMas}>+ Producto</button>
           </div>)}
@@ -23527,7 +23553,7 @@ function MaritimeForm({token,editing,packages=[],items=[],allClients=[],warehous
           </div>
         </div>
 
-        {!awaiting&&<div style={CARD}>
+        {!awaiting&&!sinFotosWh&&<div style={CARD}>
           {tit("Fotos",celuF?"Sacalas o elegilas de la galería. Ninguna es obligatoria.":"Tocá una zona y pegá con ⌘V, o subilas")}
           <div style={{display:"flex",flexDirection:"column",gap:10}}>
             {[["bulto","📦 Bulto",fotos,setFotos],["merc","🧾 Mercadería",fotosM,setFotosM]].map(([kind,t,lst,setLst])=>{const act=zonaFoto===kind;return <div key={kind} onClick={()=>setZonaFoto(kind)} style={{padding:"10px 12px",borderRadius:12,cursor:"pointer",border:`1.5px ${act?"solid":"dashed"} ${act?"rgba(184,149,106,0.75)":"rgba(255,255,255,0.14)"}`,background:act?"rgba(184,149,106,0.07)":"transparent",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>
