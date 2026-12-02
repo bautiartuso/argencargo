@@ -12373,6 +12373,153 @@ function ReclamosDeposito({token,signups=[],onCount}){
 // que los mande a otro depósito con otro shipping mark. El agente lo ve en su panel y contesta.
 // tipo (03/11/2026): "china" = otro depósito en China; "miami" = DDP Miami (el proveedor lo manda a Miami).
 // Para Miami el destino viene fijo y la dirección se recuerda del último pedido a Miami.
+// Crear la importación por el cliente eligiendo qué bultos entran (02/12/2026): antes iban siempre
+// todos los del depósito del cliente, sin poder dejar alguno afuera para otra importación.
+function CrearImpoModal({cliente,packages,onClose,onCrear}){
+  const [sel,setSel]=useState(()=>new Set(packages.map(p=>p.id)));
+  const [g,setG]=useState(false);
+  const toggle=(id)=>setSel(p=>{const n=new Set(p);n.has(id)?n.delete(id):n.add(id);return n;});
+  const elegidos=packages.filter(p=>sel.has(p.id));
+  const todos=sel.size===packages.length;
+  const kg=elegidos.reduce((a,p)=>a+Number(p.gross_weight_kg||0)*Number(p.quantity||1),0);
+  const vol=elegidos.reduce((a,p)=>{const l=Number(p.length_cm||0),w=Number(p.width_cm||0),h=Number(p.height_cm||0);return a+(l&&w&&h?((l*w*h)/5000)*Number(p.quantity||1):0);},0);
+  const kgT=(v)=>`${v.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`;
+  const crear=async()=>{if(!elegidos.length||g)return;setG(true);const ok=await onCrear(elegidos);if(!ok)setG(false);};
+  return <div onClick={g?undefined:onClose} style={{position:"fixed",inset:0,background:"rgba(2,6,16,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+    <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:620,maxHeight:"92vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#132035,#0D172A)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:20,boxShadow:"0 30px 80px rgba(0,0,0,0.65)",overflow:"hidden"}}>
+      <div style={{padding:"18px 22px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:14,alignItems:"flex-start"}}>
+        <div style={{flex:1,minWidth:0}}>
+          <h3 style={{fontSize:17,fontWeight:900,color:"#fff",margin:0,letterSpacing:"-0.01em"}}>Crear importación</h3>
+          <p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"3px 0 0"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:GOLD_LIGHT,fontWeight:800}}>{cliente?.client_code||"—"}</span> · {[cliente?.first_name,cliente?.last_name].filter(Boolean).join(" ")}</p>
+        </div>
+        <button type="button" onClick={onClose} disabled={g} aria-label="Cerrar" style={{width:32,height:32,borderRadius:10,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",lineHeight:1,fontFamily:"inherit"}}>✕</button>
+      </div>
+      <div style={{padding:"14px 22px",overflowY:"auto",flex:1,minHeight:0}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",margin:"0 0 10px"}}>
+          <span style={{fontSize:10.5,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.09em"}}>Bultos · {sel.size} de {packages.length}</span>
+          <button type="button" onClick={()=>setSel(todos?new Set():new Set(packages.map(p=>p.id)))} style={{background:"transparent",border:"none",padding:0,fontSize:12,fontWeight:800,color:GOLD_LIGHT,cursor:"pointer",fontFamily:"inherit"}}>{todos?"Ninguno":"Todos"}</button>
+        </div>
+        <div style={{display:"flex",flexDirection:"column",gap:6}}>
+          {packages.map((p,k)=>{const on=sel.has(p.id);const q=Number(p.quantity||1);const dim=p.length_cm&&p.width_cm&&p.height_cm?`${Number(p.length_cm)}×${Number(p.width_cm)}×${Number(p.height_cm)}`:"";const br=Number(p.gross_weight_kg||0)*q;const trk=String(p.national_tracking||p.consolidated_from_trackings||"").split(/[\s,;|]+/)[0];
+            return <button key={p.id} type="button" onClick={()=>toggle(p.id)} style={{display:"flex",alignItems:"center",gap:12,padding:"9px 12px",borderRadius:11,border:`1px solid ${on?"rgba(232,208,152,0.5)":"rgba(255,255,255,0.08)"}`,background:on?"rgba(184,149,106,0.1)":"rgba(0,0,0,0.18)",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left",transition:"all .12s"}}>
+              <span style={{width:20,height:20,borderRadius:6,border:`2px solid ${on?GOLD_LIGHT:"rgba(255,255,255,0.25)"}`,background:on?GOLD_LIGHT:"transparent",color:"#0A1628",fontSize:12,fontWeight:900,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>
+              {p.photo_url?<img src={p.photo_url} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:7,border:"1px solid rgba(255,255,255,0.15)",flexShrink:0}}/>:<span style={{width:34,height:34,borderRadius:7,border:"1px dashed rgba(255,255,255,0.15)",flexShrink:0}}/>}
+              <span style={{flex:1,minWidth:0}}>
+                <span style={{display:"block",fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",color:on?"#fff":"rgba(255,255,255,0.7)"}}>{trk||"sin tracking"}</span>
+                <span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.45)",marginTop:1,fontVariantNumeric:"tabular-nums"}}>#{k+1}{p.created_at?` · llegó ${new Date(p.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}`:""}{dim?` · ${dim} cm`:""}{q>1?` ×${q}`:""}</span>
+              </span>
+              <span style={{fontSize:12.5,fontWeight:700,color:on?"#fff":"rgba(255,255,255,0.5)",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{br>0?kgT(br):"—"}</span>
+            </button>;})}
+        </div>
+      </div>
+      <div style={{padding:"14px 22px 18px",borderTop:"1px solid rgba(255,255,255,0.07)",display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
+        <span style={{flex:1,minWidth:140,fontSize:12.5,color:"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums"}}>{elegidos.length?<>Bruto <b style={{color:"#fff"}}>{kgT(kg)}</b>{vol>0&&<> · Vol. <b style={{color:vol>kg?GOLD_LIGHT:"#fff"}}>{kgT(vol)}</b></>}</>:"Elegí al menos un bulto"}</span>
+        <button type="button" onClick={crear} disabled={!elegidos.length||g} style={{height:44,padding:"0 22px",borderRadius:12,border:"none",background:GOLD_GRADIENT,color:"#0A1628",fontSize:13.5,fontWeight:900,cursor:!elegidos.length||g?"not-allowed":"pointer",opacity:!elegidos.length||g?0.5:1,fontFamily:"inherit",whiteSpace:"nowrap"}}>{g?"Creando…":`Crear importación con ${elegidos.length} bulto${elegidos.length!==1?"s":""}`}</button>
+      </div>
+    </div>
+  </div>;
+}
+
+// Factura de una importación del depósito, cargada desde el admin (02/12/2026): al crear la importación
+// por el cliente no había dónde cargarle la mercadería. Lee la factura con el mismo lector del portal,
+// clasifica cada producto y guarda por /api/portal/guardar-mercaderia (misma mercadería y misma
+// cotización que si la cargara el cliente), dejándola confirmada.
+function FacturaDepModal({token,op,file,onClose,onSaved}){
+  const celu=useEsCelu();
+  const [fase,setFase]=useState(file?"leyendo":"lista");
+  const [err,setErr]=useState("");
+  const [rows,setRows]=useState([]);
+  const [batt,setBatt]=useState(!!op.has_battery);
+  const [g,setG]=useState(false);
+  const idRef=useRef(0);
+  const nueva=(x={})=>({k:++idRef.current,description:"",quantity:"1",unit_price:"",hint:"",ncm:null,lo:false,fallo:false,descNcm:"",...x});
+  const num=(v)=>{const x=Number(String(v??"").replace(",","."));return isNaN(x)?0:x;};
+  const clasificar=async(k,desc,hint)=>{const d0=String(desc||"").trim();if(!d0)return;
+    setRows(p=>p.map(x=>x.k===k?{...x,lo:true,fallo:false}:x));
+    try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({description:d0,hint:hint||undefined})});const d=await r.json();
+      const ok=d&&!d.fallback&&!d.error&&d.ncm_code;
+      setRows(p=>p.map(x=>x.k===k?{...x,lo:false,ncm:ok?d:null,fallo:!ok,descNcm:d0}:x));
+    }catch{setRows(p=>p.map(x=>x.k===k?{...x,lo:false,ncm:null,fallo:true,descNcm:d0}:x));}};
+  useEffect(()=>{if(!file)return;let vivo=true;(async()=>{
+    try{const its=await leerFacturaPdf(file);if(!vivo)return;
+      if(!its.length){setErr("No encontré productos en ese archivo");setFase("error");return;}
+      const rs=its.map(it=>nueva({description:it.description||"",quantity:String(it.quantity||"1"),unit_price:it.unit_price_usd!=null?String(it.unit_price_usd).replace(".",","):"",hint:String(it.hs_code||"").replace(/[^\d.]/g,"")}));
+      setRows(rs);setFase("lista");rs.forEach(r=>clasificar(r.k,r.description,r.hint));
+    }catch(e){if(vivo){setErr(e?.message||"No se pudo leer la factura");setFase("error");}}
+  })();return()=>{vivo=false;};},[]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ch=(k,f,v)=>setRows(p=>p.map(x=>x.k===k?{...x,[f]:v}:x));
+  const completa=(r)=>r.description.trim()&&num(r.quantity)>0&&num(r.unit_price)>0;
+  const vacia=(r)=>!r.description.trim()&&!(num(r.unit_price)>0);
+  const validas=rows.filter(completa);
+  const aMedias=rows.filter(r=>!completa(r)&&!vacia(r));
+  const clasificando=rows.some(r=>r.lo);
+  const fob=validas.reduce((a,r)=>a+num(r.quantity)*num(r.unit_price),0);
+  const usd=(v)=>`USD ${Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const guardar=async()=>{
+    if(g||clasificando)return;
+    if(!validas.length){toast("Cargá al menos un producto con cantidad y precio","error");return;}
+    if(aMedias.length){toast(`${aMedias.length===1?"Hay un producto":`Hay ${aMedias.length} productos`} sin descripción, cantidad o precio`,"error");return;}
+    setG(true);
+    try{
+      const r=await fetch("/api/portal/guardar-mercaderia",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({op_id:op.id,client_id:op.client_id,has_battery:batt,confirm:true,por_admin:true,
+        items:validas.map(x=>({description:x.description.trim(),quantity:num(x.quantity),unit_price_usd:num(x.unit_price),ncm_code:x.ncm?.ncm_code||null,import_duty_rate:x.ncm?.import_duty_rate??0,statistics_rate:x.ncm?.statistics_rate??0,iva_rate:x.ncm?.iva_rate??21,intervention:x.ncm?.intervention||null,antidumping_note:x.ncm?.antidumping?`${x.ncm.antidumping.producto} · ${x.ncm.antidumping.medidaTexto||"sin monto cargado"}`:null}))})});
+      const d=await r.json().catch(()=>null);
+      if(!r.ok){const m={ya_en_vuelo:"La operación ya está en un vuelo: la mercadería se cambia desde la operación",op_no_editable:"Esta operación ya no admite cargar la mercadería desde acá",op_no_encontrada:"No encontré la operación"}[d?.error]||`No se pudo guardar (${d?.error||r.status})`;toast(m,"error");setG(false);return;}
+      if(d?.quote_error)toast("La mercadería quedó cargada, pero no se guardó la cotización","error");
+      else toast(`Mercadería cargada en ${op.operation_code}`,"success");
+      onSaved();
+    }catch(e){toast("No se pudo guardar: "+(e?.message||""),"error");setG(false);}
+  };
+  const INP={width:"100%",boxSizing:"border-box",height:38,padding:"0 11px",fontSize:13.5,border:"1px solid rgba(255,255,255,0.12)",borderRadius:9,background:"rgba(0,0,0,0.25)",color:"#fff",outline:"none",fontFamily:"inherit"};
+  const numIn=(r,f,ph)=><input type="text" inputMode="decimal" value={r[f]??""} placeholder={ph} onChange={e=>{const v=e.target.value;if(v===""||/^\d*[.,]?\d*$/.test(v))ch(r.k,f,v);}} style={{...INP,textAlign:"center",fontVariantNumeric:"tabular-nums"}}/>;
+  const ncmCell=(r)=>r.lo?<span style={{fontSize:11.5,color:GOLD_LIGHT,fontWeight:700,whiteSpace:"nowrap"}}>Clasificando…</span>
+    :r.ncm?.ncm_code?<button type="button" onClick={()=>clasificar(r.k,r.description,r.hint)} title="Volver a clasificar" style={{display:"inline-flex",flexDirection:"column",alignItems:"flex-start",gap:1,padding:"4px 10px",borderRadius:9,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(184,149,106,0.12)",cursor:"pointer",fontFamily:"inherit",textAlign:"left"}}>
+        <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:GOLD_LIGHT,whiteSpace:"nowrap"}}>{r.ncm.ncm_code}{(r.ncm.intervention?.required||r.ncm.antidumping)&&<span style={{marginLeft:6,color:"#f87171"}}>⚠</span>}</span>
+        <span style={{fontSize:10.5,color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{Number(r.ncm.import_duty_rate??0)}% · {Number(r.ncm.statistics_rate??0)}% · {Number(r.ncm.iva_rate??21)}%</span>
+      </button>
+    :<button type="button" onClick={()=>clasificar(r.k,r.description,r.hint)} disabled={!r.description.trim()} style={{height:32,padding:"0 11px",borderRadius:9,border:`1px dashed ${r.fallo?"rgba(248,113,113,0.5)":"rgba(255,255,255,0.3)"}`,background:"transparent",color:r.fallo?"#fca5a5":"rgba(255,255,255,0.65)",fontSize:11.5,fontWeight:800,cursor:r.description.trim()?"pointer":"default",fontFamily:"inherit",whiteSpace:"nowrap"}}>{r.fallo?"Sin NCM · reintentar":"Clasificar"}</button>;
+  const quitar=(r)=><button type="button" onClick={()=>setRows(p=>p.filter(x=>x.k!==r.k))} aria-label="Quitar" style={{width:32,height:32,borderRadius:9,border:"1px solid rgba(255,255,255,0.12)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.6)",cursor:"pointer",fontSize:13,flexShrink:0,fontFamily:"inherit"}}>✕</button>;
+  const desc=(r)=><input value={r.description} placeholder="Descripción" onChange={e=>ch(r.k,"description",e.target.value)} onBlur={()=>{const d0=r.description.trim();if(d0&&d0!==r.descNcm&&!r.lo)clasificar(r.k,d0,r.hint);}} style={INP}/>;
+  const COLS="minmax(0,1fr) 78px 108px 150px 32px";
+  const sino=(v,l)=>{const on=batt===v;return <button type="button" onClick={()=>setBatt(v)} style={{height:32,padding:"0 14px",borderRadius:8,border:"none",background:on?"rgba(232,208,152,0.18)":"transparent",color:on?GOLD_LIGHT:"rgba(255,255,255,0.5)",boxShadow:on?"inset 0 0 0 1px rgba(232,208,152,0.45)":"none",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>;};
+  return <div style={{position:"fixed",inset:0,background:"rgba(2,6,16,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:celu?"flex-end":"center",justifyContent:"center",padding:celu?0:16}}>
+    <div style={{width:"100%",maxWidth:860,maxHeight:celu?"94vh":"92vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#132035,#0D172A)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:celu?"20px 20px 0 0":20,boxShadow:"0 30px 80px rgba(0,0,0,0.65)",overflow:"hidden"}}>
+      <div style={{padding:"18px 22px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:14,alignItems:"flex-start"}}>
+        <div style={{flex:1,minWidth:0}}>
+          <h3 style={{fontSize:17,fontWeight:900,color:"#fff",margin:0,letterSpacing:"-0.01em"}}>Mercadería de {op.operation_code}</h3>
+          <p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"3px 0 0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:GOLD_LIGHT,fontWeight:800}}>{op.clients?.client_code||"—"}</span>{file?.name?` · ${file.name}`:""}</p>
+        </div>
+        <button type="button" onClick={onClose} disabled={g} aria-label="Cerrar" style={{width:32,height:32,borderRadius:10,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",lineHeight:1,fontFamily:"inherit"}}>✕</button>
+      </div>
+      {fase==="leyendo"&&<div style={{padding:"46px 22px",textAlign:"center"}}><p style={{fontSize:14,fontWeight:800,color:GOLD_LIGHT,margin:0}}>Leyendo la factura…</p></div>}
+      {fase==="error"&&<div style={{padding:"34px 22px",textAlign:"center"}}>
+        <p style={{fontSize:14,fontWeight:700,color:"#fca5a5",margin:"0 0 16px"}}>{err}</p>
+        <button type="button" onClick={()=>{setRows([nueva()]);setFase("lista");}} style={{height:40,padding:"0 18px",borderRadius:11,border:"1px solid rgba(232,208,152,0.45)",background:"rgba(184,149,106,0.12)",color:GOLD_LIGHT,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Cargar a mano</button>
+      </div>}
+      {fase==="lista"&&<>
+        <div style={{padding:"14px 22px",overflowY:"auto",flex:1,minHeight:0}}>
+          {!celu&&<div style={{display:"grid",gridTemplateColumns:COLS,gap:8,padding:"0 0 7px"}}>{["Descripción","Cant.","USD c/u","NCM · DIE · TE · IVA",""].map((h,i)=><span key={i} style={{fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.4)",textTransform:"uppercase",letterSpacing:"0.08em",textAlign:i===1||i===2?"center":"left"}}>{h}</span>)}</div>}
+          {rows.map((r,i)=>celu
+            ?<div key={r.k} style={{padding:"10px 0",borderTop:i>0?"1px solid rgba(255,255,255,0.07)":"none",display:"flex",flexDirection:"column",gap:8}}>
+              <div style={{display:"flex",gap:8,alignItems:"center"}}>{desc(r)}{quitar(r)}</div>
+              <div style={{display:"grid",gridTemplateColumns:"76px 108px 1fr",gap:8,alignItems:"center"}}>{numIn(r,"quantity","Cant.")}{numIn(r,"unit_price","USD c/u")}<div style={{display:"flex",justifyContent:"flex-end"}}>{ncmCell(r)}</div></div>
+            </div>
+            :<div key={r.k} style={{display:"grid",gridTemplateColumns:COLS,gap:8,alignItems:"center",padding:"5px 0"}}>{desc(r)}{numIn(r,"quantity","Cant.")}{numIn(r,"unit_price","USD c/u")}<div>{ncmCell(r)}</div>{quitar(r)}</div>)}
+          <button type="button" onClick={()=>setRows(p=>[...p,nueva()])} style={{marginTop:10,height:34,padding:"0 13px",borderRadius:9,border:"1px solid rgba(255,255,255,0.14)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.75)",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>＋ Producto</button>
+        </div>
+        <div style={{padding:"14px 22px 18px",borderTop:"1px solid rgba(255,255,255,0.07)",display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
+          <div style={{display:"flex",alignItems:"center",gap:8}}>
+            <span style={{fontSize:10.5,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.09em"}}>Baterías</span>
+            <div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>{sino(true,"Sí")}{sino(false,"No")}</div>
+          </div>
+          <span style={{flex:1,minWidth:120,textAlign:celu?"left":"right",fontSize:12.5,color:"rgba(255,255,255,0.6)"}}>{validas.length} producto{validas.length!==1?"s":""} · FOB <b style={{color:"#fff",fontVariantNumeric:"tabular-nums"}}>{usd(fob)}</b></span>
+          <button type="button" onClick={guardar} disabled={g||clasificando} style={{height:44,padding:"0 22px",borderRadius:12,border:"none",background:GOLD_GRADIENT,color:"#0A1628",fontSize:13.5,fontWeight:900,cursor:g||clasificando?"wait":"pointer",opacity:g||clasificando?0.55:1,fontFamily:"inherit",whiteSpace:"nowrap",flex:celu?"1 1 100%":"0 0 auto"}}>{g?"Guardando…":clasificando?"Clasificando…":"Guardar mercadería"}</button>
+        </div>
+      </>}
+    </div>
+  </div>;
+}
+
 function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,historial=[],tipo="china",onClose,onSaved}){
   const esMiami=tipo==="miami";
   historial=historial.filter(r=>(r.destino_tipo||"china")===tipo);
@@ -12633,6 +12780,8 @@ function AgentsPanel({token}){
   const [repackReqs,setRepackReqs]=useState([]);
   const [reenvios,setReenvios]=useState([]); // pedidos de reenvío a otro depósito (forward_requests)
   const [reenvioModal,setReenvioModal]=useState(null); // {agentId,agentName,cliente,operationId,packages}
+  const [crearImpo,setCrearImpo]=useState(null); // {clientId,cl,pk}: elegir qué bultos entran en la importación
+  const [facturaDep,setFacturaDep]=useState(null); // {op,file}: factura de una importación del depósito
   const [vuelosExtraidos,setVuelosExtraidos]=useState(()=>new Set());
   const dsiRespondidos=useDsiRespondidos();const dsiFaltan=useDsiFaltan();
   const [reclamosN,setReclamosN]=useState(0); // reclamos de depósito abiertos (badge de la solapa)
@@ -12651,7 +12800,7 @@ function AgentsPanel({token}){
     const [r,u,depOps,fl,flOps,fii,accM,rpkReqs,sueltos,notasExtr,recl,reenv]=await Promise.all([
       dq("agent_signups",{token,filters:"?select=*&order=created_at.desc"}),
       dq("unassigned_packages",{token,filters:"?select=*&assigned_to_op_id=is.null&order=created_at.desc"}),
-      dq("operations",{token,filters:"?select=id,operation_code,description,channel,client_id,created_by_agent_id,status,consolidation_confirmed,origin,deposit_notified,deposit_notified_at,clients(client_code,first_name,last_name,whatsapp,tax_condition,company_name,cuit)&channel=eq.aereo_blanco&status=in.(en_deposito_origen,en_preparacion)&order=created_at.desc"}),
+      dq("operations",{token,filters:"?select=id,operation_code,description,channel,client_id,created_by_agent_id,status,consolidation_confirmed,origin,deposit_notified,deposit_notified_at,has_battery,budget_total,clients(client_code,first_name,last_name,whatsapp,tax_condition,company_name,cuit)&channel=eq.aereo_blanco&status=in.(en_deposito_origen,en_preparacion)&order=created_at.desc"}),
       dq("flights",{token,filters:"?select=*&order=created_at.desc"}),
       dq("flight_operations",{token,filters:"?select=*,operations(client_id,eta,status,channel,ri_argencargo_collects_taxes,budget_total,budget_taxes,budget_flete,budget_seguro,is_collected,cost_flete,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_flete_local,cost_otros,clients(tax_condition,client_code),operation_packages(quantity))"}),
       dq("flight_invoice_items",{token,filters:"?select=*&order=sort_order.asc"}),
@@ -13278,8 +13427,9 @@ function AgentsPanel({token}){
       // desde su portal (modelo 13/09/2026). Agrupados por cliente.
       const porCliente={};depSueltos.forEach(p=>{const k=p.client_id||"?";(porCliente[k]||(porCliente[k]={cl:p.clients||{},pk:[]})).pk.push(p);});
       const gruposSueltos=Object.entries(porCliente).sort((a,b)=>String(a[1].pk[0]?.created_at||"").localeCompare(String(b[1].pk[0]?.created_at||"")));
-      const crearPorCliente=async(clientId,pk)=>{
-        if(!await confirmDialog(`¿Crear una importación con los ${pk.length} bulto${pk.length!==1?"s":""} de ${pk[0]?.clients?.client_code||"este cliente"}? Es lo mismo que haría el cliente desde su portal.`,{confirmText:"Crear importación"}))return;
+      const crearPorCliente=async(clientId,pk,confirmado)=>{
+        if(!pk.length)return false;
+        if(!confirmado&&!await confirmDialog(`¿Crear una importación con ${pk.length===1?"el bulto":`los ${pk.length} bultos`} de ${pk[0]?.clients?.client_code||"este cliente"}? Es lo mismo que haría el cliente desde su portal.`,{confirmText:"Crear importación"}))return false;
         try{
           const rpc=await dq("rpc/next_operation_code",{method:"POST",token,body:{}});const code=typeof rpc==="string"?rpc:null;if(!code)throw new Error("sin código");
           const cnt={};pk.forEach(p=>{const o=p.origin||"China";cnt[o]=(cnt[o]||0)+1;});const origin=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0]?.[0]||"China";
@@ -13288,9 +13438,11 @@ function AgentsPanel({token}){
           const op=Array.isArray(r)?r[0]:r;if(!op?.id)throw new Error(op?.message||"no se creó");
           for(let i=0;i<pk.length;i++)await dq("operation_packages",{method:"PATCH",token,filters:`?id=eq.${pk[i].id}`,body:{operation_id:op.id,package_number:i+1}});
           await dq("tracking_events",{method:"POST",token,body:{operation_id:op.id,title:`Importación creada por Argencargo con ${pk.length} bulto${pk.length!==1?"s":""}`,occurred_at:now,source:"internal",status_code:"en_preparacion",is_visible_to_client:true}});
-          toast(`${code} creada`,"success");load();
-        }catch(e){alertDialog("No se pudo crear: "+e.message);}
+          toast(`${code} creada`,"success");setExpandedOp(op.id);load();return true;
+        }catch(e){alertDialog("No se pudo crear: "+e.message);return false;}
       };
+      // Con más de un bulto se elige cuáles entran (02/12/2026): antes iban siempre todos los del cliente.
+      const abrirCrear=(clientId,g)=>{if(g.pk.length>1)setCrearImpo({clientId,cl:g.cl,pk:g.pk});else crearPorCliente(clientId,g.pk);};
       // Eliminar la importación desde el depósito (11/11/2026): los bultos vuelven al depósito del cliente y la op
       // se borra con sus productos. Una sola transacción en la base (devolver_importacion_a_deposito).
       const eliminarImportacion=async(o,nPk,nIt)=>{
@@ -13378,6 +13530,7 @@ function AgentsPanel({token}){
                     <div>
                       {(()=>{const groups=findMergeableGroups(itemsOfOp);const dup=groups.reduce((s,g)=>s+(g.length-1),0);return <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",margin:"0 0 10px",gap:8,flexWrap:"wrap"}}>
                         <h4 style={{fontSize:10,fontWeight:700,color:IC,margin:0,textTransform:"uppercase",letterSpacing:"0.08em"}}>📋 Productos declarados ({itemsOfOp.length})</h4>
+                        {["en_deposito_origen","en_preparacion"].includes(o.status)&&<label onClick={e=>e.stopPropagation()} style={{marginLeft:"auto",fontSize:10,padding:"4px 10px",borderRadius:5,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:"pointer",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.06em",whiteSpace:"nowrap"}}>🧾 {itemsOfOp.length?"Reemplazar con factura":"Cargar factura"}<input type="file" accept="application/pdf,.pdf,image/*" style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)setFacturaDep({op:o,file:f});}}/></label>}
                         {dup>0&&<button onClick={(e)=>{e.stopPropagation();mergeOpItems(o.id);}} title={`Unifica ${groups.length} grupo${groups.length!==1?"s":""} con descripción repetida. El total FOB no cambia.`} style={{fontSize:10,padding:"4px 10px",borderRadius:5,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:"pointer",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.06em"}}>⇆ Unificar duplicados ({dup})</button>}
                       </div>;})()}
                       {itemsOfOp.length===0?<p style={{fontSize:12,color:"rgba(255,255,255,0.4)",margin:0,fontStyle:"italic"}}>Aún no cargó productos</p>:<>
@@ -13499,7 +13652,7 @@ function AgentsPanel({token}){
             </div>
             <div style={{display:"flex",gap:8,marginTop:10}}>
               {wa&&<a href={`https://wa.me/${wa}?text=${msg}`} onClick={e=>e.stopPropagation()} target="_blank" rel="noopener noreferrer" style={{flex:"0 0 auto",height:34,padding:"0 12px",borderRadius:9,display:"inline-flex",alignItems:"center",fontSize:12,fontWeight:800,background:"rgba(34,197,94,0.14)",color:"#22c55e",border:"1px solid rgba(34,197,94,0.3)",textDecoration:"none"}}>WhatsApp</a>}
-              <button onClick={e=>{e.stopPropagation();crearPorCliente(cid,g.pk);}} style={{flex:1,height:34,padding:"0 12px",borderRadius:9,border:"1px solid rgba(184,149,106,0.35)",background:"rgba(184,149,106,0.14)",color:GOLD_LIGHT,cursor:"pointer",fontSize:12,fontWeight:800,fontFamily:"inherit"}}>Crear importación por él</button>
+              <button onClick={e=>{e.stopPropagation();abrirCrear(cid,g);}} style={{flex:1,height:34,padding:"0 12px",borderRadius:9,border:"1px solid rgba(184,149,106,0.35)",background:"rgba(184,149,106,0.14)",color:GOLD_LIGHT,cursor:"pointer",fontSize:12,fontWeight:800,fontFamily:"inherit"}}>Crear importación por él</button>
             </div>
           </div>
           {open&&<div style={{borderTop:"1px solid rgba(184,149,106,0.2)",padding:"6px 14px 12px"}}>
@@ -13523,6 +13676,8 @@ function AgentsPanel({token}){
       });
       return <div>
         {reenvioModal&&<ReenvioModal token={token} {...reenvioModal} historial={reenvios} onClose={()=>setReenvioModal(null)} onSaved={()=>{setReenvioModal(null);load();}}/>}
+        {crearImpo&&<CrearImpoModal cliente={crearImpo.cl} packages={crearImpo.pk} onClose={()=>setCrearImpo(null)} onCrear={async(pk)=>{const ok=await crearPorCliente(crearImpo.clientId,pk,true);if(ok)setCrearImpo(null);return ok;}}/>}
+        {facturaDep&&<FacturaDepModal token={token} op={facturaDep.op} file={facturaDep.file} onClose={()=>setFacturaDep(null)} onSaved={()=>{setFacturaDep(null);load();}}/>}
         {reenviosAbiertos.length>0&&<button type="button" onClick={()=>setTab("reenvios")} style={{marginBottom:14,padding:"8px 14px",fontSize:12.5,fontWeight:700,borderRadius:10,border:"1px solid rgba(96,165,250,0.35)",background:"rgba(96,165,250,0.08)",color:"#93c5fd",cursor:"pointer",fontFamily:"inherit"}}>↪ {reenviosAbiertos.length} reenvío{reenviosAbiertos.length!==1?"s":""} pedido{reenviosAbiertos.length!==1?"s":""} al agente · ver en Reenvíos</button>}
         {selectedOps.length>0&&(()=>{
           const selObjs=depositOps.filter(o=>selectedOps.includes(o.id));
@@ -13692,7 +13847,7 @@ function AgentsPanel({token}){
                   <span style={{textAlign:"center"}}><span style={{fontSize:10.5,fontWeight:700,padding:"2px 8px",borderRadius:5,background:dCol.bg,color:dCol.c,whiteSpace:"nowrap"}}>{dias}d</span></span>
                   <span style={{fontSize:11.5,color:"rgba(255,255,255,0.6)",whiteSpace:"nowrap",textAlign:"center"}}>{origenes}</span>
                   <span style={{textAlign:"center"}}>{wa?<a href={`https://wa.me/${wa}?text=${msg}`} onClick={e=>e.stopPropagation()} target="_blank" rel="noopener noreferrer" title="Recordarle que arme la importación" style={{padding:"4px 9px",fontSize:10.5,fontWeight:700,borderRadius:6,background:"rgba(34,197,94,0.14)",color:"#22c55e",border:"1px solid rgba(34,197,94,0.3)",textDecoration:"none"}}>WA</a>:<span style={{fontSize:10.5,color:"rgba(255,255,255,0.25)"}}>—</span>}</span>
-                  <span style={{textAlign:"right"}}><button onClick={e=>{e.stopPropagation();crearPorCliente(cid,g.pk);}} style={{padding:"5px 11px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(184,149,106,0.35)",background:"rgba(184,149,106,0.14)",color:GOLD_LIGHT,cursor:"pointer",whiteSpace:"nowrap"}}>Crear importación por él</button></span>
+                  <span style={{textAlign:"right"}}><button onClick={e=>{e.stopPropagation();abrirCrear(cid,g);}} style={{padding:"5px 11px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(184,149,106,0.35)",background:"rgba(184,149,106,0.14)",color:GOLD_LIGHT,cursor:"pointer",whiteSpace:"nowrap"}}>Crear importación por él</button></span>
                 </div>
                 {open&&<div style={{padding:"0 14px 12px 40px"}}>
                   <div style={{display:"flex",justifyContent:"flex-end",gap:8,padding:"4px 0 8px"}}><button onClick={()=>{const agId=g.pk[0]?.registered_by_agent_id;const ag=approvedAgents.find(a=>a.auth_user_id===agId);setReenvioModal({tipo:"china",agentId:agId,agentName:ag?`${ag.first_name||""} ${ag.last_name||""}`.trim():"",cliente:{id:cid,client_code:g.cl.client_code},operationId:null,packages:g.pk});}} style={{padding:"5px 11px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(96,165,250,0.4)",background:"rgba(96,165,250,0.1)",color:"#93c5fd",cursor:"pointer"}}>↪ Reenviar a otro depósito en China</button><button onClick={()=>{const agId=g.pk[0]?.registered_by_agent_id;const ag=approvedAgents.find(a=>a.auth_user_id===agId);setReenvioModal({tipo:"miami",agentId:agId,agentName:ag?`${ag.first_name||""} ${ag.last_name||""}`.trim():"",cliente:{id:cid,client_code:g.cl.client_code},operationId:null,packages:g.pk});}} style={{padding:"5px 11px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(251,191,36,0.45)",background:"rgba(251,191,36,0.1)",color:"#fbbf24",cursor:"pointer"}}>✈ DDP Miami</button></div>

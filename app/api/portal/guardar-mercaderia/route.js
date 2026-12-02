@@ -1,5 +1,5 @@
 // POST /api/portal/guardar-mercaderia
-// Body: { op_id, items:[{description, quantity, unit_price_usd, ncm_code, import_duty_rate, statistics_rate, iva_rate, package_ids, antidumping_note}], has_battery, client_id? }
+// Body: { op_id, items:[{description, quantity, unit_price_usd, ncm_code, import_duty_rate, statistics_rate, iva_rate, package_ids, antidumping_note}], has_battery, client_id?, por_admin? }
 // `confirm: true` = el cliente terminó: se marca docs_confirmed_at y desde ahí no puede editar más
 // (Bautista lo destraba desde el admin). Los guardados intermedios son borradores.
 //
@@ -88,6 +88,9 @@ export async function POST(req) {
   const fo = await svc(`/rest/v1/flight_operations?operation_id=eq.${opId}&select=id&limit=1`);
   if (Array.isArray(fo.data) && fo.data.length) return Response.json({ error: "ya_en_vuelo" }, { status: 409 });
 
+  // Carga hecha desde el admin por el cliente (02/12/2026): mismo guardado, pero el movimiento dice quién
+  // la cargó y no se manda el aviso de "mercadería confirmada" (lo acaba de hacer el propio admin).
+  const porAdmin = isAdmin && body.por_admin === true;
   const items = (Array.isArray(body.items) ? body.items : [])
     .map((it) => ({
       description: String(it.description || "").trim().slice(0, 300),
@@ -96,6 +99,8 @@ export async function POST(req) {
       import_duty_rate: num(it.import_duty_rate), statistics_rate: num(it.statistics_rate), iva_rate: it.iva_rate == null || it.iva_rate === "" ? 21 : num(it.iva_rate),
       package_ids: Array.isArray(it.package_ids) && it.package_ids.length ? it.package_ids.filter((x) => /^[0-9a-f-]{36}$/i.test(String(x))) : null,
       antidumping_note: it.antidumping_note ? String(it.antidumping_note).slice(0, 300) : null,
+      // La intervención que devuelve el clasificador solo la manda el admin (carga la factura por el cliente).
+      ...(porAdmin && it.intervention && typeof it.intervention === "object" ? { intervention: it.intervention } : {}),
     }))
     .filter((it) => it.description && it.quantity > 0 && it.unit_price_usd > 0);
   if (!items.length) {
@@ -135,12 +140,12 @@ export async function POST(req) {
   }
 
   if (confirm) {
-    await svc(`/rest/v1/tracking_events`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: opId, title: "Mercadería confirmada por el cliente", occurred_at: now, source: "internal", status_code: op.status, is_visible_to_client: true }) });
+    await svc(`/rest/v1/tracking_events`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: opId, title: porAdmin ? "Mercadería cargada por Argencargo" : "Mercadería confirmada por el cliente", occurred_at: now, source: "internal", status_code: op.status, is_visible_to_client: true }) });
     // Aviso al admin: la importación quedó lista para presupuestar y armar el vuelo.
     const cli = await svc(`/rest/v1/clients?id=eq.${clientId}&select=client_code&limit=1`);
     const code = Array.isArray(cli.data) && cli.data[0]?.client_code ? cli.data[0].client_code + " · " : "";
     const cot = quote?.quote_number ? ` · AGC-${String(quote.quote_number).padStart(5, "0")}` : "";
-    await avisarAdmins(`📋 Mercadería confirmada · ${op.operation_code}`, `${code}${items.length} producto${items.length !== 1 ? "s" : ""} · ${description}${cot}`, `/admin?op=${op.operation_code}`);
+    if (!porAdmin) await avisarAdmins(`📋 Mercadería confirmada · ${op.operation_code}`, `${code}${items.length} producto${items.length !== 1 ? "s" : ""} · ${description}${cot}`, `/admin?op=${op.operation_code}`);
   }
   return Response.json({ ok: true, items: items.length, description, confirmed: confirm, quote, quote_error: quoteError });
 }
