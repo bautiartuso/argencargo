@@ -21037,14 +21037,20 @@ function MaritimePanel({token,allClients=[]}){
               // es el de siempre (por la primera carga de cada uno); las cargas sin cliente no se agrupan.
               const grupos=[];const pos={};
               lista.forEach(sh=>{const k=sh.client_id||`_${sh.id}`;if(pos[k]==null){pos[k]=grupos.length;grupos.push([]);}grupos[pos[k]].push(sh);});
+              // Clientes en orden alfabético por código; las cargas sin cliente quedan al final.
+              const claveG=(g)=>{const c0=cliMap[g[0].client_id];return c0?String(c0.client_code||`${c0.first_name||""} ${c0.last_name||""}`).trim().toUpperCase():null;};
+              grupos.sort((x,y)=>{const kx=claveG(x),ky=claveG(y);if(kx==null||ky==null)return kx==null&&ky==null?0:kx==null?1:-1;return kx.localeCompare(ky,"es");});
               return grupos.map(g=>{
                 if(g.length<2)return filaCont(g[0],todas);
                 const cl=cliMap[g[0].client_id];const bG=g.reduce((a,x)=>a+bultosOf(x.id),0),mG=sumCbm(g);
+                // Ganancia estimada del cliente: la suma de la de sus cargas (las que tienen importe), igual que cada fila.
+                const ganG=verPlata?g.reduce((a,x)=>{const im=importeOfShip(x,todas);return im>0?a+(im-costOfShip(x)):a;},0):null;
+                const hayGan=verPlata&&g.some(x=>importeOfShip(x,todas)>0);
                 return <div key={`g:${g[0].client_id}`} style={{borderLeft:"3px solid rgba(232,208,152,0.6)",background:"rgba(232,208,152,0.035)"}}>
                   <div style={{display:"flex",alignItems:"baseline",gap:10,flexWrap:"wrap",padding:"8px 18px 6px",borderBottom:"1px solid rgba(255,255,255,0.06)"}}>
                     <span style={{fontSize:12.5,fontWeight:900,color:GOLD_LIGHT,fontFamily:"'JetBrains Mono','SF Mono',monospace"}}>{cl?.client_code||"—"}</span>
                     <span style={{fontSize:12,color:"rgba(255,255,255,0.75)"}}>{cl?`${cl.first_name||""} ${cl.last_name||""}`.trim():""}</span>
-                    <span style={{fontSize:11.5,fontWeight:700,color:"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums"}}>{g.length} cargas · {bG} bulto{bG!==1?"s":""} · {fm3(mG)} m³</span>
+                    <span style={{fontSize:11.5,fontWeight:700,color:"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums"}}>{g.length} cargas · {bG} bulto{bG!==1?"s":""} · {fm3(mG)} m³{hayGan&&<> · <span style={{color:ganG>=0?"#4ade80":"#f87171",fontWeight:800}}>Ganancia est. {fusd(ganG)}</span></>}</span>
                   </div>
                   {g.map(sh=>filaCont(sh,todas))}
                 </div>;
