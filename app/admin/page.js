@@ -26,6 +26,7 @@ import { printQuotePdf, printReceiptPdf, printClosingPdf, printPackageLabels, pr
 import IntelligencePanel from "./components/IntelligencePanel";
 import { armarDatosAdmin, abrirCotizacionPdf } from "../../lib/cotizacion-pdf";
 import { calcRepartoImpuestos, guardarImpuestosVuelo } from "../../lib/impuestos-vuelo";
+import { opsLiberadasAduana } from "../../lib/vuelo-etapa";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
@@ -12883,14 +12884,7 @@ function AgentsPanel({token}){
     try{
       const activos=new Set((Array.isArray(fl)?fl:[]).filter(f=>f.status==="despachado").map(f=>f.id));
       const ids=[...new Set((Array.isArray(flOps)?flOps:[]).filter(x=>activos.has(x.flight_id)&&x.operation_id).map(x=>x.operation_id))];
-      const lib=new Set();
-      for(let i=0;i<ids.length;i+=80){
-        const r=await dq("tracking_events",{token,filters:`?operation_id=in.(${ids.slice(i,i+80).join(",")})&or=(and(source.eq.fedex,status_code.eq.CC),description.ilike.*despacho%20aduanero%20completado*,courier_text.ilike.*despacho*complet*,courier_text.ilike.*aduan*complet*,courier_text.ilike.*liberad*,description.ilike.*clearance%20processing%20complete*,description.ilike.*liberaci*n%20de%20env*importaci*,title.ilike.*liberaci*n%20de%20env*importaci*,description.ilike.*aduana%20finalizad*,title.ilike.*aduana*finalizad*,courier_text.ilike.*aduana*finalizad*,courier_text.ilike.*clearance*complet*,title.ilike.*liberado%20por*)&select=operation_id,location,description,courier_text`});
-        // DHL guarda el texto en title/courier_text (description vacía): "Proceso de Aduana finalizado en BUENOS AIRES" (FL-0160, 03/11/2026).
-        // Solo la aduana de Argentina: FedEx también marca CC cuando libera la exportación en China
-        // (AC-0247, Guangzhou) y eso no es "liberado" para nosotros.
-        (Array.isArray(r)?r:[]).filter(x=>/argentin|ezeiza|buenos aires|,\s*AR\b/i.test(`${x.location||""} ${x.description||""} ${x.courier_text||""}`)).forEach(x=>lib.add(x.operation_id));
-      }
+      const lib=await opsLiberadasAduana({dq,token,ids});
       setOpsLiberadas(lib);
     }catch(e){console.error("liberadas",e);}
     setVuelosExtraidos(new Set((Array.isArray(notasExtr)?notasExtr:[]).map(n=>(String(n.content||"").match(/foto del courier \((FL-\d+)\)/)||[])[1]).filter(Boolean)));
