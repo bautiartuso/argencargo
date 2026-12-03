@@ -239,6 +239,32 @@ async function classifyWithClaudeVision(imageBase64, description, mimeHint) {
   return parsed;
 }
 
+// Revisión de intervenciones en lote (02/12/2026, "Revisar intervenciones" del vuelo): la posición ya
+// está decidida; la IA lee la DESCRIPCIÓN de cada producto y dice si lleva intervención. Una sola
+// llamada para toda la lista. Devuelve un mapa índice → { required, types, reason }.
+const CRITERIO_INTERVENCION = SYSTEM_PROMPT.slice(SYSTEM_PROMPT.indexOf("2. Detectar"), SYSTEM_PROMPT.indexOf("3. Leé")).replace(/^2\. /, "");
+const ORGANISMOS = ["ANMAT", "INAL", "ENACOM", "SENASA", "INTI"];
+async function intervencionesPorDescripcion(lista) {
+  const out = {};
+  for (let i = 0; i < lista.length; i += 40) {
+    const tanda = lista.slice(i, i + 40);
+    const text = await callClaudeText({
+      system: `Sos un despachante de aduana argentino. Te paso productos importados desde China con su posición NCM ya decidida. NO reclasifiques: para cada uno decí solo si lleva intervención de un organismo, mirando qué ES el producto según su descripción.\n\n${CRITERIO_INTERVENCION}\nRespondé SOLO un JSON (sin markdown): un array con un objeto por producto, {"n": número, "required": boolean, "types": [organismos], "reason": "explicación corta o null"}.`,
+      user: tanda.map((x, k) => `${k + 1}. [${x.ncm || "sin posición"}] ${String(x.description || "").slice(0, 300)}`).join("\n"),
+      max_tokens: 4000,
+    });
+    let arr = null;
+    try { arr = JSON.parse(String(text).replace(/```json\s*|\s*```/g, "").trim()); } catch { const m = String(text).match(/\[[\s\S]*\]/); if (m) try { arr = JSON.parse(m[0]); } catch {} }
+    if (!Array.isArray(arr)) throw new Error("la IA no devolvió la lista de intervenciones");
+    for (const r of arr) {
+      const k = Number(r?.n) - 1; if (!(k >= 0 && k < tanda.length)) continue;
+      const types = (Array.isArray(r.types) ? r.types : []).map((t) => String(t).toUpperCase()).filter((t) => ORGANISMOS.includes(t));
+      out[i + k] = { required: !!r.required && types.length > 0, types, reason: r.reason ? String(r.reason).slice(0, 300) : null };
+    }
+  }
+  return out;
+}
+
 function parseClaudeResponse(text) {
   let json;
   try {
@@ -467,7 +493,7 @@ async function aprender(description, ncm_code) {
 export async function POST(req) {
   const frenado = limitar(req, { clave: "ncm", limite: 40 }); if (frenado) return frenado;
   try {
-    const { description, image, image_mime, check_ncm_only, hint, action, ncm_code, lookup } = await req.json();
+    const { description, image, image_mime, check_ncm_only, check_items, hint, action, ncm_code, lookup } = await req.json();
     if (action === "aprender") {
       if (!(await esAdmin(req))) return Response.json({ error: "unauthorized" }, { status: 401 });
       return Response.json(await aprender(description, ncm_code));
@@ -489,6 +515,18 @@ export async function POST(req) {
       const ok = res && res.slice(0, n) === hintDigits.padEnd(n, "0").slice(0, n);
       return { ...obj, hint_code: hintCode, hint_verdict: ok ? "ok" : "diff" };
     };
+
+    // "Revisar intervenciones" de una lista entera: mira la POSICIÓN (reglas fijas) y la DESCRIPCIÓN
+    // (reglas de contacto con alimentos + IA) de cada producto, sin reclasificar nada.
+    if (Array.isArray(check_items)) {
+      const lista = check_items.slice(0, 200).map((x) => ({ id: x?.id ?? null, ncm: String(x?.ncm || "").trim(), description: String(x?.description || "").trim() }));
+      const porRegla = lista.map((x) => enforceInterventionByNcm(x.ncm, { required: false, types: [], reason: null }, x.description));
+      const paraIA = lista.map((x, i) => ({ ...x, i })).filter((x) => x.description.length >= 3);
+      let ia = {}, iaOk = true;
+      if (paraIA.length) { try { const r = await intervencionesPorDescripcion(paraIA); for (const [k, v] of Object.entries(r)) ia[paraIA[Number(k)].i] = v; } catch (e) { iaOk = false; console.error("check_items IA:", e?.message); } }
+      const items = lista.map((x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i] }));
+      return Response.json({ items, ia: iaOk });
+    }
 
     // Modo "solo chequear intervención de un NCM ya asignado" — no reclasifica, no llama a la IA.
     // Se usa para revisar items que el usuario ya reclasificó manualmente con otro código,

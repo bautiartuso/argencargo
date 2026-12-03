@@ -11061,20 +11061,23 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   // código, el banner de intervenciones queda pegado al código viejo — esto lo recalcula desde cero.
   const [checkingInterventions,setCheckingInterventions]=useState(false);
   const recheckInterventions=async()=>{
-    const withHs=items.filter(it=>it.hs_code&&it.hs_code.trim());
-    if(withHs.length===0){setInterventionWarnings([]);onFlash("Ningún item tiene HS code todavía");return;}
+    // Revisa la posición Y la descripción de cada producto (02/12/2026): una botella para tomar lleva
+    // INAL aunque su posición sola no lo diga. Una sola consulta para toda la factura.
+    const lista=items.filter(it=>(it.hs_code&&it.hs_code.trim())||(it.description&&it.description.trim()));
+    if(lista.length===0){setInterventionWarnings([]);onFlash("No hay productos para revisar");return;}
     setCheckingInterventions(true);
-    const fresh=[];
-    for(const it of withHs){
-      try{
-        const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({check_ncm_only:it.hs_code.trim(),description:it.description||""})});
-        const d=await r.json();
-        if(d?.intervention?.required)fresh.push({id:it.id,description:it.description,ncm:it.hs_code,types:d.intervention.types||[],reason:d.intervention.reason||null});
-      }catch(e){console.error("recheck intervention error",e);}
-    }
-    setInterventionWarnings(fresh);
-    setCheckingInterventions(false);
-    onFlash(fresh.length>0?`⚠ ${fresh.length} item(s) con intervención según su HS actual`:"✓ Sin intervenciones con los HS actuales");
+    try{
+      const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({check_items:lista.map(it=>({id:it.id,ncm:(it.hs_code||"").trim(),description:it.description||""}))})});
+      const d=await r.json();
+      if(!r.ok||!Array.isArray(d?.items)){onFlash("No se pudieron revisar las intervenciones");return;}
+      const porId=Object.fromEntries(d.items.map(x=>[x.id,x.intervention]));
+      const fresh=lista.filter(it=>porId[it.id]?.required).map(it=>({id:it.id,description:it.description,ncm:it.hs_code,types:porId[it.id].types||[],reason:porId[it.id].reason||null}));
+      setInterventionWarnings(fresh);
+      // Lo detectado queda guardado en el producto de la operación: el aviso aparece también en Depósito y en la op.
+      for(const it of lista){const iv=porId[it.id];if(iv?.required&&it.source_item_id)await dq("operation_items",{method:"PATCH",token,filters:`?id=eq.${it.source_item_id}`,body:{intervention:iv}}).catch(()=>{});}
+      onFlash(fresh.length>0?`⚠ ${fresh.length} producto${fresh.length!==1?"s":""} con intervención (posición y descripción)${d.ia===false?" · la IA no respondió, solo se revisó por posición":""}`:d.ia===false?"Sin intervenciones por posición · la IA no respondió, reintentá":"✓ Sin intervenciones (revisadas posición y descripción)");
+    }catch(e){console.error("recheck intervention error",e);onFlash("No se pudieron revisar las intervenciones");}
+    finally{setCheckingInterventions(false);}
   };
   // --- Editar datos de despacho (costo, peso, carrier, tracking) y recalcular cost_share por op ---
   const [editCost,setEditCost]=useState(false);
@@ -11556,7 +11559,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,flexWrap:"wrap",gap:6}}>
             <span style={{fontSize:12,fontWeight:800,color:"#fbbf24",textTransform:"uppercase",letterSpacing:"0.05em"}}>⚠ {interventionWarnings.length} {interventionWarnings.length===1?"item":"items"} con posible intervención de organismo</span>
             <div style={{display:"flex",gap:8,alignItems:"center"}}>
-              <button onClick={recheckInterventions} disabled={checkingInterventions} title="Vuelve a chequear intervención contra el HS code actual de cada item (por si reclasificaste alguno a mano)" style={{fontSize:11,fontWeight:600,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(251,191,36,0.35)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1}}>{checkingInterventions?"Revisando…":"🔄 Revisar con HS actual"}</button>
+              <button onClick={recheckInterventions} disabled={checkingInterventions} title="Revisa la posición y la descripción de cada producto" style={{fontSize:11,fontWeight:600,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(251,191,36,0.35)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1}}>{checkingInterventions?"Revisando…":"🔄 Revisar con HS actual"}</button>
               <button onClick={()=>setInterventionWarnings([])} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:18,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
             </div>
           </div>
@@ -11573,7 +11576,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
               aunque el vuelo no pase de 8; si pasa, marcan cuánto hay que bajar. */}
           {!flight.invoice_presented_at&&Object.entries(itemsByOp).filter(([,list])=>list.length>=2).map(([opId,list])=>{const exc=opsCompressible.find(x=>x.opId===opId);const opCode=opsUnique.find(o=>o.id===opId)?.operation_code||"?";const target=exc?exc.target:list.length-1;return <button key={opId} onClick={()=>openCompressFor(opId,target,exc?undefined:list.length-1)} title={exc?`Límite RG 5608: ${MAX_INVOICE_ITEMS} ítems por factura`:undefined} style={{display:"inline-flex",alignItems:"center",gap:8,height:38,padding:"0 16px",fontSize:12.5,fontWeight:800,borderRadius:10,border:`1px solid ${exc?"rgba(251,146,60,0.55)":"rgba(255,255,255,0.14)"}`,background:exc?"rgba(251,146,60,0.12)":"rgba(255,255,255,0.04)",color:exc?"#fb923c":"rgba(255,255,255,0.8)",cursor:"pointer",fontFamily:"inherit"}}>🗜 {exc?"Comprimir":"Agrupar"} <span style={{fontFamily:"'JetBrains Mono',monospace"}}>{opCode}</span> <span style={{opacity:0.7,fontWeight:600}}>{exc?`${list.length} → ≤${target}`:`${list.length} ítems`}</span></button>;})}
           {!esEmpleado()&&flight.status==="preparando"&&items.some(it=>it.hs_code&&it.hs_code.trim())&&<button onClick={buscarAlternativas} disabled={altBusy} style={{display:"inline-flex",alignItems:"center",gap:8,height:38,padding:"0 16px",fontSize:12.5,fontWeight:800,borderRadius:10,border:"1px solid rgba(34,197,94,0.45)",background:"rgba(34,197,94,0.1)",color:"#4ade80",cursor:altBusy?"wait":"pointer",opacity:altBusy?0.6:1,fontFamily:"inherit"}}>{altBusy?"Buscando posiciones…":"Posiciones con menos derechos"}</button>}
-          {items.some(it=>it.hs_code&&it.hs_code.trim())&&<button onClick={recheckInterventions} disabled={checkingInterventions} title="Vuelve a chequear intervención de organismos con el HS code actual de cada ítem" style={{display:"inline-flex",alignItems:"center",gap:8,height:38,padding:"0 16px",fontSize:12.5,fontWeight:800,borderRadius:10,border:"1px solid rgba(96,165,250,0.5)",background:"linear-gradient(135deg,rgba(96,165,250,0.16),rgba(59,130,246,0.08))",color:"#93c5fd",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1,fontFamily:"inherit"}}><span style={{display:"inline-flex",width:20,height:20,borderRadius:6,alignItems:"center",justifyContent:"center",background:"rgba(96,165,250,0.2)",fontSize:11}}>🛡</span>{checkingInterventions?"Revisando…":"Revisar intervenciones"}</button>}
+          {items.some(it=>it.hs_code&&it.hs_code.trim())&&<button onClick={recheckInterventions} disabled={checkingInterventions} title="Revisa la posición y la descripción de cada producto" style={{display:"inline-flex",alignItems:"center",gap:8,height:38,padding:"0 16px",fontSize:12.5,fontWeight:800,borderRadius:10,border:"1px solid rgba(96,165,250,0.5)",background:"linear-gradient(135deg,rgba(96,165,250,0.16),rgba(59,130,246,0.08))",color:"#93c5fd",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1,fontFamily:"inherit"}}><span style={{display:"inline-flex",width:20,height:20,borderRadius:6,alignItems:"center",justifyContent:"center",background:"rgba(96,165,250,0.2)",fontSize:11}}>🛡</span>{checkingInterventions?"Revisando…":"Revisar intervenciones"}</button>}
         </div>
       </div>}
       {flight.status==="preparando"&&impEst&&items.length>0&&<div style={{marginTop:16}}>
