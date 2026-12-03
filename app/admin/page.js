@@ -12320,6 +12320,11 @@ function ReclamosDeposito({token,signups=[],onCount}){
     if(abiertos.some(c=>trkCoincideA(c.tracking,x))){toast("Ese tracking ya está reclamado","error");return;}
     setGuardando(true);
     try{
+      // Un seguimiento se reclama una sola vez: tampoco si ya se recibió o lo reclamó otro cliente.
+      const nx=normTrkA(x);
+      const ya=await dq("deposit_claims",{token,filters:`?tracking_norm=${nx.length>10?`like.*${nx.slice(-10)}`:`eq.${nx}`}&status=neq.cancelado&select=id,status,created_at,clients(client_code)&order=created_at.desc&limit=1`});
+      if(!Array.isArray(ya)){toast("No se pudo verificar si ya estaba reclamado","error");return;}
+      if(ya[0]){toast(`Ese tracking ya se reclamó · ${ya[0].clients?.client_code||""} · ${fechaHoraAR(ya[0].created_at)}`,"error");return;}
       const r=await dq("deposit_claims",{method:"POST",token,body:{tracking:x,client_id:cliId,agent_id:agenteId,origin:"China",note:nota.trim()||null},headers:{Prefer:"return=representation"}});
       if(!Array.isArray(r)){toast(`No se pudo guardar: ${r?.message||"error"}`,"error");return;}
       toast("Reclamo cargado","success");

@@ -63,9 +63,18 @@ export async function POST(req) {
   const suf = norm(tracking).slice(-8);
   const ya = await svc(`/rest/v1/operation_packages?client_id=eq.${q.client.id}&national_tracking=ilike.*${suf}*&select=id&limit=1`);
   if (Array.isArray(ya.data) && ya.data.length) return Response.json({ error: "ya_registrado" }, { status: 409 });
-  // ¿Ya lo reclamó?
-  const prev = await svc(`/rest/v1/deposit_claims?client_id=eq.${q.client.id}&tracking_norm=eq.${norm(tracking)}&status=eq.pendiente&select=id&limit=1`);
-  if (Array.isArray(prev.data) && prev.data.length) return Response.json({ error: "ya_reclamado" }, { status: 409 });
+  // Un seguimiento se reclama una sola vez (03/12/2026): si ya hay un reclamo con ese número —pendiente,
+  // recibido o no encontrado, de este cliente o de otro— no se abre otro. Solo los cancelados no cuentan.
+  // Se compara por la cola del número, así "ZT7903…" y "7903…" son el mismo.
+  const n = norm(tracking);
+  const cola = n.length > 10 ? `like.*${n.slice(-10)}` : `eq.${n}`;
+  const prev = await svc(`/rest/v1/deposit_claims?tracking_norm=${cola}&status=neq.cancelado&select=id&limit=1`);
+  if (!prev.ok || !Array.isArray(prev.data)) return Response.json({ error: "no_se_pudo_verificar" }, { status: 500 });
+  if (prev.data.length) return Response.json({ error: "ya_reclamado" }, { status: 409 });
+  // Tampoco si el bulto ya había llegado y se dio de baja del depósito hace poco.
+  const baja = await svc(`/rest/v1/papelera_bultos?tabla=eq.operation_packages&fila->>national_tracking=ilike.*${n.slice(-10)}*&select=id&limit=1`);
+  if (!baja.ok || !Array.isArray(baja.data)) return Response.json({ error: "no_se_pudo_verificar" }, { status: 500 });
+  if (baja.data.length) return Response.json({ error: "ya_reclamado" }, { status: 409 });
 
   // Agentes de China aprobados (mismo criterio que el admin: aprobado, con usuario, no USA).
   const ag = await svc(`/rest/v1/agent_signups?status=eq.approved&auth_user_id=not.is.null&recibe_reclamos=is.true&select=auth_user_id,country`);
