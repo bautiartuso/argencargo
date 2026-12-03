@@ -524,7 +524,8 @@ export async function POST(req) {
       const paraIA = lista.map((x, i) => ({ ...x, i })).filter((x) => x.description.length >= 3);
       let ia = {}, iaOk = true;
       if (paraIA.length) { try { const r = await intervencionesPorDescripcion(paraIA); for (const [k, v] of Object.entries(r)) ia[paraIA[Number(k)].i] = v; } catch (e) { iaOk = false; console.error("check_items IA:", e?.message); } }
-      const items = lista.map((x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i] }));
+      // También el antidumping de la posición que tiene AHORA cada producto (03/12/2026).
+      const items = await Promise.all(lista.map(async (x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i], antidumping: x.ncm ? (await addAntidumping({ ncm_code: x.ncm })).antidumping || null : null })));
       return Response.json({ items, ia: iaOk });
     }
 

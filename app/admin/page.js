@@ -11073,11 +11073,13 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
       const d=await r.json();
       if(!r.ok||!Array.isArray(d?.items)){onFlash("No se pudieron revisar las intervenciones");return;}
       const porId=Object.fromEntries(d.items.map(x=>[x.id,x.intervention]));
-      const fresh=lista.filter(it=>porId[it.id]?.required).map(it=>({id:it.id,description:it.description,ncm:it.hs_code,types:porId[it.id].types||[],reason:porId[it.id].reason||null}));
+      const adId=Object.fromEntries(d.items.map(x=>[x.id,x.antidumping]));
+      const fresh=lista.filter(it=>porId[it.id]?.required||adId[it.id]).map(it=>{const iv=porId[it.id]?.required?porId[it.id]:null,ad=adId[it.id];return {id:it.id,description:it.description,ncm:it.hs_code,types:[...(iv?.types||[]),...(ad?["ANTIDUMPING"]:[])],reason:[iv?.reason,ad?`Antidumping · ${ad.producto}${ad.medidaTexto?` · ${ad.medidaTexto}`:""}`:null].filter(Boolean).join(" · ")||null};});
+      const nAd=lista.filter(it=>adId[it.id]).length;
       setInterventionWarnings(fresh);
       // Lo detectado queda guardado en el producto de la operación: el aviso aparece también en Depósito y en la op.
       for(const it of lista){const iv=porId[it.id];if(iv?.required&&it.source_item_id)await dq("operation_items",{method:"PATCH",token,filters:`?id=eq.${it.source_item_id}`,body:{intervention:iv}}).catch(()=>{});}
-      onFlash(fresh.length>0?`⚠ ${fresh.length} producto${fresh.length!==1?"s":""} con intervención (posición y descripción)${d.ia===false?" · la IA no respondió, solo se revisó por posición":""}`:d.ia===false?"Sin intervenciones por posición · la IA no respondió, reintentá":"✓ Sin intervenciones (revisadas posición y descripción)");
+      onFlash(fresh.length>0?`⚠ ${fresh.length} producto${fresh.length!==1?"s":""} con intervención${nAd?` o antidumping (${nAd})`:""} (posición y descripción)${d.ia===false?" · la IA no respondió, solo se revisó por posición":""}`:d.ia===false?"Sin intervenciones por posición · la IA no respondió, reintentá":"✓ Sin intervenciones ni antidumping (revisadas posición y descripción)");
     }catch(e){console.error("recheck intervention error",e);onFlash("No se pudieron revisar las intervenciones");}
     finally{setCheckingInterventions(false);}
   };

@@ -177,6 +177,11 @@ async function analizarVuelo(flightId, soloRapido = false) {
       .map(({ o, c }) => ({ ncm: o.hs, fuerza: "propia", die: c.die, te: c.te, texto: c.textos.slice(0, 2).join(" · "), motivo: `En este mismo vuelo ya presentás "${o.desc.slice(0, 70)}" por esta posición.`, condicion: null }));
   };
 
+  // Nunca se sugiere una posición con antidumping vigente (03/12/2026): pagaría menos derechos pero
+  // sumaría la medida.
+  const adPref = arr(await sb(`/antidumping_ncm?activo=eq.true&select=ncm_prefix`)).map((a) => String(a.ncm_prefix || "").replace(/\D/g, "")).filter(Boolean);
+  const conAntidumping = (ncm) => { const d = String(ncm || "").replace(/\D/g, ""); return adPref.some((p) => d.startsWith(p)); };
+
   const out = [];
   lista.forEach((g) => {
     const r = guardados.get(g.k), actual = dato(g.hs);
@@ -185,7 +190,7 @@ async function analizarVuelo(flightId, soloRapido = false) {
     if (!r && !mias.length) return;
     g.items.forEach((it) => {
       const valor = Number(it.quantity || 0) * Number(it.unit_price_declared_usd || 0);
-      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].map((a) => ({ ...a, ahorro_usd: Math.round(valor * (actual.die + actual.te - a.die - a.te)) / 100 }));
+      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].filter((a) => !conAntidumping(a.ncm)).map((a) => ({ ...a, ahorro_usd: Math.round(valor * (actual.die + actual.te - a.die - a.te)) / 100 }));
       const aplicada = it.hs_original ? conPuntos(it.hs_code) : null;
       if (!alternativas.length && !aplicada) return;
       out.push({ item_id: it.id, actual: { ncm: g.hs, die: actual.die, te: actual.te }, alternativas, decision: r?.decision || null, aplicada });
