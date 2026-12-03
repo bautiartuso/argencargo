@@ -265,6 +265,8 @@ function CourierModal({ token, onClose, onSaved }) {
   const [monto, setMonto] = useState("");
   const [nota, setNota] = useState("");
   const [saving, setSaving] = useState(false);
+  // Solo vuelos en tránsito (despachados y todavía no recibidos); los de responsables inscriptos van
+  // al final, marcados "RI".
   // Vuelo al que corresponde (03/12/2026): el egreso sale de la financiera y, a la vez, queda anotado
   // como impuestos del vuelo, repartido entre sus operaciones al tipo de cambio que se cargue.
   const [vuelos, setVuelos] = useState(null);
@@ -279,11 +281,14 @@ function CourierModal({ token, onClose, onSaved }) {
     setVueloId(null); setVuelos(null); setBusca("");
     if (!nombre) return;
     let vivo = true;
-    dq("flights", { token, filters: `?status=in.(despachado,recibido)&international_carrier=eq.${nombre}&select=id,flight_code,status,dispatched_at,international_tracking,cost_impuestos_ars,cost_impuestos_usd,impuestos_prorated_at,flight_operations(id,operation_id,operations(id,operation_code,budget_taxes,ri_argencargo_collects_taxes,clients(client_code,first_name,last_name,tax_condition)))&order=dispatched_at.desc.nullslast&limit=250` })
+    dq("flights", { token, filters: `?status=eq.despachado&international_carrier=eq.${nombre}&select=id,flight_code,status,dispatched_at,international_tracking,cost_impuestos_ars,cost_impuestos_usd,impuestos_prorated_at,flight_operations(id,operation_id,operations(id,operation_code,budget_taxes,ri_argencargo_collects_taxes,clients(client_code,first_name,last_name,tax_condition)))&order=dispatched_at.desc.nullslast&limit=250` })
       .then((r) => { if (vivo) setVuelos(Array.isArray(r) ? r : []); });
     return () => { vivo = false; };
   }, [nombre, token]);
   const opsDe = (v) => (v?.flight_operations || []).map((fo) => fo.operations).filter(Boolean);
+  // Vuelo de responsables inscriptos: los impuestos los paga el cliente directo, no hay nada que cargar.
+  const esRI = (o) => o.clients?.tax_condition === "responsable_inscripto" && !o.ri_argencargo_collects_taxes;
+  const soloRI = (v) => { const ops = opsDe(v); return ops.length > 0 && ops.every(esRI); };
   const vuelo = conVuelo ? (vuelos || []).find((v) => v.id === vueloId) || null : null;
   const yaArs = Number(vuelo?.cost_impuestos_ars || 0), yaUsd = Number(vuelo?.cost_impuestos_usd || 0);
   const suma = !!vuelo && yaArs > 0 && modo === "sumar";
@@ -295,7 +300,7 @@ function CourierModal({ token, onClose, onSaved }) {
   const calc = vuelo ? calcRepartoImpuestos(opsDe(vuelo), arsVuelo, tcVuelo) : null;
   const q = busca.trim().toLowerCase();
   const lista = (vuelos || []).filter((v) => !q || [v.flight_code, v.international_tracking, ...opsDe(v).flatMap((o) => [o.operation_code, o.clients?.client_code, o.clients?.first_name, o.clients?.last_name])].some((x) => String(x || "").toLowerCase().includes(q)))
-    .sort((a, b) => (!!a.impuestos_prorated_at) - (!!b.impuestos_prorated_at));
+    .sort((a, b) => soloRI(a) - soloRI(b));
   const usdTxt = (n) => `USD ${Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const save = async () => {
     if (!carrier) { toast.error("Elegí a qué courier fue la transferencia"); return; }
@@ -387,12 +392,12 @@ function CourierModal({ token, onClose, onSaved }) {
                 {vuelos === null ? <p style={{ fontSize: 12.5, color: T.textMuted, margin: 0, padding: "14px" }}>Cargando…</p>
                   : !lista.length ? <p style={{ fontSize: 12.5, color: T.textMuted, margin: 0, padding: "14px" }}>Sin vuelos</p>
                   : lista.map((v) => {
-                    const ops = opsDe(v), cargado = Number(v.cost_impuestos_ars || 0) > 0;
+                    const ops = opsDe(v), cargado = Number(v.cost_impuestos_ars || 0) > 0, ri = !cargado && soloRI(v);
                     return (
                       <button key={v.id} type="button" onClick={() => { setVueloId(v.id); setModo("sumar"); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", padding: "9px 12px", background: "transparent", border: "none", borderBottom: `1px solid ${T.border}`, cursor: "pointer", fontFamily: "inherit", color: T.text }}>
                         <span style={{ ...mono, fontSize: 12.5, color: T.gold, whiteSpace: "nowrap" }}>{v.flight_code}</span>
                         <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: T.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ops.map((o) => `${o.operation_code} ${o.clients?.client_code || ""}`.trim()).join(" · ") || "Sin operaciones"}</span>
-                        <span style={{ fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", color: cargado ? T.green : "#fbbf24" }}>{cargado ? fmtMoney(v.cost_impuestos_ars, "ARS") : "Sin cargar"}</span>
+                        <span style={{ fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", color: cargado ? T.green : ri ? "#60a5fa" : "#fbbf24" }}>{cargado ? fmtMoney(v.cost_impuestos_ars, "ARS") : ri ? "RI" : "Sin cargar"}</span>
                       </button>
                     );
                   })}
