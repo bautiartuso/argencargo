@@ -12420,43 +12420,70 @@ function CrearImpoModal({cliente,packages,onClose,onCrear}){
   </div>;
 }
 
-// Factura de una importación del depósito, cargada desde el admin (02/12/2026): al crear la importación
-// por el cliente no había dónde cargarle la mercadería. Lee la factura con el mismo lector del portal,
-// clasifica cada producto y guarda por /api/portal/guardar-mercaderia (misma mercadería y misma
-// cotización que si la cargara el cliente), dejándola confirmada.
-function FacturaDepModal({token,op,file,onClose,onSaved}){
+// Mercadería de una importación del depósito, cargada desde el admin (02/12/2026): al crear la importación
+// por el cliente no había dónde cargársela. Tres formas en la misma ventana: a mano (descripción, cantidad,
+// precio), pegando la factura copiada (texto por /api/pegar-lista, o una captura) o subiendo el archivo
+// (el lector de facturas del portal). Clasifica cada producto y guarda por /api/portal/guardar-mercaderia
+// (misma mercadería y misma cotización que si la cargara el cliente), dejándola confirmada.
+function FacturaDepModal({token,op,items=[],onClose,onSaved}){
   const celu=useEsCelu();
-  const [fase,setFase]=useState(file?"leyendo":"lista");
   const [err,setErr]=useState("");
-  const [rows,setRows]=useState([]);
+  const [leyendo,setLeyendo]=useState(false);
   const [batt,setBatt]=useState(!!op.has_battery);
   const [g,setG]=useState(false);
   const idRef=useRef(0);
   const nueva=(x={})=>({k:++idRef.current,description:"",quantity:"1",unit_price:"",hint:"",ncm:null,lo:false,fallo:false,descNcm:"",...x});
   const num=(v)=>{const x=Number(String(v??"").replace(",","."));return isNaN(x)?0:x;};
+  const txtN=(v)=>v==null||v===""?"":String(v).replace(".",",");
+  // Si la importación ya tiene mercadería, se abre con lo cargado para corregirlo.
+  const [rows,setRows]=useState(()=>items.length?items.map(it=>nueva({description:it.description||"",quantity:String(it.quantity||"1"),unit_price:txtN(it.unit_price_usd),descNcm:String(it.description||"").trim(),ncm:it.ncm_code?{ncm_code:it.ncm_code,import_duty_rate:Number(it.import_duty_rate??0),statistics_rate:Number(it.statistics_rate??0),iva_rate:Number(it.iva_rate??21),intervention:it.intervention||null,...(it.antidumping_note?{antidumping:{producto:String(it.antidumping_note).split(" · ")[0],medidaTexto:String(it.antidumping_note).split(" · ").slice(1).join(" · ")}}:{})}:null})):[nueva()]);
   const clasificar=async(k,desc,hint)=>{const d0=String(desc||"").trim();if(!d0)return;
     setRows(p=>p.map(x=>x.k===k?{...x,lo:true,fallo:false}:x));
     try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({description:d0,hint:hint||undefined})});const d=await r.json();
       const ok=d&&!d.fallback&&!d.error&&d.ncm_code;
       setRows(p=>p.map(x=>x.k===k?{...x,lo:false,ncm:ok?d:null,fallo:!ok,descNcm:d0}:x));
     }catch{setRows(p=>p.map(x=>x.k===k?{...x,lo:false,ncm:null,fallo:true,descNcm:d0}:x));}};
-  useEffect(()=>{if(!file)return;let vivo=true;(async()=>{
-    try{const its=await leerFacturaPdf(file);if(!vivo)return;
-      if(!its.length){setErr("No encontré productos en ese archivo");setFase("error");return;}
-      const rs=its.map(it=>nueva({description:it.description||"",quantity:String(it.quantity||"1"),unit_price:it.unit_price_usd!=null?String(it.unit_price_usd).replace(".",","):"",hint:String(it.hs_code||"").replace(/[^\d.]/g,"")}));
-      setRows(rs);setFase("lista");rs.forEach(r=>clasificar(r.k,r.description,r.hint));
-    }catch(e){if(vivo){setErr(e?.message||"No se pudo leer la factura");setFase("error");}}
-  })();return()=>{vivo=false;};},[]); // eslint-disable-line react-hooks/exhaustive-deps
   const ch=(k,f,v)=>setRows(p=>p.map(x=>x.k===k?{...x,[f]:v}:x));
   const completa=(r)=>r.description.trim()&&num(r.quantity)>0&&num(r.unit_price)>0;
   const vacia=(r)=>!r.description.trim()&&!(num(r.unit_price)>0);
+  // Lo leído se suma a lo que ya esté cargado (las filas vacías se van) y se clasifica solo.
+  const sumar=(nuevas)=>{setRows(p=>[...p.filter(x=>!vacia(x)),...nuevas]);nuevas.forEach(r=>clasificar(r.k,r.description,r.hint));};
+  const leerArchivo=async(f)=>{if(!f||leyendo)return;setLeyendo(true);setErr("");
+    try{const its=await leerFacturaPdf(f);
+      if(!its.length)setErr("No encontré productos en ese archivo");
+      else sumar(its.map(it=>nueva({description:it.description||"",quantity:String(it.quantity||"1"),unit_price:txtN(it.unit_price_usd),hint:String(it.hs_code||"").replace(/[^\d.]/g,"")})));
+    }catch(e){setErr(e?.message||"No se pudo leer la factura");}
+    setLeyendo(false);};
+  const leerTexto=async(t)=>{t=String(t||"").trim();if(!t||leyendo)return;setLeyendo(true);setErr("");
+    let ps=[];
+    try{const r=await fetch("/api/pegar-lista",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({texto:t})});const d=await r.json();if(d?.ok)ps=d.productos||[];}catch(e){console.error("pegar factura",e);}
+    // Si la lectura con IA no devolvió nada, queda el lector local de listas.
+    if(!ps.length){try{ps=parsearListaCalc(t).productos||[];}catch{}}
+    if(!ps.length)setErr("No encontré productos en lo que pegaste");
+    else sumar(ps.map(x=>nueva({description:String(x.description||"").trim(),quantity:String(x.quantity||"1"),unit_price:Number(x.unit_price)>0?txtN(x.unit_price):""})));
+    setLeyendo(false);};
+  // Pegar: una captura o un PDF copiado se leen como archivo; un texto de varias líneas (o pegado sobre el
+  // botón Pegar) se lee como factura. Un texto de una sola línea dentro de una casilla se pega normal.
+  const onPaste=(e)=>{const cd=e.clipboardData;if(!cd||leyendo||g)return;
+    const f=[...(cd.files||[])].find(x=>x.type==="application/pdf"||String(x.type).startsWith("image/"));
+    if(f){e.preventDefault();leerArchivo(f);return;}
+    const t=cd.getData("text")||"";const enCasilla=/^(INPUT|TEXTAREA)$/.test(e.target?.tagName||"");
+    if(t.trim()&&(!enCasilla||/[\n\t]/.test(t.trim()))){e.preventDefault();leerTexto(t);}};
+  const pegarDelPortapapeles=async()=>{
+    try{
+      if(navigator.clipboard?.read){const its=await navigator.clipboard.read();
+        for(const it of its){const tp=it.types.find(x=>x.startsWith("image/"));if(tp){const b=await it.getType(tp);leerArchivo(new File([b],`captura.${tp.split("/")[1]||"png"}`,{type:tp}));return;}}
+        for(const it of its){if(it.types.includes("text/plain")){const tx=await(await it.getType("text/plain")).text();if(tx.trim()){leerTexto(tx);return;}}}
+      }else if(navigator.clipboard?.readText){const tx=await navigator.clipboard.readText();if(tx.trim()){leerTexto(tx);return;}}
+      toast("No hay nada copiado para pegar","info");
+    }catch{toast("Pegá con Ctrl+V","info");}};
   const validas=rows.filter(completa);
   const aMedias=rows.filter(r=>!completa(r)&&!vacia(r));
   const clasificando=rows.some(r=>r.lo);
   const fob=validas.reduce((a,r)=>a+num(r.quantity)*num(r.unit_price),0);
   const usd=(v)=>`USD ${Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
   const guardar=async()=>{
-    if(g||clasificando)return;
+    if(g||clasificando||leyendo)return;
     if(!validas.length){toast("Cargá al menos un producto con cantidad y precio","error");return;}
     if(aMedias.length){toast(`${aMedias.length===1?"Hay un producto":`Hay ${aMedias.length} productos`} sin descripción, cantidad o precio`,"error");return;}
     setG(true);
@@ -12482,22 +12509,24 @@ function FacturaDepModal({token,op,file,onClose,onSaved}){
   const desc=(r)=><input value={r.description} placeholder="Descripción" onChange={e=>ch(r.k,"description",e.target.value)} onBlur={()=>{const d0=r.description.trim();if(d0&&d0!==r.descNcm&&!r.lo)clasificar(r.k,d0,r.hint);}} style={INP}/>;
   const COLS="minmax(0,1fr) 78px 108px 150px 32px";
   const sino=(v,l)=>{const on=batt===v;return <button type="button" onClick={()=>setBatt(v)} style={{height:32,padding:"0 14px",borderRadius:8,border:"none",background:on?"rgba(232,208,152,0.18)":"transparent",color:on?GOLD_LIGHT:"rgba(255,255,255,0.5)",boxShadow:on?"inset 0 0 0 1px rgba(232,208,152,0.45)":"none",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>;};
-  return <div style={{position:"fixed",inset:0,background:"rgba(2,6,16,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:celu?"flex-end":"center",justifyContent:"center",padding:celu?0:16}}>
+  const BTN_SEC={height:38,padding:"0 14px",borderRadius:10,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(184,149,106,0.1)",color:GOLD_LIGHT,fontSize:12.5,fontWeight:800,cursor:leyendo?"wait":"pointer",opacity:leyendo?0.55:1,fontFamily:"inherit",whiteSpace:"nowrap",display:"inline-flex",alignItems:"center",gap:7};
+  return <div onPaste={onPaste} style={{position:"fixed",inset:0,background:"rgba(2,6,16,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:celu?"flex-end":"center",justifyContent:"center",padding:celu?0:16}}>
     <div style={{width:"100%",maxWidth:860,maxHeight:celu?"94vh":"92vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#132035,#0D172A)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:celu?"20px 20px 0 0":20,boxShadow:"0 30px 80px rgba(0,0,0,0.65)",overflow:"hidden"}}>
       <div style={{padding:"18px 22px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:14,alignItems:"flex-start"}}>
         <div style={{flex:1,minWidth:0}}>
           <h3 style={{fontSize:17,fontWeight:900,color:"#fff",margin:0,letterSpacing:"-0.01em"}}>Mercadería de {op.operation_code}</h3>
-          <p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"3px 0 0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:GOLD_LIGHT,fontWeight:800}}>{op.clients?.client_code||"—"}</span>{file?.name?` · ${file.name}`:""}</p>
+          <p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"3px 0 0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:GOLD_LIGHT,fontWeight:800}}>{op.clients?.client_code||"—"}</span>{[op.clients?.first_name,op.clients?.last_name].filter(Boolean).length?` · ${[op.clients?.first_name,op.clients?.last_name].filter(Boolean).join(" ")}`:""}</p>
         </div>
         <button type="button" onClick={onClose} disabled={g} aria-label="Cerrar" style={{width:32,height:32,borderRadius:10,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",lineHeight:1,fontFamily:"inherit"}}>✕</button>
       </div>
-      {fase==="leyendo"&&<div style={{padding:"46px 22px",textAlign:"center"}}><p style={{fontSize:14,fontWeight:800,color:GOLD_LIGHT,margin:0}}>Leyendo la factura…</p></div>}
-      {fase==="error"&&<div style={{padding:"34px 22px",textAlign:"center"}}>
-        <p style={{fontSize:14,fontWeight:700,color:"#fca5a5",margin:"0 0 16px"}}>{err}</p>
-        <button type="button" onClick={()=>{setRows([nueva()]);setFase("lista");}} style={{height:40,padding:"0 18px",borderRadius:11,border:"1px solid rgba(232,208,152,0.45)",background:"rgba(184,149,106,0.12)",color:GOLD_LIGHT,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Cargar a mano</button>
-      </div>}
-      {fase==="lista"&&<>
+      <>
         <div style={{padding:"14px 22px",overflowY:"auto",flex:1,minHeight:0}}>
+          <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:14}}>
+            <button type="button" onClick={pegarDelPortapapeles} disabled={leyendo} style={BTN_SEC}>📋 Pegar factura</button>
+            <label style={BTN_SEC}>📎 Subir archivo<input type="file" accept="application/pdf,.pdf,image/*" disabled={leyendo} style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)leerArchivo(f);}}/></label>
+            {leyendo&&<span style={{fontSize:12.5,fontWeight:800,color:GOLD_LIGHT}}>Leyendo la factura…</span>}
+            {!leyendo&&err&&<span style={{fontSize:12.5,fontWeight:700,color:"#fca5a5"}}>{err}</span>}
+          </div>
           {!celu&&<div style={{display:"grid",gridTemplateColumns:COLS,gap:8,padding:"0 0 7px"}}>{["Descripción","Cant.","USD c/u","NCM · DIE · TE · IVA",""].map((h,i)=><span key={i} style={{fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.4)",textTransform:"uppercase",letterSpacing:"0.08em",textAlign:i===1||i===2?"center":"left"}}>{h}</span>)}</div>}
           {rows.map((r,i)=>celu
             ?<div key={r.k} style={{padding:"10px 0",borderTop:i>0?"1px solid rgba(255,255,255,0.07)":"none",display:"flex",flexDirection:"column",gap:8}}>
@@ -12513,9 +12542,9 @@ function FacturaDepModal({token,op,file,onClose,onSaved}){
             <div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>{sino(true,"Sí")}{sino(false,"No")}</div>
           </div>
           <span style={{flex:1,minWidth:120,textAlign:celu?"left":"right",fontSize:12.5,color:"rgba(255,255,255,0.6)"}}>{validas.length} producto{validas.length!==1?"s":""} · FOB <b style={{color:"#fff",fontVariantNumeric:"tabular-nums"}}>{usd(fob)}</b></span>
-          <button type="button" onClick={guardar} disabled={g||clasificando} style={{height:44,padding:"0 22px",borderRadius:12,border:"none",background:GOLD_GRADIENT,color:"#0A1628",fontSize:13.5,fontWeight:900,cursor:g||clasificando?"wait":"pointer",opacity:g||clasificando?0.55:1,fontFamily:"inherit",whiteSpace:"nowrap",flex:celu?"1 1 100%":"0 0 auto"}}>{g?"Guardando…":clasificando?"Clasificando…":"Guardar mercadería"}</button>
+          <button type="button" onClick={guardar} disabled={g||clasificando||leyendo} style={{height:44,padding:"0 22px",borderRadius:12,border:"none",background:GOLD_GRADIENT,color:"#0A1628",fontSize:13.5,fontWeight:900,cursor:g||clasificando||leyendo?"wait":"pointer",opacity:g||clasificando||leyendo?0.55:1,fontFamily:"inherit",whiteSpace:"nowrap",flex:celu?"1 1 100%":"0 0 auto"}}>{g?"Guardando…":clasificando?"Clasificando…":"Guardar mercadería"}</button>
         </div>
-      </>}
+      </>
     </div>
   </div>;
 }
@@ -12788,7 +12817,7 @@ function AgentsPanel({token}){
   const [reenvios,setReenvios]=useState([]); // pedidos de reenvío a otro depósito (forward_requests)
   const [reenvioModal,setReenvioModal]=useState(null); // {agentId,agentName,cliente,operationId,packages}
   const [crearImpo,setCrearImpo]=useState(null); // {clientId,cl,pk}: elegir qué bultos entran en la importación
-  const [facturaDep,setFacturaDep]=useState(null); // {op,file}: factura de una importación del depósito
+  const [facturaDep,setFacturaDep]=useState(null); // {op,items}: mercadería de una importación del depósito
   const [vuelosExtraidos,setVuelosExtraidos]=useState(()=>new Set());
   const dsiRespondidos=useDsiRespondidos();const dsiFaltan=useDsiFaltan();
   const [reclamosN,setReclamosN]=useState(0); // reclamos de depósito abiertos (badge de la solapa)
@@ -13544,7 +13573,7 @@ function AgentsPanel({token}){
                     <div>
                       {(()=>{const groups=findMergeableGroups(itemsOfOp);const dup=groups.reduce((s,g)=>s+(g.length-1),0);return <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",margin:"0 0 10px",gap:8,flexWrap:"wrap"}}>
                         <h4 style={{fontSize:10,fontWeight:700,color:IC,margin:0,textTransform:"uppercase",letterSpacing:"0.08em"}}>📋 Productos declarados ({itemsOfOp.length})</h4>
-                        {["en_deposito_origen","en_preparacion"].includes(o.status)&&<label onClick={e=>e.stopPropagation()} style={{marginLeft:"auto",fontSize:10,padding:"4px 10px",borderRadius:5,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:"pointer",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.06em",whiteSpace:"nowrap"}}>🧾 {itemsOfOp.length?"Reemplazar con factura":"Cargar factura"}<input type="file" accept="application/pdf,.pdf,image/*" style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];e.target.value="";if(f)setFacturaDep({op:o,file:f});}}/></label>}
+                        {["en_deposito_origen","en_preparacion"].includes(o.status)&&<button type="button" onClick={e=>{e.stopPropagation();setFacturaDep({op:o,items:itemsOfOp});}} style={{marginLeft:"auto",fontSize:10,padding:"4px 10px",borderRadius:5,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:"pointer",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.06em",whiteSpace:"nowrap",fontFamily:"inherit"}}>🧾 {itemsOfOp.length?"Editar mercadería":"Cargar factura"}</button>}
                         {dup>0&&<button onClick={(e)=>{e.stopPropagation();mergeOpItems(o.id);}} title={`Unifica ${groups.length} grupo${groups.length!==1?"s":""} con descripción repetida. El total FOB no cambia.`} style={{fontSize:10,padding:"4px 10px",borderRadius:5,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:"pointer",fontWeight:700,textTransform:"uppercase",letterSpacing:"0.06em"}}>⇆ Unificar duplicados ({dup})</button>}
                       </div>;})()}
                       {itemsOfOp.length===0?<p style={{fontSize:12,color:"rgba(255,255,255,0.4)",margin:0,fontStyle:"italic"}}>Aún no cargó productos</p>:<>
@@ -13691,7 +13720,7 @@ function AgentsPanel({token}){
       return <div>
         {reenvioModal&&<ReenvioModal token={token} {...reenvioModal} historial={reenvios} onClose={()=>setReenvioModal(null)} onSaved={()=>{setReenvioModal(null);load();}}/>}
         {crearImpo&&<CrearImpoModal cliente={crearImpo.cl} packages={crearImpo.pk} onClose={()=>setCrearImpo(null)} onCrear={async(pk)=>{const ok=await crearPorCliente(crearImpo.clientId,pk,true);if(ok)setCrearImpo(null);return ok;}}/>}
-        {facturaDep&&<FacturaDepModal token={token} op={facturaDep.op} file={facturaDep.file} onClose={()=>setFacturaDep(null)} onSaved={()=>{setFacturaDep(null);load();}}/>}
+        {facturaDep&&<FacturaDepModal token={token} op={facturaDep.op} items={facturaDep.items||[]} onClose={()=>setFacturaDep(null)} onSaved={()=>{setFacturaDep(null);load();}}/>}
         {reenviosAbiertos.length>0&&<button type="button" onClick={()=>setTab("reenvios")} style={{marginBottom:14,padding:"8px 14px",fontSize:12.5,fontWeight:700,borderRadius:10,border:"1px solid rgba(96,165,250,0.35)",background:"rgba(96,165,250,0.08)",color:"#93c5fd",cursor:"pointer",fontFamily:"inherit"}}>↪ {reenviosAbiertos.length} reenvío{reenviosAbiertos.length!==1?"s":""} pedido{reenviosAbiertos.length!==1?"s":""} al agente · ver en Reenvíos</button>}
         {selectedOps.length>0&&(()=>{
           const selObjs=depositOps.filter(o=>selectedOps.includes(o.id));
