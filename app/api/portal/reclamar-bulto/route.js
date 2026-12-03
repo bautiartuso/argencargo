@@ -68,13 +68,15 @@ export async function POST(req) {
   // Se compara por la cola del número, así "ZT7903…" y "7903…" son el mismo.
   const n = norm(tracking);
   const cola = n.length > 10 ? `like.*${n.slice(-10)}` : `eq.${n}`;
-  const prev = await svc(`/rest/v1/deposit_claims?tracking_norm=${cola}&status=neq.cancelado&select=id&limit=1`);
+  const prev = await svc(`/rest/v1/deposit_claims?tracking_norm=${cola}&status=neq.cancelado&select=status&limit=20`);
   if (!prev.ok || !Array.isArray(prev.data)) return Response.json({ error: "no_se_pudo_verificar" }, { status: 500 });
+  // Dos respuestas distintas: si ya llegó, "ya fue recibido"; si sigue en búsqueda, "ya está reclamado".
+  if (prev.data.some((c) => c.status === "recibido")) return Response.json({ error: "ya_recibido" }, { status: 409 });
   if (prev.data.length) return Response.json({ error: "ya_reclamado" }, { status: 409 });
   // Tampoco si el bulto ya había llegado y se dio de baja del depósito hace poco.
   const baja = await svc(`/rest/v1/papelera_bultos?tabla=eq.operation_packages&fila->>national_tracking=ilike.*${n.slice(-10)}*&select=id&limit=1`);
   if (!baja.ok || !Array.isArray(baja.data)) return Response.json({ error: "no_se_pudo_verificar" }, { status: 500 });
-  if (baja.data.length) return Response.json({ error: "ya_reclamado" }, { status: 409 });
+  if (baja.data.length) return Response.json({ error: "ya_recibido" }, { status: 409 });
 
   // Agentes de China aprobados (mismo criterio que el admin: aprobado, con usuario, no USA).
   const ag = await svc(`/rest/v1/agent_signups?status=eq.approved&auth_user_id=not.is.null&recibe_reclamos=is.true&select=auth_user_id,country`);

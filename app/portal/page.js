@@ -392,7 +392,7 @@ function ReclamoBulto({token,client}){
     if(busy)return;const x=trk.trim();if(x.replace(/[^A-Za-z0-9]/g,"").length<6){toast(t("dep.claimErrTrk"),"error");return;}
     setBusy(true);
     try{const r=await fetch("/api/portal/reclamar-bulto",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({tracking:x,note:nota.trim(),client_id:client?.id})});const d=await r.json().catch(()=>null);
-      if(!r.ok||!d?.ok){toast(d?.error==="ya_reclamado"?t("dep.claimErrDup"):d?.error==="ya_registrado"?t("dep.claimErrReg"):t("dep.claimErr"),"error");setBusy(false);return;}
+      if(!r.ok||!d?.ok){toast(d?.error==="ya_reclamado"?t("dep.claimErrDup"):d?.error==="ya_recibido"?t("dep.claimErrRec"):d?.error==="ya_registrado"?t("dep.claimErrReg"):t("dep.claimErr"),"error");setBusy(false);return;}
       toast(t("dep.claimSent"),"success");setTrk("");setNota("");await cargar();
     }catch{toast(t("dep.claimErr"),"error");}
     setBusy(false);};
