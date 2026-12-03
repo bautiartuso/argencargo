@@ -11114,7 +11114,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   const [editCost,setEditCost]=useState(false);
   const [costForm,setCostForm]=useState({total_cost_usd:"",total_weight_kg:"",cost_per_kg_usd:"",cost_battery:false,cost_brand:false,cost_overweight_pieces:0,cost_extra_usd:"",international_carrier:"",international_tracking:"",payment_method:""});
   // Costo por conceptos, igual que lo carga el agente: kg × USD/kg + baterías (USD 10) + marca
-  // (USD 0,70/kg) + sobrepeso (USD 35 por pieza) + otro recargo suelto (cost_extra_usd, 03/12/2026).
+  // (USD 0,70/kg) + sobrepeso (USD 35 por pieza) + un sobrepeso de otro monto (cost_extra_usd, 03/12/2026).
   // Cada concepto se redondea antes de sumar.
   const numF=(v)=>{const n=Number(String(v??"").replace(",","."));return isFinite(n)?n:0;};
   const costoPorConceptos=(f)=>{const kg=numF(f.total_weight_kg),r=numF(f.cost_per_kg_usd);if(!(kg>0&&r>0))return null;
@@ -11876,7 +11876,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
             ...(flight.cost_battery?[["🔋 Baterías",10,true]]:[]),
             ...(brand>0?[[`🏷 Marca · USD 0,70/kg × ${kg.toLocaleString("es-AR",{maximumFractionDigits:2})} kg`,brand,true]]:[]),
             ...(Number(flight.cost_overweight_pieces||0)>0?[[`⚖ Sobrepeso${Number(flight.cost_overweight_pieces)>1?` · ${flight.cost_overweight_pieces} piezas × USD 35`:""}`,Number(flight.cost_overweight_pieces)*35,true]]:[]),
-            ...(Number(flight.cost_extra_usd||0)>0?[["Otro recargo",Number(flight.cost_extra_usd),true]]:[]),
+            ...(Number(flight.cost_extra_usd||0)>0?[["⚖ Sobrepeso",Number(flight.cost_extra_usd),true]]:[]),
           ];
           return <div style={{marginTop:14,background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.07)",borderRadius:10,padding:"12px 16px"}}>
             <p style={{fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.45)",margin:"0 0 8px",textTransform:"uppercase",letterSpacing:"0.06em"}}>Desglose del costo</p>
@@ -11936,7 +11936,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
             <div style={{display:"grid",gridTemplateColumns:esEmpleado()?"1fr":"1fr 1fr 1fr",gap:"0 12px"}}>
               <Inp label="Kg facturables" type="number" step="0.01" value={costForm.total_weight_kg} onChange={v=>setCostForm(p=>({...p,total_weight_kg:v}))}/>
               {!esEmpleado()&&<Inp label="Costo por kg (USD)" type="number" step="0.01" value={costForm.cost_per_kg_usd} onChange={v=>setCostForm(p=>({...p,cost_per_kg_usd:v}))}/>}
-              {!esEmpleado()&&<Inp label="Otro recargo (USD)" type="number" step="0.01" value={costForm.cost_extra_usd} onChange={v=>setCostForm(p=>({...p,cost_extra_usd:v}))}/>}
+              {!esEmpleado()&&<Inp label="Sobrepeso · otro monto (USD)" type="number" step="0.01" value={costForm.cost_extra_usd} onChange={v=>setCostForm(p=>({...p,cost_extra_usd:v}))}/>}
             </div>
             {!esEmpleado()&&<>
               <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>
@@ -11955,7 +11955,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
               </div>
               <div style={{background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"10px 14px",marginBottom:12}}>
                 {cc?<>
-                  {[[`Tarifa · ${numF(costForm.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg × ${usdF(numF(costForm.cost_per_kg_usd))}/kg`,cc.base],...(cc.bat?[["🔋 Baterías",cc.bat]]:[]),...(cc.brand?[["🏷 Marca",cc.brand]]:[]),...(cc.ow?[[`⚖ Sobrepeso · ${piezas} × USD 35`,cc.ow]]:[]),...(cc.extra?[["Otro recargo",cc.extra]]:[])].map(([l,v],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"3px 0",fontSize:12,color:"rgba(255,255,255,0.6)"}}><span>{l}</span><span style={{fontWeight:700,color:"rgba(255,255,255,0.85)",fontVariantNumeric:"tabular-nums"}}>{usdF(v)}</span></div>)}
+                  {[[`Tarifa · ${numF(costForm.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg × ${usdF(numF(costForm.cost_per_kg_usd))}/kg`,cc.base],...(cc.bat?[["🔋 Baterías",cc.bat]]:[]),...(cc.brand?[["🏷 Marca",cc.brand]]:[]),...(cc.ow?[[`⚖ Sobrepeso · ${piezas} × USD 35`,cc.ow]]:[]),...(cc.extra?[["⚖ Sobrepeso",cc.extra]]:[])].map(([l,v],i)=><div key={i} style={{display:"flex",justifyContent:"space-between",gap:10,padding:"3px 0",fontSize:12,color:"rgba(255,255,255,0.6)"}}><span>{l}</span><span style={{fontWeight:700,color:"rgba(255,255,255,0.85)",fontVariantNumeric:"tabular-nums"}}>{usdF(v)}</span></div>)}
                   <div style={{display:"flex",justifyContent:"space-between",gap:10,paddingTop:7,marginTop:4,borderTop:"1px solid rgba(255,255,255,0.08)"}}><span style={{fontSize:13,fontWeight:800,color:"#fff"}}>Costo total</span><span style={{fontSize:15,fontWeight:900,color:"#4ade80",fontVariantNumeric:"tabular-nums"}}>{usdF(cc.total)}</span></div>
                   {Math.abs(cc.total-Number(flight.total_cost_usd||0))>0.009&&<p style={{fontSize:11,color:"#fbbf24",margin:"6px 0 0"}}>Antes {usdF(flight.total_cost_usd)} · diferencia {cc.total-Number(flight.total_cost_usd||0)>0?"+":""}{usdF(cc.total-Number(flight.total_cost_usd||0))}{(costForm.payment_method||flight.payment_method)==="cuenta_corriente"?" · se ajusta en la cuenta corriente del agente":""}</p>}
                 </>:<p style={{fontSize:12,color:"#fbbf24",margin:0}}>Cargá los kg facturables y el costo por kg.</p>}
