@@ -1324,7 +1324,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     const pm=await dq("payment_management",{token,filters:`?operation_id=eq.${op.id}&select=*&order=created_at.asc`});setPayments(Array.isArray(pm)?pm:[]);
     const sp=await dq("operation_supplier_payments",{token,filters:`?operation_id=eq.${op.id}&select=*&order=payment_date.asc`});setSupplierPayments(Array.isArray(sp)?sp:[]);
     // Vuelo de la op (para mostrar el flete como fila virtual en Costos GI: fecha + código de vuelo).
-    const fo=await dq("flight_operations",{token,filters:`?operation_id=eq.${op.id}&select=cost_share_usd,tax_share_usd,tax_share_ars,flights(flight_code,dispatched_at,created_at,payment_method)`}).catch(()=>[]);const foRow=Array.isArray(fo)&&fo[0]?fo[0]:null;setOpFlight(foRow);setOpFlights(Array.isArray(fo)?fo:[]);setFlightInfo(op.service_type==="gestion_integral"?foRow:null);
+    const fo=await dq("flight_operations",{token,filters:`?operation_id=eq.${op.id}&select=cost_share_usd,tax_share_usd,tax_share_ars,flights(flight_code,dispatched_at,created_at,payment_method,cost_battery,battery_photo_urls)`}).catch(()=>[]);const foRow=Array.isArray(fo)&&fo[0]?fo[0]:null;setOpFlight(foRow);setOpFlights(Array.isArray(fo)?fo:[]);setFlightInfo(op.service_type==="gestion_integral"?foRow:null);
     const cp=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=*&order=payment_date.asc`});setClientPayments(Array.isArray(cp)?cp:[]);
     await loadCCBalance();setLo(false);
     // Auto-sincronizar el presupuesto después de cargar la op (en caso de que esté desactualizado).
@@ -2584,6 +2584,11 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
             {seg("Entrega",dir,[[true,"Domicilio","#60a5fa"],[false,"Oficina","#E8D098"]],(v)=>setDir(v))}
             {seg(`Baterías${op.has_battery?` · USD ${usdKg}/kg`:""}`,!!op.has_battery,[[true,"Sí","#fb923c"],[false,"No","#cbd5e1"]],()=>setBat())}
             {seg(`Franquicia${franqOn?` · USD ${Number(op.franquicia_usd)}`:""}`,franqOn,[[true,"Sí","#4ade80"],[false,"No","#cbd5e1"]],()=>setFranq())}
+            {/* Foto de las baterías que subió el agente al vuelo (03/12/2026). */}
+            {opFlights.filter(f=>f.flights?.cost_battery&&(f.flights.battery_photo_urls||[]).length>0).map(f=><div key={f.flights.flight_code} style={{flex:"1 1 100%",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"8px 12px",borderRadius:12,background:"rgba(251,146,60,0.07)",border:"1px solid rgba(251,146,60,0.3)"}}>
+              <span style={{fontSize:12,fontWeight:700,color:"#fdba74"}}>🔋 Baterías marcadas por el agente · {f.flights.flight_code}</span>
+              {f.flights.battery_photo_urls.map(u=><a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" style={{width:52,height:52,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)",display:"block"}}/></a>)}
+            </div>)}
           </div>;
         })()}
         {/* Aéreo A sin productos: el presupuesto que se ve acá es un cálculo en vivo (flete + seguro)
