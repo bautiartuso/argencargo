@@ -7,7 +7,7 @@ import { comprimirImagen } from "../../lib/img";
 import { hoyAR } from "../../lib/fecha-ar";
 import {
   T, fmtMoney, fmtDate, useIsMobile, enrichMovements, aplicarFiltros, calcStats,
-  BalanceCard, Filtros, MovimientosTabla, MovimientoTarjeta, Estadisticas, LogoCarrier, IconoDolarizar, LogoMyBox,
+  BalanceCard, porAcreditarSolfin, Filtros, MovimientosTabla, MovimientoTarjeta, Estadisticas, LogoCarrier, IconoDolarizar, LogoMyBox,
 } from "../../lib/cc-ui";
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -156,6 +156,7 @@ function Dashboard({ token, onLogout, embebido }) {
     [enriched, filterCurrency, filterType, from, to, filterClase]
   );
   const stats = useMemo(() => calcStats(filtered), [filtered]);
+  const porAcreditar = useMemo(() => porAcreditarSolfin(movements, hoyAR()), [movements]);
   const isMobile = useIsMobile();
 
   // Botones de editar/borrar que la vista de lectura no tiene.
@@ -166,7 +167,7 @@ function Dashboard({ token, onLogout, embebido }) {
       {!embebido && <ToastStack />}
       <main style={embebido ? { width: "100%" } : { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", maxWidth: 1320, width: "100%", margin: "0 auto", padding: "20px 22px 0", boxSizing: "border-box" }}>
         <section style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: isMobile ? 10 : 16, marginBottom: 16 }}>
-          <BalanceCard label="Saldo en pesos (ARS)" currency="ARS" amount={enriched.totals.ars} />
+          <BalanceCard label="Saldo en pesos (ARS)" currency="ARS" amount={enriched.totals.ars} porAcreditar={porAcreditar} />
           <BalanceCard label="Saldo en dólares (USD)" currency="USD" amount={enriched.totals.usd} />
         </section>
 
