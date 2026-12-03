@@ -133,6 +133,12 @@ export async function GET(req) {
       const filas = await todas(`/rest/v1/${tabla}?${col}=not.is.null&select=${col}&order=id.asc`, `${tabla}.${col}`);
       for (const f of filas) { const p = storagePath(f[col]); if (p) referencias.add(p); }
     }
+    // Papelera (02/12/2026): bultos borrados a mano que se guardan una semana por si hay que
+    // recuperarlos. Vencida la semana se vacía; mientras tanto sus fotos cuentan como referenciadas.
+    await sb(`/rest/v1/papelera_bultos?vence_at=lt.${new Date().toISOString()}`, { method: "DELETE" });
+    for (const f of await todas(`/rest/v1/papelera_bultos?select=fila&order=id.asc`, "papelera_bultos")) {
+      for (const u of fotosFila(f.fila || {})) { const pth = storagePath(u); if (pth) referencias.add(pth); }
+    }
     // Fotos de prueba de baterías / marca de los vuelos (15/11/2026).
     for (const col of ["battery_photo_urls", "brand_photo_urls"]) {
       const filas = await todas(`/rest/v1/flights?${col}=neq.{}&select=${col}&order=id.asc`, `flights.${col}`);
