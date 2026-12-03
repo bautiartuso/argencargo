@@ -4239,8 +4239,11 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           cost_gasto_doc_exchange_rate:numOrNull(op.cost_gasto_doc_exchange_rate),
           cost_gasto_doc_paid_at:dateOrNull(op.cost_gasto_doc_paid_at),
           cost_gasto_documental:numOrNull(op.cost_gasto_documental),
+          // Seguro (03/12/2026): contado = sale plata en esa fecha; cuenta = saldo a favor del cliente.
           cost_seguro:numOrNull(op.cost_seguro),
-          cost_seguro_paid_at:dateOrNull(op.cost_seguro_paid_at),
+          cost_seguro_method:Number(op.cost_seguro||0)>0?(op.cost_seguro_method==="cuenta"?"cuenta":"contado"):null,
+          cost_seguro_paid_at:Number(op.cost_seguro||0)>0&&op.cost_seguro_method!=="cuenta"?(dateOrNull(op.cost_seguro_paid_at)||hoyAR()):null,
+          cost_seguro_nota:Number(op.cost_seguro||0)>0?(String(op.cost_seguro_nota||"").trim()||null):null,
           cost_flete_local:numOrNull(op.cost_flete_local),
           cost_flete_local_paid_at:dateOrNull(op.cost_flete_local_paid_at),
           cost_flete_local_method:op.cost_flete_local_method||null,
@@ -4264,6 +4267,18 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           cost_producto_paid_at:op.cost_producto_paid_at||null,
         };
         await dq("operations",{method:"PATCH",token,filters:`?id=eq.${id}`,body:costBody});
+        setOp(p=>({...p,cost_seguro_method:costBody.cost_seguro_method,cost_seguro_paid_at:costBody.cost_seguro_paid_at,cost_seguro_nota:costBody.cost_seguro_nota}));
+        // Seguro a cuenta: el monto queda como saldo a favor del cliente (un movimiento por operación).
+        // La cuenta corriente lo aplica sola a su próxima operación lista para retirar.
+        try{
+          const segAmt=Math.round(Number(op.cost_seguro||0)*100)/100;const aCuenta=segAmt>0&&costBody.cost_seguro_method==="cuenta";
+          const prev=await dq("client_account_movements",{token,filters:`?operation_id=eq.${id}&type=eq.adjustment&description=like.${encodeURIComponent("Compensación de seguro")}*&select=id,amount_usd`});
+          const mov=Array.isArray(prev)?prev[0]:null;
+          if(aCuenta&&op.client_id){
+            if(!mov)await dq("client_account_movements",{method:"POST",token,body:{client_id:op.client_id,operation_id:id,type:"adjustment",amount_usd:segAmt,description:`Compensación de seguro ${op.operation_code}`}});
+            else if(Math.abs(Number(mov.amount_usd)-segAmt)>0.005)await dq("client_account_movements",{method:"PATCH",token,filters:`?id=eq.${mov.id}`,body:{amount_usd:segAmt}});
+          }else if(mov)await dq("client_account_movements",{method:"DELETE",token,filters:`?id=eq.${mov.id}`});
+        }catch(e){console.error("seguro a cuenta",e);toast("El costo se guardó, pero no se pudo actualizar la cuenta corriente del cliente","error");}
         // CC deduction for flete — solo si no está cubierta ya por la deducción del vuelo.
         // Cuando la op está despachada en un flight con payment_method=cuenta_corriente,
         // la deducción ya fue creada con flight_id. Crear una segunda con operation_id sería doble cobro.
@@ -4692,7 +4707,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         </div>}</>}
         {/* Otros costos (11/06/2026): Flete Local + Otros costos para TODOS los canales,
             ambos con método de pago + moneda USD o ARS + TC + tarjeta (mismo flujo que impuestos).
-            Seguro removido (no se paga, siempre 0) y Notas removidas, en las 4 vías. */}
+            Notas removidas, en las 4 vías. Seguro volvió el 03/12/2026 como bloque propio (contado o
+            a cuenta del cliente). */}
         {(()=>{
           // Bloque reutilizable: monto + método (contado/transf/TC) + moneda (USD/ARS) + TC ARS + tarjeta.
           // Campos en DB: cost_X (USD final), cost_X_method, cost_X_currency, cost_X_ars,
@@ -4737,6 +4753,17 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           return <>
             {renderCostBlock("Flete local","cost_flete_local")}
             {renderCostBlock("Otros costos","cost_otros")}
+            {(()=>{const aCuenta=op.cost_seguro_method==="cuenta";const amt=Number(op.cost_seguro||0);
+              return <div style={FIN_SEC}>
+                <p style={FIN_SEC_T}>Seguro</p>
+                <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr 1fr",gap:"0 16px",marginBottom:10}}>
+                  <Sel label="Cómo se compensó" value={aCuenta?"cuenta":"contado"} onChange={chOp("cost_seguro_method")} options={[{value:"contado",label:"Contado"},{value:"cuenta",label:"A cuenta del cliente"}]}/>
+                  <Inp label="Monto USD" type="number" value={op.cost_seguro} onChange={chOp("cost_seguro")} step="0.01"/>
+                  {aCuenta?<span/>:<Inp label="Fecha de pago" type="date" value={op.cost_seguro_paid_at?String(op.cost_seguro_paid_at).slice(0,10):""} onChange={v=>chOp("cost_seguro_paid_at")(v?v+"T12:00:00-03":null)}/>}
+                  <Inp label="Qué pasó" value={op.cost_seguro_nota||""} onChange={chOp("cost_seguro_nota")} placeholder="Rotura, faltante…"/>
+                </div>
+                {aCuenta&&amt>0&&<p style={{...FIN_EQ,color:"rgba(255,255,255,0.88)"}}>Saldo a favor del cliente: USD {amt.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</p>}
+              </div>;})()}
           </>;
         })()}
       </Card>
@@ -4840,8 +4867,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
                 </div>)
               : op.channel!=="maritimo_blanco"&&(bTax>0||costImp>0||costDoc>0)&&block("Impuestos",bTax,costImp+costDoc)}
             {/* Seguro: fila propia (05/11/2026, AC-0351). Antes se sumaba a Impuestos y el seguro
-                cobrado aparecía como ganancia de los impuestos. No se paga (cost_seguro siempre 0),
-                así que lo cobrado es margen, pero del seguro, no de los impuestos. */}
+                cobrado aparecía como ganancia de los impuestos. Casi nunca tiene costo: solo cuando
+                hubo un problema y se compensó al cliente (bloque Seguro de Costos, 03/12/2026). */}
             {(bSeg>0||costSeg>0)&&block("Seguro",bSeg,costSeg)}
             {bSurch>0&&block("Recargo por valor",bSurch,0)}
             {(bLocal>0||costLocal>0)&&block("Flete local",bLocal,costLocal)}
@@ -8493,7 +8520,7 @@ function FinancePanel({token}){
   const [clientAccMvs,setClientAccMvs]=useState([]);
   const load=async()=>{const [e,o,pm,dp,am,ag,sp,cp,cdUsd,cdArs,cdPmts,supTcArs,supTcUsd,fleteTcOps,autoE,clMv]=await Promise.all([
     dq("finance_entries",{token,filters:"?select=*&auto_generated=is.false&order=date.desc,created_at.desc"}),
-    dq("operations",{token,filters:"?select=id,operation_code,description,budget_total,is_collected,collection_date,collected_amount,collection_currency,collection_exchange_rate,credit_applied_usd,debt_applied_usd,extra_charge_usd,closed_at,cost_flete,cost_flete_method,cost_flete_paid_at,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_seguro_paid_at,cost_flete_local,cost_flete_local_paid_at,cost_otros,cost_otros_paid_at,service_type,cost_producto_usd,cost_producto_method,cost_producto_paid,cost_producto_paid_at,clients(first_name,last_name,client_code)&order=created_at.desc"}),
+    dq("operations",{token,filters:"?select=id,operation_code,description,budget_total,is_collected,collection_date,collected_amount,collection_currency,collection_exchange_rate,credit_applied_usd,debt_applied_usd,extra_charge_usd,closed_at,cost_flete,cost_flete_method,cost_flete_paid_at,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_seguro_paid_at,cost_seguro_method,cost_flete_local,cost_flete_local_paid_at,cost_otros,cost_otros_paid_at,service_type,cost_producto_usd,cost_producto_method,cost_producto_paid,cost_producto_paid_at,clients(first_name,last_name,client_code)&order=created_at.desc"}),
     dq("payment_management",{token,filters:"?select=*,operations(operation_code)"}),
     // Pendientes de dollarizar: los auto-generados ARS sin TC, y TAMBIEN los gastos ARS
     // cargados a mano con tarjeta que siguen sin debitar (Swiss/AFIP 18/05 no aparecian en
@@ -8647,7 +8674,7 @@ function FinancePanel({token}){
       ledger.push({date:fleteDate,ts:tsOf(fleteDate,o.cost_flete_paid_at||o.closed_at),type:"gasto",origen:"op",code:o.operation_code,desc:`Flete ${o.operation_code} — ${cc}`,amount:Number(o.cost_flete),detail:`Pago vía ${methodLbl}`});
     }
     const segDate=pickDate(o.cost_seguro_paid_at);
-    if(Number(o.cost_seguro||0)>0&&segDate)ledger.push({date:segDate,ts:tsOf(segDate,o.cost_seguro_paid_at||o.closed_at),type:"gasto",origen:"op",code:o.operation_code,desc:`Seguro ${o.operation_code} — ${cc}`,amount:Number(o.cost_seguro)});
+    if(Number(o.cost_seguro||0)>0&&segDate&&o.cost_seguro_method!=="cuenta")ledger.push({date:segDate,ts:tsOf(segDate,o.cost_seguro_paid_at||o.closed_at),type:"gasto",origen:"op",code:o.operation_code,desc:`Seguro ${o.operation_code} — ${cc}`,amount:Number(o.cost_seguro)});
     const flLocalIsTC=o.cost_flete_local_method==="tarjeta_credito";
     const flDate=flLocalIsTC?pickDateStrict(o.cost_flete_local_paid_at):pickDate(o.cost_flete_local_paid_at);
     if(Number(o.cost_flete_local||0)>0&&flDate)ledger.push({date:flDate,ts:tsOf(flDate,o.cost_flete_local_paid_at||o.closed_at),type:"gasto",origen:"op",code:o.operation_code,desc:`Flete local ${o.operation_code} — ${cc}`,amount:Number(o.cost_flete_local)});
@@ -16670,7 +16697,7 @@ function FinanceDashboard({token}){
       const fleteDate=fleteMethod==="tarjeta_credito"?pickDateStrict(o.cost_flete_paid_at):pickDate(o.cost_flete_paid_at);
       if(fleteMethod!=="cuenta_corriente"&&Number(o.cost_flete||0)>0&&fleteDate&&filtro(fleteDate))cost+=Number(o.cost_flete);
       const segDate=pickDate(o.cost_seguro_paid_at);
-      if(Number(o.cost_seguro||0)>0&&segDate&&filtro(segDate))cost+=Number(o.cost_seguro);
+      if(Number(o.cost_seguro||0)>0&&segDate&&o.cost_seguro_method!=="cuenta"&&filtro(segDate))cost+=Number(o.cost_seguro);
       const flDate=o.cost_flete_local_method==="tarjeta_credito"?pickDateStrict(o.cost_flete_local_paid_at):pickDate(o.cost_flete_local_paid_at);
       if(Number(o.cost_flete_local||0)>0&&flDate&&filtro(flDate))cost+=Number(o.cost_flete_local);
       const otDate=o.cost_otros_method==="tarjeta_credito"?pickDateStrict(o.cost_otros_paid_at):pickDate(o.cost_otros_paid_at);
