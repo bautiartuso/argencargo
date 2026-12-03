@@ -12681,9 +12681,9 @@ function HuerfanosPanel({token,unassigned,setUnassigned,signups,onFlash}){
 // mercadería y los mismos bultos por barco con las tarifas de hoy. Devuelve el total que ve el cliente
 // (con impuestos, aunque los pague aparte) y los datos listos para abrirCotizacionPdf.
 const VIAS_COTIZAR={
-  aereo_a_china:{key:"aereo_a_china",name:"Aéreo Courier Comercial",type:"aereo_a",channel:"aereo_blanco"},
-  maritimo_a_china:{key:"maritimo_a_china",name:"Marítimo Carga LCL/FCL",type:"maritimo_a",channel:"maritimo_blanco"},
-  maritimo_b:{key:"maritimo_b",name:"Marítimo Integral AC",type:"maritimo_b",channel:"maritimo_negro"},
+  aereo_a_china:{key:"aereo_a_china",name:"Aéreo Courier Comercial",corto:"Presupuesto",type:"aereo_a",channel:"aereo_blanco"},
+  maritimo_a_china:{key:"maritimo_a_china",name:"Marítimo Carga LCL/FCL",corto:"LCL/FCL",type:"maritimo_a",channel:"maritimo_blanco"},
+  maritimo_b:{key:"maritimo_b",name:"Marítimo Integral AC",corto:"Integral",type:"maritimo_b",channel:"maritimo_negro"},
 };
 function cotizarOpPorVia({o,clave,items,pkgs,tarifas,config,overrides,client}){
   const v=VIAS_COTIZAR[clave];const isUSA=o.origin==="USA";const esAereo=clave==="aereo_a_china";
@@ -12707,33 +12707,40 @@ function cotizarOpPorVia({o,clave,items,pkgs,tarifas,config,overrides,client}){
     clientName:client?`${client.first_name||""} ${client.last_name||""}`.trim():(o.clients?`${o.clients.first_name||""}`.trim():""),
     codigo:o.operation_code,
   });
-  return {clave,nombre:v.name,total,datos};
+  return {clave,nombre:v.name,corto:v.corto,total,datos};
 }
-// Un botón por vía marítima posible, con el total que ve el cliente a la vista; al tocarlo abre el PDF de esa
-// vía. LCL/FCL arranca en 0,5 m³ y no sale de USA; el Integral está siempre que haya medidas. Sin la NCM de
-// todos los productos el LCL/FCL no se puede calcular (los impuestos dependen de la posición).
-function BotonesMaritimo({o,items,pkgs,token}){
+// Un botón por vía con el total que ve el cliente a la vista (02/12/2026): ✈️ Presupuesto (el aéreo de la
+// op) y, si hay medidas, 🚢 Integral y 🚢 LCL/FCL; al tocarlo abre el PDF de esa vía. LCL/FCL arranca en
+// 0,5 m³ y no sale de USA. Sin la NCM de todos los productos el LCL/FCL no se puede calcular (los
+// impuestos dependen de la posición). El aéreo abre por onAereo, que antes clasifica la NCM que falte.
+function BotonesPresupuesto({o,items,pkgs,token,onAereo,aereoBusy}){
   const [vias,setVias]=useState(null);
-  const firma=`${o.id}|${o.origin}|${items.map(i=>`${i.id}:${i.quantity}:${i.unit_price_usd}:${i.ncm_code}:${i.import_duty_rate}:${i.statistics_rate}:${i.iva_rate}`).join(",")}|${pkgs.map(pk=>`${pk.id}:${pk.quantity}:${pk.length_cm}:${pk.width_cm}:${pk.height_cm}:${pk.gross_weight_kg}`).join(",")}`;
+  const firma=`${o.id}|${o.origin}|${o.has_battery}|${items.map(i=>`${i.id}:${i.quantity}:${i.unit_price_usd}:${i.ncm_code}:${i.import_duty_rate}:${i.statistics_rate}:${i.iva_rate}`).join(",")}|${pkgs.map(pk=>`${pk.id}:${pk.quantity}:${pk.length_cm}:${pk.width_cm}:${pk.height_cm}:${pk.gross_weight_kg}`).join(",")}`;
   useEffect(()=>{let vivo=true;(async()=>{
     const cbm=pkgs.reduce((t,pk)=>{const l=Number(pk.length_cm||0),w=Number(pk.width_cm||0),h=Number(pk.height_cm||0);return t+(l&&w&&h?(l*w*h/1e6)*Number(pk.quantity||1):0);},0);
-    if(!(cbm>0)){if(vivo)setVias([]);return;}
     try{
-      const [tar,cfg,ovr,cl]=await Promise.all([
+      const [tar,cfg,ovr,cl,opR]=await Promise.all([
         dq("tariffs",{token,filters:"?select=*"}),dq("calc_config",{token,filters:"?select=*"}),
         o.client_id?dq("client_tariff_overrides",{token,filters:`?client_id=eq.${o.client_id}&select=*`}):Promise.resolve([]),
         o.client_id?dq("clients",{token,filters:`?id=eq.${o.client_id}&select=*&limit=1`}):Promise.resolve([]),
+        // La op entera: el aéreo se calcula con sus datos (baterías, envío, franquicia, desaduanaje a mano).
+        dq("operations",{token,filters:`?id=eq.${o.id}&select=*&limit=1`}),
       ]);
       const config={};(Array.isArray(cfg)?cfg:[]).forEach(r=>{config[r.key]=Number(r.value);});
-      const base={o,items,pkgs,tarifas:Array.isArray(tar)?tar:[],config,overrides:Array.isArray(ovr)?ovr:[],client:Array.isArray(cl)?cl[0]:null};
+      const full=Array.isArray(opR)&&opR[0]?{...o,...opR[0]}:o;
+      const base={o:full,items,pkgs,tarifas:Array.isArray(tar)?tar:[],config,overrides:Array.isArray(ovr)?ovr:[],client:Array.isArray(cl)?cl[0]:null};
       const sinNcm=items.some(it=>!isValidNcmCode(it.ncm_code));
-      const claves=o.origin==="USA"||cbm<0.5?["maritimo_b"]:["maritimo_a_china","maritimo_b"];
-      const out=claves.map(clave=>clave==="maritimo_a_china"&&sinNcm?{clave,nombre:VIAS_COTIZAR[clave].name,falta:"falta la NCM"}:cotizarOpPorVia({...base,clave}));
+      const claves=["aereo_a_china",...(!(cbm>0)?[]:o.origin==="USA"||cbm<0.5?["maritimo_b"]:["maritimo_a_china","maritimo_b"])];
+      const out=claves.map(clave=>{try{return clave==="maritimo_a_china"&&sinNcm?{clave,corto:VIAS_COTIZAR[clave].corto,falta:"falta la NCM"}:cotizarOpPorVia({...base,clave});}catch(e){console.error("cotizar",clave,e);return clave==="aereo_a_china"?{clave,corto:VIAS_COTIZAR[clave].corto,total:null}:null;}}).filter(Boolean);
       if(vivo)setVias(out);
-    }catch(e){console.error("cotizar marítimo",e);if(vivo)setVias([]);}
+    }catch(e){console.error("cotizar vías",e);if(vivo)setVias([{clave:"aereo_a_china",corto:"Presupuesto",total:null}]);}
   })();return()=>{vivo=false;};},[firma,token]);
-  if(!vias)return <span style={{padding:"6px 12px",fontSize:11,fontWeight:700,color:"rgba(147,197,253,0.6)"}}>Cotizando marítimo…</span>;
-  return <>{vias.map(v=><button key={v.clave} type="button" disabled={!!v.falta} onClick={(e)=>{e.stopPropagation();if(v.datos)abrirCotizacionPdf(v.datos);}} title={v.falta?"Clasificá la NCM de todos los productos para cotizar esta vía":"Abrir el PDF de la cotización por esta vía"} style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(96,165,250,0.45)",background:"rgba(96,165,250,0.1)",color:"#93c5fd",cursor:v.falta?"not-allowed":"pointer",opacity:v.falta?0.55:1,whiteSpace:"nowrap"}}>🚢 {v.nombre} · {v.falta||`USD ${Number(v.total||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`}</button>)}</>;
+  const usdT=(v)=>`USD ${Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const lista=vias||[{clave:"aereo_a_china",corto:"Presupuesto",cargando:true}];
+  return <>{lista.map(v=>{
+    const aereo=v.clave==="aereo_a_china";const ocupado=aereo&&aereoBusy;
+    const monto=v.cargando?"…":v.falta||(v.total==null?"PDF":usdT(v.total));
+    return <button key={v.clave} type="button" disabled={!!v.falta||ocupado} onClick={(e)=>{e.stopPropagation();if(aereo)onAereo?.();else if(v.datos)abrirCotizacionPdf(v.datos);}} title={v.falta?"Clasificá la NCM de todos los productos para cotizar esta vía":aereo?"Abrir el PDF del presupuesto aéreo (clasifica la NCM que falte)":"Abrir el PDF de la cotización por esta vía"} style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:`1px solid ${aereo?"rgba(184,149,106,0.4)":"rgba(96,165,250,0.45)"}`,background:aereo?"rgba(184,149,106,0.1)":"rgba(96,165,250,0.1)",color:aereo?GOLD_LIGHT:"#93c5fd",cursor:v.falta?"not-allowed":ocupado?"wait":"pointer",opacity:v.falta||ocupado?0.55:1,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{aereo?"✈️":"🚢"} {ocupado?"Clasificando y generando…":<>{v.corto} · {monto}</>}</button>;})}</>;
 }
 function AgentsPanel({token}){
   // Persistimos también la sub-tab (depósito/vuelos/cc agentes/...) y el vuelo seleccionado
@@ -12900,14 +12907,17 @@ function AgentsPanel({token}){
   const exportQuotePdf=async(o)=>{
     setPdfBusy(o.id);
     try{
-      let [tar,cfg,its,pks,ovr,cl]=await Promise.all([
+      let [tar,cfg,its,pks,ovr,cl,opFull]=await Promise.all([
         dq("tariffs",{token,filters:"?select=*"}),
         dq("calc_config",{token,filters:"?select=*"}),
         dq("operation_items",{token,filters:`?operation_id=eq.${o.id}&select=*&order=created_at.asc`}),
         dq("operation_packages",{token,filters:`?operation_id=eq.${o.id}&select=*&order=package_number.asc`}),
         o.client_id?dq("client_tariff_overrides",{token,filters:`?client_id=eq.${o.client_id}&select=*`}):Promise.resolve([]),
         o.client_id?dq("clients",{token,filters:`?id=eq.${o.client_id}&select=*&limit=1`}):Promise.resolve([]),
+              dq("operations",{token,filters:`?id=eq.${o.id}&select=*&limit=1`}),
       ]);
+      // La op entera (baterías, envío, franquicia, desaduanaje a mano): el depósito trae pocas columnas.
+      if(Array.isArray(opFull)&&opFull[0])o={...o,...opFull[0],channel:"aereo_blanco"};
       const config={};(Array.isArray(cfg)?cfg:[]).forEach(r=>{config[r.key]=Number(r.value);});
       let items=Array.isArray(its)?its:[];const pkgs=Array.isArray(pks)?pks:[];
       const client=Array.isArray(cl)?cl[0]:null;const overrides=Array.isArray(ovr)?ovr:[];
@@ -13469,8 +13479,7 @@ function AgentsPanel({token}){
                     <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14,flexWrap:"wrap",gap:8}}>
                       <span style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.4)",textTransform:"uppercase",letterSpacing:"0.05em"}}>Detalle de {o.operation_code}</span>
                       <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
-                        {itemsOfOp.length>0&&pkgsOfOp.length>0&&<button onClick={(e)=>{e.stopPropagation();exportQuotePdf({...o,channel:"aereo_blanco"});}} disabled={pdfBusy===o.id} title="Generar presupuesto en PDF para el cliente (clasifica la NCM faltante con IA)" style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:"1px solid rgba(184,149,106,0.4)",background:"rgba(184,149,106,0.1)",color:IC,cursor:pdfBusy===o.id?"wait":"pointer",opacity:pdfBusy===o.id?0.6:1}}>{pdfBusy===o.id?"Clasificando y generando…":"📄 Presupuesto PDF"}</button>}
-                        {itemsOfOp.length>0&&pkgsOfOp.length>0&&<BotonesMaritimo o={o} items={itemsOfOp} pkgs={pkgsOfOp} token={token}/>}
+                        {itemsOfOp.length>0&&pkgsOfOp.length>0&&<BotonesPresupuesto o={o} items={itemsOfOp} pkgs={pkgsOfOp} token={token} onAereo={()=>exportQuotePdf({...o,channel:"aereo_blanco"})} aereoBusy={pdfBusy===o.id}/>}
                         {rpk?.status==="pending"&&<span style={{fontSize:11,fontWeight:700,padding:"5px 10px",borderRadius:6,background:"rgba(251,191,36,0.12)",color:"#fbbf24",border:"1px solid rgba(251,191,36,0.3)"}}>⏳ Reempaque pedido</span>}
                         {rpk?.status==="done"&&(()=>{const before=Number(rpk.original_billable_kg||0),after=Number(rpk.new_billable_kg||0),delta=before-after;const hasSnap=Array.isArray(rpk.original_packages_snapshot)||Array.isArray(rpk.new_packages_snapshot);const isOpen=expandedRepack===o.id;return <>
                           <span title={`${before.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg → ${after.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`} style={{fontSize:11,fontWeight:700,padding:"5px 10px",borderRadius:6,background:"rgba(34,197,94,0.12)",color:"#22c55e",border:"1px solid rgba(34,197,94,0.3)"}}>✅ Reempaque hecho{delta>0?` (−${delta.toFixed(1)} kg)`:""}</span>
