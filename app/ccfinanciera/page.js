@@ -5,6 +5,7 @@ import { ToastStack, toast } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import { comprimirImagen } from "../../lib/img";
 import { hoyAR } from "../../lib/fecha-ar";
+import { calcRepartoImpuestos, guardarImpuestosVuelo } from "../../lib/impuestos-vuelo";
 import {
   T, fmtMoney, fmtDate, useIsMobile, enrichMovements, aplicarFiltros, calcStats,
   BalanceCard, porAcreditarSolfin, Filtros, MovimientosTabla, MovimientoTarjeta, Estadisticas, LogoCarrier, IconoDolarizar, LogoMyBox,
@@ -264,24 +265,64 @@ function CourierModal({ token, onClose, onSaved }) {
   const [monto, setMonto] = useState("");
   const [nota, setNota] = useState("");
   const [saving, setSaving] = useState(false);
-  const m = parseMontoAr(monto);
+  // Vuelo al que corresponde (03/12/2026): el egreso sale de la financiera y, a la vez, queda anotado
+  // como impuestos del vuelo, repartido entre sus operaciones al tipo de cambio que se cargue.
+  const [vuelos, setVuelos] = useState(null);
+  const [vueloId, setVueloId] = useState(null);
+  const [busca, setBusca] = useState("");
+  const [tc, setTc] = useState("");
+  const [modo, setModo] = useState("sumar");
+  const m = parseMontoAr(monto), tcN = parseMontoAr(tc);
   const nombre = COURIERS.find((c) => c.k === carrier)?.l;
+  const conVuelo = currency === "ARS";
+  useEffect(() => {
+    setVueloId(null); setVuelos(null); setBusca("");
+    if (!nombre) return;
+    let vivo = true;
+    dq("flights", { token, filters: `?status=in.(despachado,recibido)&international_carrier=eq.${nombre}&select=id,flight_code,status,dispatched_at,international_tracking,cost_impuestos_ars,cost_impuestos_usd,impuestos_prorated_at,flight_operations(id,operation_id,operations(id,operation_code,budget_taxes,ri_argencargo_collects_taxes,clients(client_code,first_name,last_name,tax_condition)))&order=dispatched_at.desc.nullslast&limit=250` })
+      .then((r) => { if (vivo) setVuelos(Array.isArray(r) ? r : []); });
+    return () => { vivo = false; };
+  }, [nombre, token]);
+  const opsDe = (v) => (v?.flight_operations || []).map((fo) => fo.operations).filter(Boolean);
+  const vuelo = conVuelo ? (vuelos || []).find((v) => v.id === vueloId) || null : null;
+  const yaArs = Number(vuelo?.cost_impuestos_ars || 0), yaUsd = Number(vuelo?.cost_impuestos_usd || 0);
+  const suma = !!vuelo && yaArs > 0 && modo === "sumar";
+  // Total que queda en el vuelo: lo de ahora solo, o lo de ahora más lo que ya tenía cargado.
+  const usdAhora = tcN > 0 ? m / tcN : 0;
+  const arsVuelo = suma ? yaArs + m : m;
+  const usdVuelo = suma ? yaUsd + usdAhora : usdAhora;
+  const tcVuelo = usdVuelo > 0 ? Math.round((arsVuelo / usdVuelo) * 100) / 100 : 0;
+  const calc = vuelo ? calcRepartoImpuestos(opsDe(vuelo), arsVuelo, tcVuelo) : null;
+  const q = busca.trim().toLowerCase();
+  const lista = (vuelos || []).filter((v) => !q || [v.flight_code, v.international_tracking, ...opsDe(v).flatMap((o) => [o.operation_code, o.clients?.client_code, o.clients?.first_name, o.clients?.last_name])].some((x) => String(x || "").toLowerCase().includes(q)))
+    .sort((a, b) => (!!a.impuestos_prorated_at) - (!!b.impuestos_prorated_at));
+  const usdTxt = (n) => `USD ${Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const save = async () => {
     if (!carrier) { toast.error("Elegí a qué courier fue la transferencia"); return; }
     if (!(m > 0)) { toast.error("Cargá el monto"); return; }
+    if (vuelo && !(tcN > 0)) { toast.error("Cargá el tipo de cambio para anotarlo en el vuelo"); return; }
     setSaving(true);
     try {
-      await dq("cc_solfin_movements", { method: "POST", token, body: {
+      const partes = [`Transferencia a ${nombre}`, vuelo?.flight_code, nota.trim()].filter(Boolean);
+      const r = await dq("cc_solfin_movements", { method: "POST", token, body: {
         date, type: "egreso", currency, amount: m, net_amount: m,
-        description: `Transferencia a ${nombre}${nota.trim() ? ` · ${nota.trim()}` : ""}`,
+        description: partes.join(" · "),
+        ...(vuelo ? { flight_id: vuelo.id } : {}),
       }});
-      toast.success(`Transferencia a ${nombre}: ${fmtMoney(m, currency)}`);
+      if (!Array.isArray(r) || !r[0]?.id) throw new Error(r?.message || "No se pudo registrar el egreso");
+      if (vuelo) {
+        try {
+          await guardarImpuestosVuelo({ dq, token, flightId: vuelo.id, flightOps: vuelo.flight_operations || [], reparto: calc.reparto, arsPagado: Math.round(arsVuelo * 100) / 100, tcUsado: tcVuelo, usdTotal: usdVuelo, fechaPago: date });
+          toast.success(`Transferencia a ${nombre}: ${fmtMoney(m, currency)} · anotada en ${vuelo.flight_code}`);
+        } catch (e) { toast.error(`El egreso quedó registrado, pero no se pudo anotar en ${vuelo.flight_code}`); }
+      } else toast.success(`Transferencia a ${nombre}: ${fmtMoney(m, currency)}`);
       onSaved();
     } catch (e) { toast.error(e.message); setSaving(false); }
   };
   const seg = (on) => ({ flex: 1, height: 46, borderRadius: 10, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 800, border: `1px solid ${on ? "rgba(232,208,152,0.6)" : "rgba(255,255,255,0.12)"}`, background: on ? "rgba(184,149,106,0.15)" : "rgba(255,255,255,0.03)", color: on ? T.gold : T.textMuted });
+  const mono = { fontFamily: "'JetBrains Mono','SF Mono',monospace", fontWeight: 800 };
   return (
-    <Modal title="Transferencia a courier" onClose={onClose}>
+    <Modal title="Transferencia a courier" onClose={onClose} ancho={560}>
       <Field label="Courier">
         <div style={{ display: "flex", gap: 8 }}>
           {COURIERS.map((c) => <button key={c.k} type="button" onClick={() => setCarrier(c.k)} style={{ ...seg(carrier === c.k), display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9 }}><LogoCarrier k={c.k} size={26} />{c.l}</button>)}
@@ -296,12 +337,76 @@ function CourierModal({ token, onClose, onSaved }) {
       <Field label={`Monto (${currency})`}>
         <input type="text" inputMode="decimal" value={monto} onChange={(e) => { const v = e.target.value; if (v === "" || /^[\d.,]*$/.test(v)) setMonto(v); }} placeholder="0,00" style={{ ...campoCable, fontWeight: 800 }} autoFocus />
       </Field>
+      {carrier && conVuelo && (
+        <Field label={`Vuelo de ${nombre}`}>
+          {vuelo ? (
+            <div style={{ borderRadius: 12, border: "1px solid rgba(232,208,152,0.5)", background: "rgba(184,149,106,0.08)", padding: "12px 14px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span style={{ ...mono, fontSize: 14, color: T.gold }}>{vuelo.flight_code}</span>
+                <span style={{ fontSize: 12, color: T.textMuted }}>{vuelo.dispatched_at ? `despachó ${fmtDate(String(vuelo.dispatched_at).slice(0, 10))}` : ""}</span>
+                <button type="button" onClick={() => setVueloId(null)} style={{ marginLeft: "auto", height: 28, padding: "0 11px", borderRadius: 7, border: "1px solid rgba(255,255,255,0.14)", background: "transparent", color: T.textMuted, fontSize: 11.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Cambiar</button>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 12 }}>
+                <div>
+                  <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: T.textMuted, marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.08em" }}>Tipo de cambio</label>
+                  <input type="text" inputMode="decimal" value={tc} onChange={(e) => { const v = e.target.value; if (v === "" || /^[\d.,]*$/.test(v)) setTc(v); }} placeholder="ARS por USD" style={{ ...campoCable, fontWeight: 800 }} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: 10.5, fontWeight: 700, color: T.textMuted, marginBottom: 6, textTransform: "uppercase", letterSpacing: "0.08em" }}>Equivale a</label>
+                  <div style={{ height: 46, display: "flex", alignItems: "center", padding: "0 14px", borderRadius: 8, background: "rgba(184,149,106,0.08)", border: "1px solid rgba(184,149,106,0.25)", color: T.gold, fontSize: 15, fontWeight: 800, fontVariantNumeric: "tabular-nums", boxSizing: "border-box" }}>{usdTxt(usdAhora)}</div>
+                </div>
+              </div>
+              {yaArs > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  <p style={{ fontSize: 12, color: T.textMuted, margin: "0 0 7px" }}>Ya tiene cargados <b style={{ color: T.text }}>{fmtMoney(yaArs, "ARS")}</b> ({usdTxt(yaUsd)})</p>
+                  <div style={{ display: "flex", gap: 6 }}>{[["sumar", "Sumar a lo cargado"], ["reemplazar", "Reemplazar"]].map(([k, l]) => <button key={k} type="button" onClick={() => setModo(k)} style={{ ...seg(modo === k), height: 38, fontSize: 12.5 }}>{l}</button>)}</div>
+                </div>
+              )}
+              <div style={{ marginTop: 12, borderTop: `1px solid ${T.border}` }}>
+                {calc.reparto.map((r) => (
+                  <div key={r.op.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderBottom: `1px solid ${T.border}`, fontSize: 12.5 }}>
+                    <span style={{ ...mono, color: T.gold }}>{r.op.operation_code}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: T.textMuted }}>{[r.op.clients?.first_name, r.op.clients?.last_name].filter(Boolean).join(" ") || r.op.clients?.client_code || "—"}</span>
+                    <span style={{ color: T.textDim, fontVariantNumeric: "tabular-nums" }}>{(r.pct * 100).toLocaleString("es-AR", { maximumFractionDigits: 1 })} %</span>
+                    <b style={{ color: T.green, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{usdTxt(r.usd)}</b>
+                  </div>
+                ))}
+                {calc.excluidas.map((o) => (
+                  <div key={o.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderBottom: `1px solid ${T.border}`, fontSize: 12.5 }}>
+                    <span style={{ ...mono, color: T.textMuted }}>{o.operation_code}</span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: T.textMuted }}>{[o.clients?.first_name, o.clients?.last_name].filter(Boolean).join(" ") || o.clients?.client_code || "—"}</span>
+                    <span style={{ color: "#60a5fa", fontWeight: 700 }}>RI · paga directo</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <>
+              <input type="text" value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar vuelo, operación o cliente" data-enter-libre style={{ ...inputStyle, marginBottom: 8 }} />
+              <div style={{ maxHeight: 214, overflowY: "auto", borderRadius: 10, border: `1px solid ${T.border}` }}>
+                {vuelos === null ? <p style={{ fontSize: 12.5, color: T.textMuted, margin: 0, padding: "14px" }}>Cargando…</p>
+                  : !lista.length ? <p style={{ fontSize: 12.5, color: T.textMuted, margin: 0, padding: "14px" }}>Sin vuelos</p>
+                  : lista.map((v) => {
+                    const ops = opsDe(v), cargado = Number(v.cost_impuestos_ars || 0) > 0;
+                    return (
+                      <button key={v.id} type="button" onClick={() => { setVueloId(v.id); setModo("sumar"); }} style={{ display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", padding: "9px 12px", background: "transparent", border: "none", borderBottom: `1px solid ${T.border}`, cursor: "pointer", fontFamily: "inherit", color: T.text }}>
+                        <span style={{ ...mono, fontSize: 12.5, color: T.gold, whiteSpace: "nowrap" }}>{v.flight_code}</span>
+                        <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: T.textMuted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ops.map((o) => `${o.operation_code} ${o.clients?.client_code || ""}`.trim()).join(" · ") || "Sin operaciones"}</span>
+                        <span style={{ fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", color: cargado ? T.green : "#fbbf24" }}>{cargado ? fmtMoney(v.cost_impuestos_ars, "ARS") : "Sin cargar"}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </>
+          )}
+        </Field>
+      )}
       <Field label="Nota (opcional)">
-        <input type="text" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej: vuelo AC-0227" style={campoCable} />
+        <input type="text" value={nota} onChange={(e) => setNota(e.target.value)} style={campoCable} />
       </Field>
       <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", borderRadius: 12, background: "rgba(248,113,113,0.06)", border: "1px solid rgba(248,113,113,0.25)", marginBottom: 6 }}>
         {carrier ? <LogoCarrier k={carrier} size={34} /> : <span style={{ width: 34, height: 34, borderRadius: 8, border: "1px dashed rgba(255,255,255,0.2)", flexShrink: 0 }} />}
-        <span style={{ flex: 1, fontSize: 14, fontWeight: 700, color: T.text }}>{nombre ? `Transferencia a ${nombre}` : "Elegí el courier"}</span>
+        <span style={{ flex: 1, fontSize: 14, fontWeight: 700, color: T.text }}>{nombre ? `Transferencia a ${nombre}${vuelo ? ` · ${vuelo.flight_code}` : ""}` : "Elegí el courier"}</span>
         <span style={{ fontSize: 15, fontWeight: 900, color: T.red, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>− {fmtMoney(m, currency)}</span>
       </div>
       <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
@@ -727,10 +832,10 @@ function DollarizeModal({ token, arsBalance, onClose, onSaved }) {
 }
 
 // ─── UI primitivos ─────────────────────────────────────────────────────────
-function Modal({ title, onClose, children }) {
+function Modal({ title, onClose, children, ancho = 500 }) {
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.7)", backdropFilter: "blur(6px)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500, width: "100%", maxHeight: "90vh", overflow: "auto", background: "linear-gradient(180deg,#142038,#0F1A2D)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 16, padding: 24, boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ maxWidth: ancho, width: "100%", maxHeight: "90vh", overflow: "auto", background: "linear-gradient(180deg,#142038,#0F1A2D)", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 16, padding: 24, boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
           <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: T.text }}>{title}</h2>
           <button onClick={onClose} style={{ background: "transparent", border: "none", color: T.textDim, fontSize: 18, cursor: "pointer", padding: "4px 8px", lineHeight: 1 }}>✕</button>

@@ -25,6 +25,7 @@ import MailPanel from "./MailPanel";
 import { printQuotePdf, printReceiptPdf, printClosingPdf, printPackageLabels, printPackageLabelsMulti, printSimplifiedDeclaration, printMaritimePdf, printFacturaC, printAereoAQuotePdf } from "../../lib/pdf-templates";
 import IntelligencePanel from "./components/IntelligencePanel";
 import { armarDatosAdmin, abrirCotizacionPdf } from "../../lib/cotizacion-pdf";
+import { calcRepartoImpuestos, guardarImpuestosVuelo } from "../../lib/impuestos-vuelo";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
@@ -10650,19 +10651,9 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   const repartoImpuestos=()=>{
     const arsPagado=Number(String(impArs??flight.cost_impuestos_ars??"").toString().replace(",","."))||0;
     const tcUsado=Number(String(impTc??flight.cost_impuestos_exchange_rate??"").toString().replace(",","."))||0;
-    const usdTotal=tcUsado>0?arsPagado/tcUsado:0;
-    const esRI=(o)=>o.clients?.tax_condition==="responsable_inscripto"&&!o.ri_argencargo_collects_taxes;
-    const participan=opsUnique.filter(o=>!esRI(o));
-    const excluidas=opsUnique.filter(esRI);
-    const baseTotal=participan.reduce((s,o)=>s+Number(o.budget_taxes||0),0);
-    const reparto=participan.map(o=>{
-      const base=Number(o.budget_taxes||0);
-      const pct=baseTotal>0?base/baseTotal:(participan.length?1/participan.length:0);
-      // Lo que la op ya tiene de OTROS vuelos: se suma, no se reemplaza.
-      const otros=Math.round((otrosVuelos[o.id]||0)*100)/100;
-      return {op:o,base,pct,usd:Math.round(usdTotal*pct*100)/100,otros};
-    });
-    return {arsPagado,tcUsado,usdTotal,participan,excluidas,baseTotal,reparto};
+    const c=calcRepartoImpuestos(opsUnique,arsPagado,tcUsado);
+    // Lo que la op ya tiene de OTROS vuelos: se suma, no se reemplaza.
+    return {arsPagado,tcUsado,...c,reparto:c.reparto.map(r=>({...r,otros:Math.round((otrosVuelos[r.op.id]||0)*100)/100}))};
   };
   const stColors={preparando:"#fbbf24",despachado:"#60a5fa",recibido:"#22c55e"};
   // updateFlight: versión completa (con reload). Usar sólo cuando cambia algo estructural (status, ops, etc.)
@@ -11644,24 +11635,9 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         if(!await confirmDialog(`Se va a escribir el impuesto real de ${reparto.length} operación${reparto.length!==1?"es":""}:\n\n${detalle}\n\nReemplaza el impuesto que cada op tenga de ESTE vuelo; lo de otros vuelos se mantiene y se suma.`))return;
         setProrrateando(true);
         try{
-          await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body:{cost_impuestos_ars:arsPagado,cost_impuestos_exchange_rate:tcUsado,cost_impuestos_usd:Math.round(usdTotal*100)/100,impuestos_prorated_at:new Date().toISOString()}});
-          const fechaPago=impFecha||hoyAR();
-          // El impuesto se guarda por VUELO (flight_operations.tax_share_*) y el costo de la op es la
-          // suma de todos sus vuelos. Una op partida en dos vuelos acumula los dos despachos en vez de
-          // que el ultimo prorrateo borre el anterior (caso AC-0047, FL-0028 + FL-0095).
-          for(const r of reparto){
-            const foRow=flightOps.find(x=>x.operation_id===r.op.id);
-            if(foRow)await dq("flight_operations",{method:"PATCH",token,filters:`?id=eq.${foRow.id}`,body:{tax_share_usd:r.usd,tax_share_ars:Math.round(arsPagado*r.pct*100)/100,tax_exchange_rate:tcUsado,tax_prorated_at:new Date().toISOString()}});
-          }
-          for(const r of reparto){
-            // Suma de todos los vuelos de esta op (el de ahora ya quedo guardado arriba).
-            const suyos=await dq("flight_operations",{token,filters:`?operation_id=eq.${r.op.id}&select=tax_share_usd,tax_share_ars`}).catch(()=>[]);
-            const filas=Array.isArray(suyos)?suyos:[];
-            const totUsd=Math.round(filas.reduce((a,x)=>a+Number(x.tax_share_usd||0),0)*100)/100;
-            const totArs=Math.round(filas.reduce((a,x)=>a+Number(x.tax_share_ars||0),0)*100)/100;
-            const tcProm=totUsd>0?Math.round((totArs/totUsd)*100)/100:tcUsado;
-            await dq("operations",{method:"PATCH",token,filters:`?id=eq.${r.op.id}`,body:{cost_impuestos_reales:totUsd||r.usd,cost_impuestos_currency:"USD",cost_impuestos_ars:totArs||Math.round(arsPagado*r.pct*100)/100,cost_impuestos_exchange_rate:tcProm,cost_impuestos_method:"efectivo",cost_impuestos_paid_at:fechaPago,cost_impuestos_credit_card_id:null,cost_impuestos_card_closing:null}});
-          }
+          // El guardado (vuelo + reparto por vuelo + costo de cada op) es el mismo que usa
+          // "Transferencia a courier" de la CC financiera: lib/impuestos-vuelo.js.
+          await guardarImpuestosVuelo({dq,token,flightId:flight.id,flightOps,reparto,arsPagado,tcUsado,usdTotal,fechaPago:impFecha||hoyAR()});
           onFlash(`✓ Impuestos prorrateados entre ${reparto.length} op${reparto.length!==1?"s":""}`);
           setImpEdit(false);
           // El detalle financiero lee las ops que cargó el editor: hay que volver a traerlas, o el costo
