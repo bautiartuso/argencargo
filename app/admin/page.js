@@ -13375,7 +13375,12 @@ function AgentsPanel({token}){
         const act=flights.filter(f=>f.status!=="recibido"),rec=flights.length-act.length;
         // Solo vuelos con tracking del courier (14/10/2026): los que se están preparando o están
         // listos para despachar todavía no están "en el aire".
-        const activeIds=new Set(act.filter(f=>String(f.international_tracking||"").trim()).map(f=>f.id));const vistas=new Set();let total=0,cobrado=0,sinPres=0;
+        // Tampoco los que el courier ya entregó y esperan "marcar recibido" (02/12/2026): esa plata ya figura
+        // en lo que hay que cobrar de las operaciones entregadas y se contaba dos veces. Misma regla que la
+        // fila del vuelo (entregadoCourier): entrega informada por el courier o todas sus ops ya entregadas.
+        const opsDeVuelo={};flightOps.forEach(fo=>{(opsDeVuelo[fo.flight_id]||(opsDeVuelo[fo.flight_id]=[])).push(fo);});
+        const yaEntregado=(f)=>!!f.carrier_delivered_at||((opsDeVuelo[f.id]||[]).length>0&&opsDeVuelo[f.id].every(fo=>["entregada","operacion_cerrada","cancelada"].includes(fo.operations?.status)));
+        const activeIds=new Set(act.filter(f=>String(f.international_tracking||"").trim()&&!yaEntregado(f)).map(f=>f.id));const vistas=new Set();let total=0,cobrado=0,sinPres=0;
         flightOps.forEach(fo=>{if(!activeIds.has(fo.flight_id)||!fo.operation_id||vistas.has(fo.operation_id))return;vistas.add(fo.operation_id);const o=fo.operations;if(!o)return;
           // Todo menos impuestos (03/10/2026): flete, seguro, sobrepeso, envío… Al total se le resta
           // la parte impositiva solo si está incluida (al RI que paga directo no se le cobra).
@@ -13387,7 +13392,7 @@ function AgentsPanel({token}){
         izq=<div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>
           {[{k:"active",l:"En operación",n:act.length},{k:"received",l:"Recibidos",n:rec}].map(st=>{const on=flightsSubTab===st.k;return <button key={st.k} onClick={()=>setFlightsSubTab(st.k)} style={{height:32,padding:"0 14px",fontSize:12.5,fontWeight:800,border:"none",borderRadius:8,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,whiteSpace:"nowrap",background:on?"rgba(232,208,152,0.18)":"transparent",color:on?"#E8D098":"rgba(255,255,255,0.5)",boxShadow:on?"inset 0 0 0 1px rgba(232,208,152,0.45)":"none"}}>{st.l}<span style={{fontSize:11,fontWeight:800,color:on?GOLD_LIGHT:"rgba(255,255,255,0.4)",fontVariantNumeric:"tabular-nums"}}>{st.n}</span></button>;})}
         </div>;
-        der=<div title="Lo que falta cobrar de las operaciones en vuelos que ya tienen tracking del courier, sin los impuestos (flete, seguro, sobrepeso, envío)." style={{display:"flex",alignItems:"center",gap:12,padding:"8px 16px",borderRadius:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.09)"}}>
+        der=<div title="Lo que falta cobrar de las operaciones en vuelos que ya tienen tracking del courier y todavía no fueron entregados, sin los impuestos (flete, seguro, sobrepeso, envío)." style={{display:"flex",alignItems:"center",gap:12,padding:"8px 16px",borderRadius:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.09)"}}>
           <span style={{fontSize:17}}>✈️</span>
           <div>
             <p style={{fontSize:9.5,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:"rgba(255,255,255,0.5)",margin:0}}>Pendiente de cobro en el aire</p>
