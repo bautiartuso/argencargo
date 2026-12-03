@@ -12158,6 +12158,9 @@ function AgentesTab({signups,ST,lo,token,approve,reject,ccDe,saldoDe,volDe}){
   </div>;
 }
 
+// Día y hora de Argentina, corto: "02/12 14:35".
+const fechaHoraAR=(d)=>{if(!d)return"";const x=new Date(d);if(isNaN(x))return"";const z={timeZone:"America/Argentina/Buenos_Aires"};return `${x.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",...z})} ${x.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false,...z})}`;};
+
 // ── Reclamos de depósito (09/10/2026) ───────────────────────────────────────
 // Paquetes que el cliente dice que llegaron al depósito y el agente no registró. Se carga
 // tracking + cliente; el agente lo ve en su panel ("Llegó" / "No lo encuentro") y, si registra
@@ -12361,7 +12364,7 @@ function ReclamosDeposito({token,signups=[],onCount}){
     :<>
       {grupo("No lo encuentran","#f87171",L.filter(c=>c.status==="no_encontrado"),c=><div style={{display:"flex",gap:6}}>{bt("↻ Volver a pedir",()=>cambiar(c,{status:"pendiente",resolved_at:null,resolved_by:null}),true)}{bt("Cancelar",()=>cambiar(c,{status:"cancelado",resolved_at:new Date().toISOString()}))}</div>)}
       {grupo("Esperando al agente","#fbbf24",L.filter(c=>c.status==="pendiente"),c=>bt("Cancelar",()=>cambiar(c,{status:"cancelado",resolved_at:new Date().toISOString()})))}
-      {grupo("Resueltos · últimos 15 días","#4ade80",L.filter(c=>c.status==="recibido"||c.status==="cancelado"),c=><span style={{fontSize:12,fontWeight:800,color:c.status==="recibido"?"#4ade80":"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>{c.status==="recibido"?"✓ Registrado":"Cancelado"}{c.resolved_at?` · ${new Date(c.resolved_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}`:""}</span>)}
+      {grupo("Resueltos · últimos 15 días","#4ade80",L.filter(c=>c.status==="recibido"||c.status==="cancelado").sort((x,y)=>String(y.resolved_at||y.created_at||"").localeCompare(String(x.resolved_at||x.created_at||""))),c=><span style={{fontSize:12,fontWeight:800,color:c.status==="recibido"?"#4ade80":"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>{c.status==="recibido"?"✓ Registrado":"Cancelado"}{c.resolved_at?` · ${fechaHoraAR(c.resolved_at)}`:""}</span>)}
     </>}
   </div>;
 }
@@ -13470,6 +13473,7 @@ function AgentsPanel({token}){
       // Bultos sin importación: llegaron al depósito y el cliente todavía no armó la importación
       // desde su portal (modelo 13/09/2026). Agrupados por cliente.
       const porCliente={};depSueltos.forEach(p=>{const k=p.client_id||"?";(porCliente[k]||(porCliente[k]={cl:p.clients||{},pk:[]})).pk.push(p);});
+      Object.values(porCliente).forEach(g=>g.pk.sort((x,y)=>String(x.created_at||"").localeCompare(String(y.created_at||""))));
       const gruposSueltos=Object.entries(porCliente).sort((a,b)=>String(a[1].pk[0]?.created_at||"").localeCompare(String(b[1].pk[0]?.created_at||"")));
       const crearPorCliente=async(clientId,pk,confirmado)=>{
         if(!pk.length)return false;
@@ -13906,7 +13910,7 @@ function AgentsPanel({token}){
                       {trk
                         ? <span title={trk} style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:11.5,color:GOLD_LIGHT,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",cursor:"copy"}} onClick={()=>{navigator.clipboard?.writeText(trk);flash("Tracking copiado");}}>{trk}</span>
                         : <span style={{fontSize:11.5,color:"rgba(255,255,255,0.28)",fontStyle:"italic"}}>sin tracking</span>}
-                      <span style={{fontSize:11.5,color:"rgba(255,255,255,0.55)",textAlign:"center",whiteSpace:"nowrap"}}>{p.created_at?new Date(p.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"}):"—"}</span>
+                      <span style={{fontSize:11.5,color:"rgba(255,255,255,0.55)",textAlign:"center",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{p.created_at?fechaHoraAR(p.created_at):"—"}</span>
                       <span style={{fontSize:11.5,color:"rgba(255,255,255,0.55)",textAlign:"center",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{l2&&w2&&h2?`${l2}×${w2}×${h2}${q>1?` ×${q}`:""}`:"—"}</span>
                       <span style={{fontSize:11.5,color:"rgba(255,255,255,0.8)",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{br>0?`${br.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</span>
                       <span style={{fontSize:11.5,color:vo>br?GOLD_LIGHT:"rgba(255,255,255,0.45)",fontWeight:vo>br?700:400,textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{vo>0?`${vo.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</span>
