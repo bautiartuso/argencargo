@@ -15808,7 +15808,7 @@ function FacturasPanel({token}){
   const [emisores,setEmisores]=useState([]);const [mono,setMono]=useState(null);const [emisorId,setEmisorId]=useState(null);
   const [emDeOp,setEmDeOp]=useState({});const [emMenu,setEmMenu]=useState(null);const [fEm,setFEm]=useState(0);
   const [editor,setEditor]=useState(null);const [ocupadoEm,setOcupadoEm]=useState(false);const [blue,setBlue]=useState(0);
-  const listaRef=useRef(null);
+  const listaRef=useRef(null);const mesInicial=useRef(false);
   const [opCode,setOpCode]=useState("");const [opInfo,setOpInfo]=useState(null);
   const [docTipo,setDocTipo]=useState(96);const [docNro,setDocNro]=useState("");const [nombre,setNombre]=useState("");
   const [domicilio,setDomicilio]=useState("");const [condIva,setCondIva]=useState(5);
@@ -15848,7 +15848,7 @@ function FacturasPanel({token}){
   };
   useEffect(()=>{if(!lo)loadFacturables();},[lo,rows.length]);
   const COND={1:"IVA Responsable Inscripto",4:"IVA Sujeto Exento",5:"Consumidor Final",6:"Responsable Monotributo",7:"Sujeto No Categorizado",13:"Monotributista Social"};
-  const load=async()=>{setLo(true);try{const r=await fetch("/api/facturas",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());setRows(r.facturas||[]);setConfigured(r.configured!==false);setEmisores(Array.isArray(r.emisores)?r.emisores:[]);setOmitidas(Array.isArray(r.omitidas)?r.omitidas:[]);}catch{}setLo(false);};
+  const load=async()=>{setLo(true);try{const r=await fetch("/api/facturas",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());setRows(r.facturas||[]);if(!mesInicial.current){mesInicial.current=true;const ms=(r.facturas||[]).map(f=>String(f.fecha||"").slice(0,7)).filter(Boolean).sort();const act=hoyAR().slice(0,7);if(ms.length&&!ms.includes(act))setMes(ms[ms.length-1]);}setConfigured(r.configured!==false);setEmisores(Array.isArray(r.emisores)?r.emisores:[]);setOmitidas(Array.isArray(r.omitidas)?r.omitidas:[]);}catch{}setLo(false);};
   const loadMono=async()=>{try{const j=await fetch("/api/facturas?action=monotributo",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());if(j?.hoy&&j.emisores)setMono(j);}catch{}};
   useEffect(()=>{loadMono();},[token,rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const recargar=async()=>{await Promise.all([load(),loadMono()]);};
@@ -16117,7 +16117,7 @@ function FacturasPanel({token}){
   const acciones=(f)=>{const est=estadoDe(f);if(f.status!=="emitida")return null;return <div style={{display:"flex",gap:"6px 14px",flexWrap:celu?"wrap":"nowrap",justifyContent:celu?"flex-start":"flex-end",alignItems:"center"}}>
     {al(esNC(f)?"Ver nota de crédito":"Ver factura",()=>window.open(`/factura/${f.public_token}`,"_blank"),"Ver")}
     {al("Copiar link",()=>{navigator.clipboard.writeText(`${window.location.origin}/factura/${f.public_token}`);toast("Link copiado","success");},"Link")}
-    {!esNC(f)&&(f.wa_sent_at?<span title={`Enviada el ${new Date(f.wa_sent_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}`} style={{fontSize:12.5,fontWeight:700,color:"#5fd68b",whiteSpace:"nowrap"}}>✓ Enviada</span>:al("Mandar por WhatsApp",()=>mandarWa(f),"WhatsApp"))}
+    {!esNC(f)&&<span style={{display:"inline-flex",justifyContent:celu?"flex-start":"center",minWidth:celu?0:64}}>{f.wa_sent_at?<span title={`Enviada el ${new Date(f.wa_sent_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}`} style={{fontSize:12.5,fontWeight:700,color:"#5fd68b",whiteSpace:"nowrap"}}>✓ Enviada</span>:al("Mandar por WhatsApp",()=>mandarWa(f),"WhatsApp")}</span>}
     {!esNC(f)&&est!=="anulada"&&al("Emitir nota de crédito contra esta factura",()=>abrirNc(f),"Nota de crédito","#ff8a80")}
   </div>;};
   // Anchos fijos (cada fila es su propia grilla: con "auto" cada una se ensanchaba distinto y no alineaban).
