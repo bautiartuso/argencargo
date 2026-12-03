@@ -116,6 +116,15 @@ async function verificar(desc, actual, a, todas) {
   return { ...a, fuerza: j.fuerza === "firme" && a.fuerza === "firme" ? "firme" : "discutible", motivo: String(j.motivo || a.motivo).slice(0, 400), condicion: j.condicion ? String(j.condicion).slice(0, 300) : a.condicion };
 }
 
+// Reglas fijas del dueño: mercadería que siempre va por una posición, sin IA y aunque el análisis no la
+// haya propuesto. Se sugiere solo si paga menos que la posición con la que vino el ítem.
+const REGLAS_FIJAS = [
+  // Corrector de empuñadura / grip de paleta de pádel (03/12/2026): accesorio de la raqueta, 9506.59.00
+  // (derechos 20 %), no 3926.90.90 manufacturas de plástico (35 %).
+  { si: (d) => /p[aá]del|paddle/.test(d) && /corrector/.test(d) && /grip|empu[ñn]adura|mango/.test(d), ncm: "9506.59.00", motivo: "Regla fija: el corrector de empuñadura de pádel es accesorio de la paleta y va por esta posición." },
+];
+const reglaFija = (d) => REGLAS_FIJAS.find((r) => r.si(d)) || null;
+
 async function analizarVuelo(flightId, soloRapido = false) {
   const items = arr(await sb(`/flight_invoice_items?flight_id=eq.${flightId}&select=id,description,quantity,unit_price_declared_usd,hs_code,hs_original&order=sort_order.asc`));
   // Un grupo por (descripción, posición): si el ítem ya tiene una alternativa aplicada, se mira la original.
@@ -135,7 +144,7 @@ async function analizarVuelo(flightId, soloRapido = false) {
   arr(await sb(`/ncm_alternativas?hs_code=in.(${hsUnicos.map((h) => `"${h}"`).join(",")})&select=desc_norm,hs_code,resultado,decision`)).forEach((r) => guardados.set(`${r.desc_norm}|${r.hs_code}`, r));
   // Nomenclador de cada partida involucrada.
   const partidas = new Map();
-  await Promise.all([...new Set(lista.map((g) => g.hs.slice(0, 4)))].map(async (p4) => partidas.set(p4, await partida(p4))));
+  await Promise.all([...new Set([...lista.map((g) => g.hs.slice(0, 4)), ...lista.map((g) => reglaFija(g.d)?.ncm.slice(0, 4)).filter(Boolean)])].map(async (p4) => partidas.set(p4, await partida(p4))));
   const dato = (ncm) => partidas.get(ncm.slice(0, 4))?.get(ncm) || null;
   const codigosVuelo = [...new Set(lista.map((g) => g.hs))];
 
@@ -177,6 +186,12 @@ async function analizarVuelo(flightId, soloRapido = false) {
       .map(({ o, c }) => ({ ncm: o.hs, fuerza: "propia", die: c.die, te: c.te, texto: c.textos.slice(0, 2).join(" · "), motivo: `En este mismo vuelo ya presentás "${o.desc.slice(0, 70)}" por esta posición.`, condicion: null }));
   };
 
+  const fijas = (g) => {
+    const actual = dato(g.hs), r = reglaFija(g.d), c = r ? dato(r.ncm) : null;
+    if (!actual || !c || c.ncm === g.hs || c.die + c.te >= actual.die + actual.te) return [];
+    return [{ ncm: c.ncm, fuerza: "firme", die: c.die, te: c.te, texto: c.textos.slice(0, 2).join(" · "), motivo: r.motivo, condicion: null }];
+  };
+
   // Nunca se sugiere una posición con antidumping vigente (03/12/2026): pagaría menos derechos pero
   // sumaría la medida.
   const adPref = arr(await sb(`/antidumping_ncm?activo=eq.true&select=ncm_prefix`)).map((a) => String(a.ncm_prefix || "").replace(/\D/g, "")).filter(Boolean);
@@ -186,7 +201,7 @@ async function analizarVuelo(flightId, soloRapido = false) {
   lista.forEach((g) => {
     const r = guardados.get(g.k), actual = dato(g.hs);
     if (!actual) return;
-    const mias = propias(g);
+    const mias = [...fijas(g), ...propias(g)].filter((a, i, l) => l.findIndex((x) => x.ncm === a.ncm) === i);
     if (!r && !mias.length) return;
     g.items.forEach((it) => {
       const valor = Number(it.quantity || 0) * Number(it.unit_price_declared_usd || 0);
