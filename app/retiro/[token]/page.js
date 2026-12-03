@@ -798,7 +798,7 @@ function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBla
         : <div style={{ background: "#fff", border: `1px solid ${LINE}`, borderRadius: 16, padding: "18px 18px 8px", marginBottom: 12 }}>
           <p style={{ margin: 0, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: MUTED }}>Total a abonar</p>
           <p style={{ margin: "6px 0 0", fontSize: 30, fontWeight: 800, letterSpacing: "-0.025em", color: INK, fontVariantNumeric: "tabular-nums", lineHeight: 1.05 }}>{totalGrande}</p>
-          {todoEnPesos && <p style={{ margin: "4px 0 0", fontSize: 12.5, color: MUTED, fontVariantNumeric: "tabular-nums" }}>{fmt(data.total)} · dólar {tc.toLocaleString("es-AR")}</p>}
+          {todoEnPesos && <p style={{ margin: "4px 0 0", fontSize: 12.5, color: MUTED, fontVariantNumeric: "tabular-nums" }}>{fmt(data.total)}</p>}
           <div style={{ marginTop: 14 }}>
             {fila("Entrega", entregaLabel)}
             {fila("Pago", payLabel)}
