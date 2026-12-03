@@ -11067,7 +11067,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
     const fresh=[];
     for(const it of withHs){
       try{
-        const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({check_ncm_only:it.hs_code.trim()})});
+        const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({check_ncm_only:it.hs_code.trim(),description:it.description||""})});
         const d=await r.json();
         if(d?.intervention?.required)fresh.push({id:it.id,description:it.description,ncm:it.hs_code,types:d.intervention.types||[],reason:d.intervention.reason||null});
       }catch(e){console.error("recheck intervention error",e);}

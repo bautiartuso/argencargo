@@ -6,6 +6,7 @@ import { callClaudeText, callClaudeVision } from "../../../lib/anthropic";
 import { payloadVerificado } from "../../../lib/auth-server";
 import { limitar } from "../../../lib/ratelimit";
 import { familiaDe, familiaParecida } from "../../../lib/ncm-familia";
+import { contactoAlimentos } from "../../../lib/contacto-alimentos";
 
 // Margen para los reintentos con backoff ante overload (529) de la API.
 export const maxDuration = 60;
@@ -108,7 +109,7 @@ El usuario importa productos desde China/USA para reventa en Argentina. Tu traba
 1. Devolver el código NCM más probable (formato XXXX.XX.XX, 8 dígitos).
 2. Detectar si el producto requiere INTERVENCIÓN de algún organismo. SOLO considerá:
    - ANMAT: medicamentos, suplementos dietarios, productos médicos, cosméticos, productos de higiene personal
-   - INAL: alimentos, bebidas, productos en contacto con alimentos (vajilla, utensilios, recipientes herméticos)
+   - INAL: alimentos, bebidas, productos en contacto con alimentos o bebidas (vajilla, utensilios, recipientes herméticos, botellas y recipientes para tomar: botellas deportivas, soft flasks, termos, vasos, bolsas de hidratación)
    - ENACOM: equipos con WiFi, Bluetooth, RF (router, celular, smartwatch con conectividad, parlante bluetooth, micrófonos inalámbricos, drones con telemetría)
    - SENASA: productos de origen animal o vegetal sin procesar (semillas, mascotas, alimento animal)
    - INTI: cuando aplica (raro, mayormente para certificación de algunos productos industriales)
@@ -346,7 +347,7 @@ const NCM_INTERVENTION_RULES = [
   { prefix: "8525.60", types: ["ENACOM"], reason: "Aparatos transmisores con receptor incorporado — homologación ENACOM" },
 ];
 
-function enforceInterventionByNcm(ncm_code, currentIntervention) {
+function enforceInterventionByNcm(ncm_code, currentIntervention, description) {
   if (!ncm_code) return currentIntervention;
   const code = String(ncm_code).replace(/\s/g, "");
   for (const rule of NCM_INTERVENTION_RULES) {
@@ -357,6 +358,13 @@ function enforceInterventionByNcm(ncm_code, currentIntervention) {
       const reason = prevReason && !prevReason.includes(rule.reason) ? `${rule.reason} · ${prevReason}` : rule.reason;
       return { required: true, types: merged, reason };
     }
+  }
+  // Envases, vajilla y utensilios que tocan alimentos o bebidas: INAL (posición + descripción).
+  const ca = contactoAlimentos(code, description);
+  if (ca) {
+    const prevTypes = Array.isArray(currentIntervention?.types) ? currentIntervention.types : [];
+    const prevReason = currentIntervention?.reason?.trim();
+    return { required: true, types: Array.from(new Set([...prevTypes, ...ca.types])), reason: prevReason && !prevTypes.includes("INAL") ? `${ca.reason} · ${prevReason}` : (prevTypes.includes("INAL") && prevReason) || ca.reason };
   }
   return currentIntervention || { required: false, types: [], reason: null };
 }
@@ -400,8 +408,8 @@ async function addAntidumping(obj) {
 
 // Dado un NCM, arma la respuesta completa con las alícuotas de la base, la intervención por
 // prefijo y el antidumping. Es el paso que ANTES se hacía sólo después de llamar a la IA.
-async function respuestaDeNcm(ncmCode, intervencionIA, extras, source) {
-  const intervention = enforceInterventionByNcm(ncmCode, intervencionIA || { required: false, types: [], reason: null });
+async function respuestaDeNcm(ncmCode, intervencionIA, extras, source, description) {
+  const intervention = enforceInterventionByNcm(ncmCode, intervencionIA || { required: false, types: [], reason: null }, description);
   const results = await searchDB(ncmCode);
   if (results.length > 0) return await addAntidumping({ ...pickBest(results, intervention), ...extras, source });
   return await addAntidumping({ ncm_code: ncmCode, ncm_description: null, import_duty_rate: 35, statistics_rate: 3, iva_rate: 21, intervention, ...extras, source });
@@ -469,7 +477,7 @@ export async function POST(req) {
     if (lookup) {
       const code = String(lookup).trim();
       if (!/^\d{4}\.\d{2}\.\d{2}$/.test(code)) return Response.json({ error: "NCM inválida" }, { status: 400 });
-      return Response.json(await respuestaDeNcm(code, null, {}, "manual"));
+      return Response.json(await respuestaDeNcm(code, null, {}, "manual", description));
     }
     const hintDigits = String(hint || "").replace(/\D/g, "").slice(0, 8);
     const hintCode = hintDigits.length >= 4 ? hintDigits.replace(/^(\d{4})(\d{0,2})(\d{0,2})$/, (m, a, b, c) => [a, b, c].filter(Boolean).join(".")) : null;
@@ -486,7 +494,7 @@ export async function POST(req) {
     // Se usa para revisar items que el usuario ya reclasificó manualmente con otro código,
     // así el chequeo de intervención sigue el código ACTUAL en vez de quedar pegado al viejo.
     if (check_ncm_only) {
-      const intervention = enforceInterventionByNcm(check_ncm_only, { required: false, types: [], reason: null });
+      const intervention = enforceInterventionByNcm(check_ncm_only, { required: false, types: [], reason: null }, description);
       return Response.json(await addAntidumping({ ncm_code: check_ncm_only, intervention, source: "rules-only" }));
     }
 
@@ -508,7 +516,7 @@ export async function POST(req) {
         if (!elegido) elegido = codigos[0];
         const mem = description ? await memoriaAdmin(description) : null;
         const nota = mem && mem.ncm !== elegido ? `Usamos tu posición. Argencargo suele despachar esta mercadería por ${mem.ncm}.` : renumerada ? `Tu ${hintCode} hoy es ${elegido} en la nomenclatura vigente.` : "Usamos la posición que indicaste.";
-        const resp = withHint(await respuestaDeNcm(elegido, null, { hint_note: nota }, "cliente"));
+        const resp = withHint(await respuestaDeNcm(elegido, null, { hint_note: nota }, "cliente", description));
         return Response.json({ ...resp, hint_verdict: "ok" });
       }
     }
@@ -518,9 +526,9 @@ export async function POST(req) {
     if (!image && description) {
       // Lo que el admin ya corrigió manda sobre todo lo demás (misma mercadería, otra variante).
       const mem = await memoriaAdmin(description);
-      if (mem) return Response.json(withHint(await respuestaDeNcm(mem.ncm, null, {}, "memoria-admin")));
+      if (mem) return Response.json(withHint(await respuestaDeNcm(mem.ncm, null, {}, "memoria-admin", description)));
       const override = await checkOverride(description);
-      if (override) return Response.json(withHint(await addAntidumping(override)));
+      if (override) return Response.json(withHint(await addAntidumping({ ...override, intervention: enforceInterventionByNcm(override.ncm_code, override.intervention, description) })));
       // Memoria: si esta descripción ya se clasificó, no se vuelve a llamar a la IA. Con una NCM
       // sugerida por el cliente NO se usa la memoria: hay que evaluar su sugerencia (11/10/2026: con
       // memoria se devolvía lo de antes y la sugerencia nunca se miraba).
@@ -530,20 +538,20 @@ export async function POST(req) {
         const f = await familiaBuscar(fam);
         if (f) {
           if (!f.exacta) await familiaFijar(fam, f.ncm, description);
-          return Response.json(withHint(await respuestaDeNcm(f.ncm, null, {}, "familia")));
+          return Response.json(withHint(await respuestaDeNcm(f.ncm, null, {}, "familia", description)));
         }
       }
       const recordado = hintCode ? null : await cacheBuscar(description);
       if (typeof recordado === "string" && recordado) {
         const canon = fam ? await familiaFijar(fam, recordado, description) : recordado;
-        return Response.json(withHint(await respuestaDeNcm(canon, null, {}, canon === recordado ? "memoria" : "familia")));
+        return Response.json(withHint(await respuestaDeNcm(canon, null, {}, canon === recordado ? "memoria" : "familia", description)));
       }
     }
 
     // Con foto también mandan los overrides si la descripción los nombra (intercomunicadores, auriculares…).
     if (image && description) {
       const ov = await checkOverride(description);
-      if (ov) return Response.json(withHint(await addAntidumping(ov)));
+      if (ov) return Response.json(withHint(await addAntidumping({ ...ov, intervention: enforceInterventionByNcm(ov.ncm_code, ov.intervention, description) })));
     }
     // Clasificar: con imagen → vision, sin imagen → texto
     let claudeResult = image
@@ -569,10 +577,10 @@ export async function POST(req) {
         const canon = await familiaFijar(fam, ya?.ncm || claudeResult.ncm_code, description);
         if (canon && canon !== claudeResult.ncm_code) {
           cacheGuardar(description, canon, "familia").catch(() => {});
-          return Response.json(withHint(await respuestaDeNcm(canon, null, extras, "familia")));
+          return Response.json(withHint(await respuestaDeNcm(canon, null, extras, "familia", description)));
         }
       }
-      const enforcedIntervention = enforceInterventionByNcm(claudeResult.ncm_code, claudeResult.intervention);
+      const enforcedIntervention = enforceInterventionByNcm(claudeResult.ncm_code, claudeResult.intervention, description);
       if (!image && description && !hintCode) cacheGuardar(description, claudeResult.ncm_code, "claude").catch(() => {});
       const results = await searchDB(claudeResult.ncm_code);
       if (results.length > 0) return Response.json(withHint(await addAntidumping({ ...pickBest(results, enforcedIntervention), ...extras })));
