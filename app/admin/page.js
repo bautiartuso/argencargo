@@ -15669,85 +15669,130 @@ function AgpDetalle({p,cobros,fifo,token,tcRef,onChanged,onEditar,onBorrada}){
 }
 
 // ===== FACTURACIÓN ARCA (Factura C monotributo) =====
-// ── Control del monotributo (12/11/2026) ────────────────────────────────────────────────────────
-// Arriba de Facturación: lo facturado en los últimos 12 meses contra el TOPE DEL RÉGIMEN (categoría K), que
-// es lo que importa (pedido de Bautista: lo importante es no salir del monotributo); la categoría va como
-// dato secundario. Suma lo emitido desde el sistema (neto de notas de crédito) + los otros puntos de venta
-// traídos de ARCA + lo que se cargue a mano por mes. La categoría se trae del padrón de ARCA o se elige a mano. Cuentas en lib/monotributo.js.
-function MonotributoCard({token,refresco}){
-  const celu=useEsCelu();
-  const [d,setD]=useState(null);const [abierto,setAbierto]=useState(false);const [ext,setExt]=useState({});const [ocupado,setOcupado]=useState("");
-  const pedir=async(body)=>{const r=await fetch("/api/facturas"+(body?"":"?action=monotributo"),{method:body?"POST":"GET",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||`HTTP ${r.status}`);return j;};
-  useEffect(()=>{let vivo=true;pedir().then(j=>{if(vivo)setD(j);}).catch(()=>{});return()=>{vivo=false;};},[token,refresco]); // eslint-disable-line react-hooks/exhaustive-deps
-  if(!d||!d.hoy)return null;
-  const r=resumenMonotributo({sistema:d.sistema,otros:d.otros,externos:d.externos,categoria:d.categoria,hoy:d.hoy});
-  const ps=(v)=>`$ ${Math.round(Number(v||0)).toLocaleString("es-AR")}`;
-  const mesCorto=(m)=>{const [y,mm]=m.split("-");return new Date(Number(y),Number(mm)-1,1).toLocaleDateString("es-AR",{month:"short",year:"2-digit"}).replace(".","");};
-  const mesLargo=(m)=>{const [y,mm]=m.split("-");return new Date(Number(y),Number(mm)-1,1).toLocaleDateString("es-AR",{month:"long",year:"numeric"});};
-  // Meses anteriores a la primera factura hecha desde el sistema: si no tienen nada cargado, falta ese dato.
-  const primerMes=String(d.primera_factura||"").slice(0,7);
-  const cargadoAl=String(d.externos_al||"").slice(0,7);
-  const sinCargar=r.meses.filter(m=>(!primerMes||m.mes<primerMes)&&!(m.externo>0)&&!(m.otros>0)&&!(cargadoAl&&m.mes<=cargadoAl)).length;
-  const col=r.pctMax>=0.9?"#f87171":r.pctMax>=0.7?"#fbbf24":"#4ade80";
+// ── Cupo del monotributo por CUIT (02/12/2026) ──────────────────────────────────────────────────
+// Una franja por CUIT que factura, sin cajas: quién es, cuánto cupo anual le queda contra el TOPE DEL
+// RÉGIMEN (categoría K: lo que importa es no salir del monotributo), cuánto recupera el mes que viene (la
+// cuenta es de 12 meses corridos: cada mes que empieza deja afuera al mismo mes del año anterior) y lo
+// facturado mes a mes. Suma lo emitido desde el sistema (neto de notas de crédito) + lo cargado a mano
+// por mes. La categoría se trae del padrón de ARCA o se elige a mano. Cuentas en lib/monotributo.js.
+const COLORES_CUIT=["#E8D098","#8CC8F5","#C4B5FD","#7FD8BE"];
+const cuitFmt=(c)=>{const d=String(c||"").replace(/\D/g,"");return d.length===11?`${d.slice(0,2)}-${d.slice(2,10)}-${d.slice(10)}`:(c||"—");};
+const psEnt=(v)=>`$ ${Math.round(Number(v||0)).toLocaleString("es-AR")}`;
+const mesNom=(m,o)=>{const [y,mm]=String(m).split("-");return new Date(Number(y),Number(mm)-1,1).toLocaleDateString("es-AR",o).replace(".","");};
+const LNK={background:"none",border:"none",padding:0,fontFamily:"inherit",fontSize:12.5,fontWeight:700,color:"rgba(255,255,255,0.6)",cursor:"pointer",textDecoration:"underline",textUnderlineOffset:3,textDecorationColor:"rgba(255,255,255,0.25)",textAlign:"left"};
+const ROT={margin:0,fontSize:11,fontWeight:700,letterSpacing:"0.13em",textTransform:"uppercase",color:"rgba(255,255,255,0.45)"};
+// Meses anteriores a la primera factura hecha desde el sistema sin nada cargado ni revisado: falta ese dato.
+function mesesSinCargar(r,d){const primerMes=String(d.primera_factura||"").slice(0,7),cargadoAl=String(d.externos_al||"").slice(0,7);return r.meses.filter(m=>(!primerMes||m.mes<primerMes)&&!(m.externo>0)&&!(m.otros>0)&&!(cargadoAl&&m.mes<=cargadoAl)).length;}
+
+function CupoCuit({em,color,r,d,unico,celu,ocupado,onPrincipal,onAjustar,onVer}){
+  const mill=(v)=>(Number(v||0)/1e6).toLocaleString("es-AR",{minimumFractionDigits:1,maximumFractionDigits:1});
+  const pct=Math.min(1,Math.max(0,r.pctMax));
+  const prox=r.proximos[0];
+  const despues=r.proximos.slice(1,4).filter(p=>p.libera>0);
+  const mal=r.quedaMax<0||r.pctMax>=0.9;
+  const cNum=mal?"#ff8a80":color;
+  const sinCargar=mesesSinCargar(r,d);
   const fuente=!r.categoriaElegida?"por facturación":d.categoria_fuente==="arca"?"según ARCA":"elegida a mano";
-  const correr=async(k,body,ok)=>{if(ocupado)return;setOcupado(k);try{const j=await pedir(body);setD(j);if(ok)toast(ok,"success");return true;}catch(e){toast(e.message,"error");return false;}finally{setOcupado("");}};
-  const abrir=()=>{setExt(Object.fromEntries(r.meses.map(m=>[m.mes,m.externo>0?String(m.externo):""])));setAbierto(true);};
-  const guardar=async()=>{const limpio={};Object.entries(ext).forEach(([m,v])=>{const n=Number(String(v).replace(",","."));if(n>0)limpio[m]=n;});if(await correr("guardar",{action:"monotributo",externos:limpio},"Guardado"))setAbierto(false);};
-  const pasa=(x,quien)=>!x?null:x.ya?`ya pasaste ${quien}`:`pasás ${quien} en ${mesLargo(x.mes)}`;
-  const btn=(l,on,dis)=><button type="button" onClick={on} disabled={dis} style={{height:32,padding:"0 12px",borderRadius:8,border:"1px solid rgba(255,255,255,0.12)",background:"rgba(255,255,255,0.03)",color:"rgba(255,255,255,0.8)",fontSize:12,fontWeight:700,cursor:dis?"default":"pointer",opacity:dis?0.5:1,fontFamily:"inherit",whiteSpace:"nowrap"}}>{l}</button>;
-  const dato=(l,v,c)=><div style={{minWidth:0}}><p style={{margin:0,fontSize:10.5,fontWeight:700,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{l}</p><p style={{margin:"3px 0 0",fontSize:celu?15:17,fontWeight:800,color:c||"#fff",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{v}</p></div>;
-  return <div style={{marginBottom:14,padding:"14px 16px",borderRadius:14,background:"rgba(255,255,255,0.03)",border:`1px solid ${r.pctMax>=0.9?"rgba(248,113,113,0.45)":"rgba(255,255,255,0.08)"}`}}>
-    <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:12}}>
-      <span style={{fontSize:14,fontWeight:800,color:"#fff"}}>Monotributo</span>
-      <span style={{fontSize:12,fontWeight:800,padding:"3px 10px",borderRadius:999,background:"rgba(184,149,106,0.18)",color:GOLD_LIGHT,border:"1px solid rgba(184,149,106,0.45)",whiteSpace:"nowrap"}}>Categoría {r.categoria}</span>
-      <span style={{fontSize:11.5,color:"rgba(255,255,255,0.4)"}}>{fuente}</span>
-      {r.corresponde!==r.categoria&&<span style={{fontSize:11.5,fontWeight:700,color:"#fbbf24",whiteSpace:"nowrap"}}>{r.corresponde?`por facturación corresponde la ${r.corresponde}`:"la facturación supera el tope del régimen"}</span>}
-      <span style={{marginLeft:celu?0:"auto",display:"flex",gap:6,flexWrap:"wrap"}}>
-        {sinCargar>0&&!abierto&&<button type="button" onClick={abrir} style={{height:32,padding:"0 12px",borderRadius:8,border:"1px solid rgba(251,191,36,0.5)",background:"rgba(251,191,36,0.1)",color:"#fbbf24",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>Faltan cargar {sinCargar} {sinCargar===1?"mes":"meses"}</button>}
-        {!abierto&&btn("Ajustar",abrir)}
-      </span>
+  const mx=Math.max(1,...r.meses.map(m=>m.total));
+  const altoG=celu?92:112;
+  const mesProx=mesNom(prox.mes,{month:"long"});
+  const ritmoTxt=r.pasaMax?(r.pasaMax.ya?"Ya pasaste el tope del monotributo":`A este ritmo llegás al tope en ${mesNom(r.pasaMax.mes,{month:"long",year:"numeric"})}`):r.ritmo>0?"A este ritmo no llegás al tope en los próximos 12 meses":null;
+  const aviso={...LNK,color:"#fbbf24",textDecorationColor:"rgba(251,191,36,0.4)"};
+  const renglon={display:"flex",justifyContent:"space-between",gap:"4px 16px",flexWrap:"wrap",fontVariantNumeric:"tabular-nums"};
+  const identidad=<div style={{minWidth:0}}>
+    <p style={{margin:0,display:"flex",alignItems:"center",gap:10,fontSize:19,fontWeight:800,letterSpacing:"-0.01em",color:"#fff"}}><i style={{width:9,height:9,borderRadius:"50%",background:color,flexShrink:0}}/><span style={{minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{em.nombre}</span></p>
+    <p style={{margin:"8px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.5)",fontFamily:"'JetBrains Mono',monospace"}}>{cuitFmt(em.cuit)}</p>
+    <p style={{margin:"4px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.5)"}}>Categoría {r.categoria} <span style={{color:"rgba(255,255,255,0.32)"}}>· {fuente}</span></p>
+    {r.corresponde!==r.categoria&&<p style={{margin:"4px 0 0",fontSize:12,fontWeight:700,color:"#fbbf24"}}>{r.corresponde?`Por facturación corresponde la ${r.corresponde}`:"La facturación supera el tope del régimen"}</p>}
+    <div style={{display:"flex",flexDirection:celu?"row":"column",flexWrap:"wrap",alignItems:"flex-start",gap:celu?"8px 18px":8,marginTop:14}}>
+      {em.principal?<span style={{fontSize:12.5,fontWeight:800,color}}>★ Factura acá</span>:<button type="button" style={LNK} disabled={!!ocupado} onClick={onPrincipal}>Pasar a principal</button>}
+      <button type="button" style={LNK} onClick={onAjustar}>Ajustar</button>
+      {!em.listo&&<button type="button" style={aviso} onClick={onAjustar}>Falta el certificado</button>}
+      {sinCargar>0&&<button type="button" style={aviso} onClick={onAjustar}>Faltan cargar {sinCargar} {sinCargar===1?"mes":"meses"}</button>}
     </div>
-    <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(4,minmax(0,1fr))",gap:"12px 18px",marginBottom:12}}>
-      {dato("Facturado en 12 meses",ps(r.total))}
-      {dato("Tope del monotributo",ps(r.topeMax))}
-      {dato(r.quedaMax>=0?"Te queda":"Te pasaste por",ps(Math.abs(r.quedaMax)),col)}
-      {dato("A este ritmo, en 12 meses",r.ritmo>0?ps(r.proyeccion):"—",r.proyeccion>r.topeMax?"#f87171":null)}
-    </div>
-    <div style={{position:"relative",height:10,borderRadius:999,background:"rgba(255,255,255,0.07)",overflow:"hidden"}}>
-      <div style={{position:"absolute",inset:0,width:`${Math.min(100,Math.max(0,r.pctMax*100))}%`,borderRadius:999,background:col,transition:"width 300ms"}}/>
-    </div>
-    <p style={{margin:"9px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.6)",lineHeight:1.5,fontVariantNumeric:"tabular-nums"}}>
-      <b style={{color:col}}>{Math.round(r.pctMax*100)} %</b> del tope del régimen{r.ritmo>0?<> · al ritmo de los últimos tres meses ({ps(r.ritmo)} por mes) {r.pasaMax?<b style={{color:"#f87171"}}>{r.pasaMax.ya?"ya estás fuera del tope":`salís del monotributo en ${mesLargo(r.pasaMax.mes)}`}</b>:"no pasás el tope en los próximos 12 meses"}</>:null}
-      <span style={{color:"rgba(255,255,255,0.45)"}}> · categoría {r.categoria}: tope {ps(r.tope)}, {r.queda>=0?`te quedan ${ps(r.queda)}`:`la pasaste por ${ps(-r.queda)}`}</span>
-      {r.escalaVieja&&<span style={{color:"#fbbf24",fontWeight:700}}> · Revisar la escala: puede haber una nueva desde febrero</span>}
-    </p>
-    {/* Cómo se mueve el cupo (12/11/2026): la cuenta es de 12 meses corridos, así que cada mes que empieza deja
-        afuera al mismo mes del año anterior. Por mes: qué sale, cuánto libera y con cuánto cupo se arranca. */}
-    <div style={{marginTop:14,paddingTop:12,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
-      <p style={{margin:"0 0 8px",fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.55)",textTransform:"uppercase",letterSpacing:"0.06em"}}>Cuánto podés facturar cada mes<span style={{textTransform:"none",letterSpacing:0,fontWeight:600,color:"rgba(255,255,255,0.4)"}}>{r.ritmo>0?` · facturando ${ps(r.ritmo)} por mes, o lo que entre`:" · sin facturar más"}</span></p>
-      <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(6,minmax(0,1fr))",gap:6}}>
-        {r.proximos.map(p=>{const mal=p.cupo<=0,justo=!mal&&!p.alcanza;const c=mal?"#f87171":justo?"#fbbf24":"#fff";
-          return <div key={p.mes} style={{minWidth:0,padding:"8px 10px",borderRadius:10,background:"rgba(255,255,255,0.03)",border:`1px solid ${mal?"rgba(248,113,113,0.4)":justo?"rgba(251,191,36,0.35)":"rgba(255,255,255,0.06)"}`}}>
-            <p style={{margin:0,fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.6)",textTransform:"uppercase",letterSpacing:"0.04em",whiteSpace:"nowrap"}}>{mesCorto(p.mes)}</p>
-            <p style={{margin:"3px 0 0",fontSize:celu?13.5:14.5,fontWeight:800,color:c,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{ps(Math.max(0,p.cupo))}</p>
-            <p style={{margin:"3px 0 0",fontSize:11,fontWeight:600,color:p.libera>0?"#4ade80":"rgba(255,255,255,0.35)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{p.libera>0?`sale ${mesCorto(p.sale)} · + ${ps(p.libera)}`:`sale ${mesCorto(p.sale)} · no libera`}</p>
-          </div>;})}
+  </div>;
+  const cupo=<div style={{minWidth:0}}>
+    <p style={ROT}>{r.quedaMax>=0?"Te queda de cupo":"Te pasaste del cupo por"}</p>
+    <p style={{margin:"6px 0 16px",fontSize:celu?36:"clamp(34px,3.3vw,54px)",fontWeight:800,letterSpacing:"-0.035em",lineHeight:1.05,color:cNum,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{psEnt(Math.abs(r.quedaMax))}</p>
+    <div style={{height:12,borderRadius:6,background:"rgba(255,255,255,0.09)",overflow:"hidden"}}>
+      <div style={{display:"flex",justifyContent:"flex-end",height:"100%",width:`${pct*100}%`,background:cNum,borderRadius:pct>=1?6:"6px 0 0 6px",transition:"width 300ms"}}>
+        {prox.libera>0&&r.total>0&&<div style={{height:"100%",width:`${Math.min(100,prox.libera/r.total*100)}%`,background:"repeating-linear-gradient(135deg,rgba(11,21,38,0.55) 0 3px,transparent 3px 6px)"}}/>}
       </div>
     </div>
-    {abierto&&<div style={{marginTop:14,paddingTop:14,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
-      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",marginBottom:14}}>
-        <span style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.55)",textTransform:"uppercase",letterSpacing:"0.06em"}}>Categoría</span>
-        <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>{CATS_MONO.map(c=>{const on=d.categoria===c;return <button key={c} type="button" disabled={!!ocupado} onClick={()=>correr("cat",{action:"monotributo",categoria:on?null:c})} style={{width:34,height:34,borderRadius:9,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:`1.5px solid ${on?"rgba(232,208,152,0.8)":"rgba(255,255,255,0.1)"}`,background:on?"rgba(184,149,106,0.22)":"rgba(255,255,255,0.03)",color:on?"#E8D098":"rgba(255,255,255,0.6)"}}>{c}</button>;})}</div>
-        {btn(ocupado==="arca"?"Consultando…":"Traer de ARCA",()=>correr("arca",{action:"monotributo_arca"},"Categoría traída de ARCA"),!!ocupado)}
+    <div style={{...renglon,marginTop:10,fontSize:13,color:"rgba(255,255,255,0.6)"}}>
+      <span>Facturaste <b style={{color:"#fff"}}>{psEnt(r.total)}</b> de <b style={{color:"#fff"}}>{psEnt(r.topeMax)}</b> en 12 meses · {Math.round(r.pctMax*100)} %</span>
+      <span style={{color:prox.libera>0?"#5fd68b":"rgba(255,255,255,0.4)"}}>{prox.libera>0?<>en {mesProx} recuperás <b>{psEnt(prox.libera)}</b></>:`en ${mesProx} no recuperás nada`}</span>
+    </div>
+    <div style={{...renglon,marginTop:5,fontSize:12.5,color:"rgba(255,255,255,0.45)"}}>
+      <span>Después recuperás: {despues.length?despues.map((p,i)=><Fragment key={p.mes}>{i?" · ":""}{mesNom(p.mes,{month:"short"})} <b style={{color:"rgba(255,255,255,0.8)"}}>+{mill(p.libera)} M</b></Fragment>):"nada en los tres meses siguientes"}</span>
+      {ritmoTxt&&<span style={{color:r.pasaMax?"#ff8a80":"#5fd68b"}}>{ritmoTxt}</span>}
+    </div>
+    <p style={{margin:"5px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.35)",fontVariantNumeric:"tabular-nums"}}>Categoría {r.categoria}: tope {psEnt(r.tope)}, {r.queda>=0?`te quedan ${psEnt(r.queda)}`:`la pasaste por ${psEnt(-r.queda)}`}</p>
+  </div>;
+  const graf=<div style={{minWidth:0}}>
+    <p style={ROT}>Lo facturado, mes a mes <span style={{letterSpacing:0,textTransform:"none",fontWeight:500,color:"rgba(255,255,255,0.35)"}}>(millones){prox.libera>0?` · el mes rayado sale del cupo en ${mesProx}`:""}</span></p>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(12,minmax(0,1fr))",gap:celu?4:7,alignItems:"end",height:altoG+38,marginTop:12}}>
+      {r.meses.map((m,i)=>{const cero=!(m.total>0),sale=i===0&&!cero,hoyM=i===11;const h=cero?2:Math.max(3,Math.round(m.total/mx*altoG));
+        return <div key={m.mes} title={`${mesNom(m.mes,{month:"long",year:"numeric"})}: ${psEnt(m.total)}`} style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",gap:5,height:"100%",minWidth:0}}>
+          <span style={{fontSize:celu?9.5:10.5,color:sale?color:"rgba(255,255,255,0.6)",fontWeight:sale?700:400,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{cero?"":mill(m.total)}</span>
+          <i style={{display:"block",width:"100%",height:h,borderRadius:cero?2:"4px 4px 0 0",background:cero?"rgba(255,255,255,0.12)":sale?`repeating-linear-gradient(135deg,${color} 0 3px,transparent 3px 6px)`:color,opacity:cero||sale||hoyM?1:0.55,outline:sale?`1px solid ${color}`:"none",outlineOffset:-1}}/>
+          <span style={{fontSize:celu?9.5:10.5,color:sale?color:hoyM?"#fff":"rgba(255,255,255,0.4)",fontWeight:sale||hoyM?700:400,whiteSpace:"nowrap"}}>{mesNom(m.mes,{month:"short"})}</span>
+        </div>;})}
+    </div>
+  </div>;
+  const ver=!unico&&<button type="button" onClick={onVer} style={{...LNK,textDecoration:"none",fontSize:13,color:"rgba(255,255,255,0.7)",gridColumn:"2 / -1",justifySelf:"start"}}>Ver facturas de {em.nombre} ›</button>;
+  if(celu)return <section style={{display:"flex",flexDirection:"column",gap:18,padding:"22px 0 18px",borderTop:"1px solid rgba(255,255,255,0.1)"}}>{identidad}{cupo}{graf}{ver}</section>;
+  return <section style={{display:"grid",gridTemplateColumns:"210px minmax(0,1fr) minmax(300px,34%)",columnGap:40,rowGap:14,padding:"28px 0 22px",borderTop:"1px solid rgba(255,255,255,0.1)"}}>{identidad}{cupo}{graf}{ver}</section>;
+}
+
+// Ajustes de un CUIT (o el alta de uno nuevo): sus datos de emisor, la categoría y lo facturado por fuera
+// del sistema mes por mes. El certificado no pasa por acá: va en Vercel, en las variables que se nombran.
+function EmisorEditor({token,em,r,d,celu,puedeQuitar,onClose,onCambio}){
+  const nuevo=!em;
+  const [f,setF]=useState({nombre:em?.nombre||"",cuit:em?.cuit||"",razon_social:em?.razon_social||"",domicilio:em?.domicilio||"",inicio_actividades:em?.inicio_actividades||"",punto_venta:em?String(em.punto_venta||1):""});
+  const [ext,setExt]=useState(()=>r?Object.fromEntries(r.meses.map(m=>[m.mes,m.externo>0?String(m.externo):""])):{});
+  const [tocoExt,setTocoExt]=useState(false);const [ocupado,setOcupado]=useState("");
+  const set=(k)=>(v)=>setF(p=>({...p,[k]:v}));
+  const post=async(body)=>{const x=await fetch("/api/facturas",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify(body)});const j=await x.json().catch(()=>({}));if(!x.ok||j.error)throw new Error(j.error||`HTTP ${x.status}`);return j;};
+  const correr=async(k,fn)=>{if(ocupado)return;setOcupado(k);try{await fn();}catch(e){toast(e.message,"error");}finally{setOcupado("");}};
+  const sinCargar=r&&d?mesesSinCargar(r,d):0;
+  const guardar=()=>correr("guardar",async()=>{
+    await post({action:"emisor_guardar",id:em?.id,...f});
+    if(!nuevo&&(tocoExt||sinCargar>0)){const limpio={};Object.entries(ext).forEach(([m,v])=>{const n=Number(String(v).replace(",","."));if(n>0)limpio[m]=n;});await post({action:"monotributo",emisor_id:em.id,externos:limpio,revisado:true});}
+    toast("Guardado","success");await onCambio();onClose();});
+  const categoria=(c)=>correr("cat",async()=>{await post({action:"monotributo",emisor_id:em.id,categoria:c});await onCambio();});
+  const traer=()=>correr("arca",async()=>{await post({action:"monotributo_arca",emisor_id:em.id});toast("Categoría traída de ARCA","success");await onCambio();});
+  const quitar=()=>correr("quitar",async()=>{if(!await confirmDialog(`¿Quitar el CUIT ${em.nombre}? No tiene comprobantes emitidos desde el sistema.`,{confirmText:"Quitar"}))return;await post({action:"emisor_quitar",id:em.id});toast("CUIT quitado","success");await onCambio();onClose();});
+  const mesCorto=(m)=>mesNom(m,{month:"short",year:"2-digit"});
+  return <div style={{padding:"18px 0 22px",borderTop:"1px solid rgba(255,255,255,0.1)"}}>
+    <p style={{...ROT,marginBottom:14}}>{nuevo?"Nuevo CUIT":`Ajustar · ${em.nombre}`}</p>
+    <div style={{display:"grid",gridTemplateColumns:celu?"minmax(0,1fr)":"repeat(3,minmax(0,1fr))",gap:"0 14px"}}>
+      <Inp label="Nombre" value={f.nombre} onChange={set("nombre")} placeholder="Como lo vas a ver en el panel"/>
+      <Inp label="CUIT" value={f.cuit} onChange={v=>set("cuit")(String(v).replace(/[^0-9-]/g,""))} placeholder="20123456789"/>
+      <Inp label="Punto de venta" type="number" value={f.punto_venta} onChange={set("punto_venta")} placeholder="1"/>
+      <Inp label="Razón social" value={f.razon_social} onChange={set("razon_social")}/>
+      <Inp label="Domicilio" value={f.domicilio} onChange={set("domicilio")}/>
+      <Inp label="Inicio de actividades" type="date" value={f.inicio_actividades} onChange={set("inicio_actividades")}/>
+    </div>
+    {!nuevo&&!em.listo&&<p style={{margin:"0 0 14px",fontSize:12.5,fontWeight:700,color:"#fbbf24"}}>Certificado en Vercel: <span style={{fontFamily:"'JetBrains Mono',monospace"}}>{(em.variables||[]).join(" y ")}</span></p>}
+    {!nuevo&&d&&r&&<>
+      <div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",margin:"4px 0 16px"}}>
+        <span style={ROT}>Categoría</span>
+        <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>{CATS_MONO.map(c=>{const on=d.categoria===c;return <button key={c} type="button" disabled={!!ocupado} onClick={()=>categoria(on?null:c)} style={{width:34,height:34,borderRadius:9,fontSize:13,fontWeight:800,cursor:"pointer",fontFamily:"inherit",border:`1.5px solid ${on?"rgba(232,208,152,0.8)":"rgba(255,255,255,0.1)"}`,background:on?"rgba(184,149,106,0.22)":"transparent",color:on?"#E8D098":"rgba(255,255,255,0.6)"}}>{c}</button>;})}</div>
+        {em.listo&&<button type="button" style={LNK} disabled={!!ocupado} onClick={traer}>{ocupado==="arca"?"Consultando…":"Traer de ARCA"}</button>}
       </div>
       {/* Los otros puntos de venta (los de la web de ARCA) no se pueden consultar por web service: probado el
           12/11/2026, FECompUltimoAutorizado devuelve 0 para los puntos 1, 2, 4, 5 y 6. Esos meses se cargan acá. */}
-      <p style={{margin:"0 0 8px",fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.55)",textTransform:"uppercase",letterSpacing:"0.06em"}}>Facturado por fuera del sistema{d.externos_al?<span style={{textTransform:"none",letterSpacing:0,fontWeight:600,color:"rgba(255,255,255,0.4)"}}> · cargado desde Mis Comprobantes hasta el {formatDate(d.externos_al)}</span>:null}</p>
+      <p style={{...ROT,marginBottom:8}}>Facturado por fuera del sistema{d.externos_al?<span style={{textTransform:"none",letterSpacing:0,fontWeight:500,color:"rgba(255,255,255,0.35)"}}> · revisado hasta el {formatDate(d.externos_al)}</span>:null}</p>
       <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(6,minmax(0,1fr))",gap:"0 10px"}}>
-        {r.meses.map(m=><div key={m.mes}><Inp label={`${mesCorto(m.mes)}${m.sistema+m.otros?` · ${ps(m.sistema+m.otros)}`:""}`} type="number" step="0.01" small value={ext[m.mes]??""} onChange={v=>setExt(p=>({...p,[m.mes]:v}))} placeholder="0"/></div>)}
+        {r.meses.map(m=><div key={m.mes}><Inp label={`${mesCorto(m.mes)}${m.sistema+m.otros?` · ${psEnt(m.sistema+m.otros)}`:""}`} type="number" step="0.01" small value={ext[m.mes]??""} onChange={v=>{setTocoExt(true);setExt(p=>({...p,[m.mes]:v}));}} placeholder="0"/></div>)}
       </div>
-      <div style={{display:"flex",gap:8}}><Btn small onClick={guardar} disabled={!!ocupado}>{ocupado==="guardar"?"Guardando…":"Guardar"}</Btn><Btn small variant="secondary" onClick={()=>setAbierto(false)}>Cerrar</Btn></div>
-    </div>}
+    </>}
+    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+      <Btn small onClick={guardar} disabled={!!ocupado}>{ocupado==="guardar"?"Guardando…":nuevo?"Agregar CUIT":"Guardar"}</Btn>
+      <Btn small variant="secondary" onClick={onClose}>Cerrar</Btn>
+      {puedeQuitar&&<button type="button" style={{...LNK,marginLeft:"auto",color:"#ff8a80",textDecorationColor:"rgba(255,138,128,0.4)"}} disabled={!!ocupado} onClick={quitar}>Quitar este CUIT</button>}
+    </div>
   </div>;
 }
 
@@ -15758,6 +15803,12 @@ function FacturasPanel({token}){
   // anulada y la nota aparece en la lista con su propio número.
   const [rows,setRows]=useState([]);const [lo,setLo]=useState(true);const [configured,setConfigured]=useState(true);
   const [modal,setModal]=useState(false);const [emitiendo,setEmitiendo]=useState(false);const [err,setErr]=useState("");
+  // Varios CUIT (02/12/2026): los emisores (arca_config), el monotributo de cada uno, cuál emite la factura
+  // que se está armando (null = el principal), la elección por operación en Por facturar y el filtro de la lista.
+  const [emisores,setEmisores]=useState([]);const [mono,setMono]=useState(null);const [emisorId,setEmisorId]=useState(null);
+  const [emDeOp,setEmDeOp]=useState({});const [emMenu,setEmMenu]=useState(null);const [fEm,setFEm]=useState(0);
+  const [editor,setEditor]=useState(null);const [ocupadoEm,setOcupadoEm]=useState(false);const [blue,setBlue]=useState(0);
+  const listaRef=useRef(null);
   const [opCode,setOpCode]=useState("");const [opInfo,setOpInfo]=useState(null);
   const [docTipo,setDocTipo]=useState(96);const [docNro,setDocNro]=useState("");const [nombre,setNombre]=useState("");
   const [domicilio,setDomicilio]=useState("");const [condIva,setCondIva]=useState(5);
@@ -15771,9 +15822,14 @@ function FacturasPanel({token}){
   // `tocado` = el usuario editó los ítems a mano: no se vuelven a armar solos hasta que cambie de servicio.
   const [opData,setOpData]=useState(null);const [tocado,setTocado]=useState(false);
   const [tc,setTc]=useState("");
-  // Qué servicio se factura: las actividades del emisor en ARCA (Bautista tiene tres), cargadas al abrir.
-  const [actividades,setActividades]=useState([]);const [actividadId,setActividadId]=useState(null);
-  useEffect(()=>{if(!modal||actividades.length)return;let vivo=true;fetch("/api/facturas?action=actividades",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json()).then(j=>{if(!vivo||!Array.isArray(j?.actividades)||!j.actividades.length)return;setActividades(j.actividades);setActividadId(j.actividades[0].id);}).catch(()=>{});return()=>{vivo=false;};},[modal]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Qué servicio se factura: las actividades en ARCA del CUIT que emite (Bautista tiene tres), cargadas al
+  // abrir y guardadas por emisor; al cambiar de emisor se elige la primera de las suyas.
+  const principal=emisores.find(e=>e.principal)||emisores[0]||null;
+  const emModal=emisorId||principal?.id||1;
+  const [actsPorEm,setActsPorEm]=useState({});const [actividadId,setActividadId]=useState(null);
+  const actividades=actsPorEm[emModal]||[];
+  useEffect(()=>{if(!modal||actsPorEm[emModal])return;let vivo=true;const id=emModal;fetch(`/api/facturas?action=actividades&emisor_id=${id}`,{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json()).then(j=>{if(!vivo||!Array.isArray(j?.actividades)||!j.actividades.length)return;setActsPorEm(p=>({...p,[id]:j.actividades}));}).catch(()=>{});return()=>{vivo=false;};},[modal,emModal]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(actividades.length&&!actividades.some(a=>a.id===actividadId))setActividadId(actividades[0].id);},[emModal,actividades.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const [buscandoPadron,setBuscandoPadron]=useState(false);
   // Filtros de la lista
   const [q,setQ]=useState("");const [filtro,setFiltro]=useState("todas");const [mes,setMes]=useState(()=>hoyAR().slice(0,7));const [verTodoPorFacturar,setVerTodoPorFacturar]=useState(false);
@@ -15792,7 +15848,21 @@ function FacturasPanel({token}){
   };
   useEffect(()=>{if(!lo)loadFacturables();},[lo,rows.length]);
   const COND={1:"IVA Responsable Inscripto",4:"IVA Sujeto Exento",5:"Consumidor Final",6:"Responsable Monotributo",7:"Sujeto No Categorizado",13:"Monotributista Social"};
-  const load=async()=>{setLo(true);try{const r=await fetch("/api/facturas",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());setRows(r.facturas||[]);setConfigured(r.configured!==false);setOmitidas(Array.isArray(r.omitidas)?r.omitidas:[]);}catch{}setLo(false);};
+  const load=async()=>{setLo(true);try{const r=await fetch("/api/facturas",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());setRows(r.facturas||[]);setConfigured(r.configured!==false);setEmisores(Array.isArray(r.emisores)?r.emisores:[]);setOmitidas(Array.isArray(r.omitidas)?r.omitidas:[]);}catch{}setLo(false);};
+  const loadMono=async()=>{try{const j=await fetch("/api/facturas?action=monotributo",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json());if(j?.hoy&&j.emisores)setMono(j);}catch{}};
+  useEffect(()=>{loadMono();},[token,rows.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recargar=async()=>{await Promise.all([load(),loadMono()]);};
+  // Dólar de hoy: solo para mostrar en pesos lo que falta facturar (el cupo se mide en pesos).
+  useEffect(()=>{(async()=>{try{const r=await fetchDolar({signal:AbortSignal.timeout(3000)});if(r.ok){const d=await r.json();if(Number(d?.venta)>0)setBlue(Number(d.venta));}}catch{}})();},[]);
+  // El principal es el CUIT del que salen las facturas nuevas salvo que se elija otro.
+  const hacerPrincipal=async(e)=>{
+    if(!e.listo){toast(`Falta el certificado de ${e.nombre} en Vercel: todavía no puede facturar desde acá`,"error");return;}
+    if(!await confirmDialog(`¿Pasar a ${e.nombre} como CUIT principal? Las facturas nuevas salen de ahí, salvo que elijas otro al facturar.`,{confirmText:"Pasar a principal"}))return;
+    setOcupadoEm(true);
+    try{const x=await fetch("/api/facturas",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({action:"emisor_principal",id:e.id})});const j=await x.json().catch(()=>({}));if(!x.ok||j.error)throw new Error(j.error||`HTTP ${x.status}`);setEmisores(j.emisores||[]);setEmDeOp({});toast(`${e.nombre} es el principal`,"success");}
+    catch(er){toast(er.message,"error");}
+    setOcupadoEm(false);
+  };
   // "No emitir factura": la op sale de Por facturar (se puede reponer desde "ocultas").
   const omitir=async(o,reponer)=>{
     if(!reponer&&!await confirmDialog(`¿No facturar ${o.operation_code} (${`${o.clients?.first_name||""} ${o.clients?.last_name||""}`.trim()})? Sale de "Por facturar"; la podés reponer desde "ocultas".`,{confirmText:"No facturar"}))return;
@@ -15924,7 +15994,7 @@ function FacturasPanel({token}){
         .then(j=>{if(Array.isArray(j?.textos))setOpData(d=>d&&d.id===op.id?{...d,itemsEs:j.textos}:d);}).catch(()=>{});
     }
   };
-  const cerrar=()=>{setModal(false);setOpCode("");setOpInfo(null);setOpData(null);setTocado(false);setItems([{...ITEM_NUEVO(),label:"Servicios logísticos"}]);setTc("");setErr("");};
+  const cerrar=()=>{setModal(false);setEmisorId(null);setOpCode("");setOpInfo(null);setOpData(null);setTocado(false);setItems([{...ITEM_NUEVO(),label:"Servicios logísticos"}]);setTc("");setErr("");};
   const itemsParaEmitir=()=>itemsOn.map(it=>({label:String(it.label||"").trim()||"Servicios logísticos",cantidad:numAr(it.cantidad)||1,unitario:unitEff(it),ars:subEff(it),usd:sigueTc(it)?r2(Number(it.usd)):0}));
   // Vista previa (17/11/2026): la misma hoja que recibe el cliente, armada con lo que hay en el formulario.
   // No emite nada ni toca ARCA: deja los datos en este navegador y abre /factura/vista-previa.
@@ -15934,7 +16004,7 @@ function FacturasPanel({token}){
     if(itemsOn.length===0){setErr("Cargá al menos un ítem con cantidad y precio.");return;}
     const its=itemsParaEmitir();
     let emisor={};
-    try{emisor=(await fetch("/api/facturas?action=emisor",{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json()))?.emisor||{};}catch{}
+    try{emisor=(await fetch(`/api/facturas?action=emisor&emisor_id=${emModal}`,{headers:{Authorization:`Bearer ${token}`}}).then(x=>x.json()))?.emisor||{};}catch{}
     const inv={tipo_cbte:11,punto_venta:emisor.punto_venta||1,fecha:hoyAR(),doc_tipo:docTipo,doc_nro:docTipo===99?null:docNro,receptor_nombre:nombre||(docTipo===99?"Consumidor Final":""),receptor_domicilio:domicilio,receptor_cond_iva:condIva,items:its,importe:r2(its.reduce((a,i)=>a+i.ars,0)),actividad_desc:actDesc||null,operations:opInfo?{operation_code:opInfo.code}:null};
     try{localStorage.setItem("ac_factura_previa",JSON.stringify({inv,cfg:emisor,mercaderias:opData?.items||[]}));}catch{setErr("No se pudo armar la vista previa en este navegador.");return;}
     window.open("/factura/vista-previa","_blank");
@@ -15944,7 +16014,7 @@ function FacturasPanel({token}){
     if(items.some(it=>it.on&&sigueTc(it))&&!(nTc>0)){setErr("Cargá el tipo de cambio.");return;}
     if(itemsOn.length===0){setErr("Cargá al menos un ítem con cantidad y precio.");return;}
     const its=itemsParaEmitir();
-    const body={operation_id:opInfo?.id||null,client_id:opInfo?.client_id||null,items:its,tc:nTc>0?nTc:null,importe:r2(its.reduce((s,i)=>s+i.ars,0)),detalle:its.map(i=>i.label).join(" + ").slice(0,480),actividad_id:actividadId||null,actividad_desc:actDesc||null,concepto:esVenta?1:2};
+    const body={operation_id:opInfo?.id||null,client_id:opInfo?.client_id||null,items:its,tc:nTc>0?nTc:null,importe:r2(its.reduce((s,i)=>s+i.ars,0)),detalle:its.map(i=>i.label).join(" + ").slice(0,480),actividad_id:actividadId||null,actividad_desc:actDesc||null,concepto:esVenta?1:2,emisor_id:emModal};
     Object.assign(body,{doc_tipo:docTipo,doc_nro:docNro,receptor_nombre:nombre,receptor_domicilio:domicilio,receptor_cond_iva:condIva});
     setEmitiendo(true);
     try{
@@ -15986,14 +16056,15 @@ function FacturasPanel({token}){
   const esNC=f=>Number(f.tipo_cbte||11)===13;
   const fechaF=f=>f.fecha?new Date(f.fecha+"T12:00:00Z").toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",year:"2-digit",timeZone:"UTC"}):"—";
   // Qué factura anula cada nota (anula_id, o el número que quedó en el detalle si la columna no existe).
-  const porNro={};rows.forEach(f=>{if(!esNC(f)&&f.numero)porNro[nroF(f)]=f;});
+  const porNro={};rows.forEach(f=>{if(!esNC(f)&&f.numero)porNro[`${f.emisor_id||1}|${nroF(f)}`]=f;});
   const anuladaPor={};const anulaDe={};
-  rows.filter(f=>esNC(f)&&f.status==="emitida").forEach(n=>{let fc=n.anula_id?rows.find(x=>x.id===n.anula_id):null;if(!fc){const m=String(n.detalle||"").match(/(\d{5})-(\d{8})/);if(m)fc=porNro[`${m[1]}-${m[2]}`];}if(fc){anulaDe[n.id]=fc;(anuladaPor[fc.id]=anuladaPor[fc.id]||[]).push(n);}});
+  rows.filter(f=>esNC(f)&&f.status==="emitida").forEach(n=>{let fc=n.anula_id?rows.find(x=>x.id===n.anula_id):null;if(!fc){const m=String(n.detalle||"").match(/(\d{5})-(\d{8})/);if(m)fc=porNro[`${n.emisor_id||1}|${m[1]}-${m[2]}`];}if(fc){anulaDe[n.id]=fc;(anuladaPor[fc.id]=anuladaPor[fc.id]||[]).push(n);}});
   const creditoDe=(f)=>(anuladaPor[f.id]||[]).reduce((s,n)=>s+Number(n.importe||0),0);
   const estadoDe=(f)=>{if(f.status==="error")return "error";if(f.status!=="emitida")return "pendiente";if(esNC(f))return "nc";const cr=creditoDe(f);if(cr>=Number(f.importe||0)-0.005)return "anulada";if(cr>0)return "parcial";return "emitida";};
   const mesAct=hoyAR().slice(0,7);
   // Los números de arriba siguen al filtro de mes: el mes actual por defecto, o el total con "Todos".
-  const enMes=f=>!mes||String(f.fecha||"").slice(0,7)===mes;
+  const delEm=f=>!fEm||Number(f.emisor_id||1)===fEm;
+  const enMes=f=>(!mes||String(f.fecha||"").slice(0,7)===mes)&&delEm(f);
   const delMes=rows.filter(f=>f.status==="emitida"&&!esNC(f)&&enMes(f));
   const ncMes=rows.filter(f=>f.status==="emitida"&&esNC(f)&&enMes(f));
   // Van antes de periodoTxt: definidas después, elegir otro mes tiraba "Cannot access before initialization".
@@ -16015,100 +16086,137 @@ function FacturasPanel({token}){
     if(filtro==="nc"&&est!=="nc")return false;
     if(filtro==="errores"&&est!=="error")return false;
     if(mes&&String(f.fecha||"").slice(0,7)!==mes)return false;
+    if(!delEm(f))return false;
     if(qn){const txt=`${f.receptor_nombre||""} ${f.doc_nro||""} ${nroF(f)} ${f.operations?.operation_code||""} ${f.clients?.client_code||""} ${f.detalle||""}`.toLowerCase();if(!txt.includes(qn))return false;}
     return true;
   });
-  const cnt=(k)=>rows.filter(f=>{const e=estadoDe(f);return k==="todas"?true:k==="emitidas"?(e==="emitida"||e==="parcial"):k==="anuladas"?e==="anulada":k==="nc"?e==="nc":e==="error";}).length;
-  const abrirOp=code=>{setModal(true);setErr("");setOpCode(code);setTimeout(()=>traerOp(code),30);};
+  const cnt=(k)=>rows.filter(f=>{if(!delEm(f))return false;const e=estadoDe(f);return k==="todas"?true:k==="emitidas"?(e==="emitida"||e==="parcial"):k==="anuladas"?e==="anulada":k==="nc"?e==="nc":e==="error";}).length;
+  const abrirOp=(code,emId)=>{setModal(true);setErr("");setEmisorId(emId||null);setOpCode(code);setTimeout(()=>traerOp(code),30);};
+  // Varios CUIT: color y nombre de cada uno, y el resumen del monotributo de cada emisor.
+  const varios=emisores.length>1;
+  const colorEm=(id)=>COLORES_CUIT[Math.max(0,emisores.findIndex(e=>e.id===Number(id||1)))%COLORES_CUIT.length];
+  const nomEm=(id)=>emisores.find(e=>e.id===Number(id||1))?.nombre||"—";
+  const resumenes=mono?Object.fromEntries(emisores.map(e=>{const d=mono.emisores?.[e.id];return [e.id,d?{d,r:resumenMonotributo({sistema:d.sistema,otros:d.otros,externos:d.externos,categoria:d.categoria,hoy:mono.hoy})}:null];})):{};
+  const quedaTotal=emisores.reduce((a,e)=>a+(resumenes[e.id]?.r.quedaMax||0),0);
   const mandarWa=async(f)=>{if(!await confirmDialog(`¿Mandar la factura ${nroF(f)} por WhatsApp al cliente?`))return;try{const x=await fetch("/api/admin/bot",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({action:"factura",invoice_id:f.id})});const j=await x.json().catch(()=>({}));if(!x.ok)throw new Error(j?.error||`HTTP ${x.status}`);toast("Factura enviada por WhatsApp","success");load();}catch(e){toast("No se pudo enviar: "+e.message,"error");}};
 
-  // ── UI ──
-  const ESTADO={emitida:["Emitida","#4ade80","rgba(34,197,94,0.12)"],parcial:["Con NC parcial","#fbbf24","rgba(251,191,36,0.12)"],anulada:["Anulada","#f87171","rgba(248,113,113,0.12)"],nc:["Nota de crédito","#c4b5fd","rgba(167,139,250,0.15)"],error:["Error","#f87171","rgba(248,113,113,0.12)"],pendiente:["Pendiente","rgba(255,255,255,0.5)","rgba(255,255,255,0.06)"]};
-  const chip=(k,extra)=>{const [l,c,bg]=ESTADO[k]||ESTADO.pendiente;return <span title={extra||""} style={{display:"inline-flex",alignItems:"center",fontSize:10.5,fontWeight:800,padding:"3px 9px",borderRadius:999,background:bg,color:c,whiteSpace:"nowrap"}}>{l}</span>;};
-  const kpi=(l,v,c,sub)=><div style={{padding:"11px 14px",borderRadius:12,background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.08)",minWidth:0,display:"flex",flexDirection:"column",justifyContent:"center",minHeight:64}}><p style={{fontSize:10.5,fontWeight:700,color:"rgba(255,255,255,0.45)",margin:0,whiteSpace:"nowrap",textTransform:"uppercase",letterSpacing:"0.05em"}}>{l}{sub&&<span style={{marginLeft:6,textTransform:"none",letterSpacing:0,color:"rgba(255,255,255,0.35)",fontWeight:600}}>· {sub}</span>}</p><p style={{fontSize:celu?16:19,fontWeight:800,color:c||"#fff",margin:"4px 0 0",fontVariantNumeric:"tabular-nums",letterSpacing:"-0.01em",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{v}</p></div>;
-  const iconBtn=(t,on,txt,color,w)=><button title={t} onClick={on} style={{height:32,width:w||"auto",padding:"0 10px",borderRadius:8,border:`1px solid ${color?color+"55":"rgba(255,255,255,0.1)"}`,background:color?color+"14":"rgba(255,255,255,0.03)",color:color||"rgba(255,255,255,0.8)",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{txt}</button>;
+  // ── UI (rehecha el 02/12/2026): sin cajas, todo sobre el fondo y separado por líneas finas. Arriba el cupo
+  // anual de cada CUIT; después Por facturar y Facturas como listas. ──
+  const HL="1px solid rgba(255,255,255,0.1)",HL2="1px solid rgba(255,255,255,0.06)";
+  const CAB={fontSize:10.5,fontWeight:700,letterSpacing:"0.11em",textTransform:"uppercase",color:"rgba(255,255,255,0.35)"};
+  const ESTADO={emitida:["Emitida","#5fd68b"],parcial:["Con NC parcial","#fbbf24"],anulada:["Anulada","#ff8a80"],nc:["Nota de crédito","rgba(255,255,255,0.55)"],error:["Error","#ff8a80"],pendiente:["Pendiente","rgba(255,255,255,0.45)"]};
+  const chip=(k,extra)=>{const [l,c]=ESTADO[k]||ESTADO.pendiente;return <span title={extra||""} style={{fontSize:12.5,fontWeight:700,color:c,whiteSpace:"nowrap"}}>{l}</span>;};
   const seg=(opts,val,on)=><div style={{display:"flex",gap:3,padding:3,borderRadius:10,background:"rgba(0,0,0,0.22)",border:"1px solid rgba(255,255,255,0.08)"}}>{opts.map(([v,l])=><button key={v} type="button" onClick={()=>on(v)} style={{flex:1,height:34,fontSize:12.5,fontWeight:700,borderRadius:7,border:"none",cursor:"pointer",background:val===v?"rgba(184,149,106,0.25)":"transparent",color:val===v?"#fff":"rgba(255,255,255,0.55)",fontFamily:"inherit"}}>{l}</button>)}</div>;
   const paso=(n,t)=><div style={{display:"flex",alignItems:"center",gap:10,margin:"20px 0 4px"}}><span style={{width:24,height:24,borderRadius:"50%",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:12,fontWeight:800,background:"rgba(184,149,106,0.2)",color:GOLD_LIGHT}}>{n}</span><p style={{margin:0,fontSize:15,fontWeight:800,color:"#fff"}}>{t}</p></div>;
-  const tab=(k,l)=><button key={k} onClick={()=>setFiltro(k)} style={{height:32,padding:"0 12px",borderRadius:8,border:"1px solid "+(filtro===k?"rgba(184,149,106,0.5)":"rgba(255,255,255,0.08)"),background:filtro===k?"rgba(184,149,106,0.15)":"transparent",color:filtro===k?GOLD_LIGHT:"rgba(255,255,255,0.6)",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{l}<span style={{marginLeft:6,opacity:0.6}}>{cnt(k)}</span></button>;
-  const acciones=(f)=>{const est=estadoDe(f);if(f.status!=="emitida")return null;return <div style={{display:"flex",gap:6,flexWrap:"wrap",justifyContent:celu?"flex-start":"flex-end"}}>
-    {iconBtn(esNC(f)?"Ver nota de crédito":"Ver factura",()=>window.open(`/factura/${f.public_token}`,"_blank"),"Ver",null,celu?undefined:48)}
-    {iconBtn("Copiar link",()=>{navigator.clipboard.writeText(`${window.location.origin}/factura/${f.public_token}`);toast("Link copiado","success");},"Link",null,celu?undefined:50)}
-    {!esNC(f)&&(f.wa_sent_at?<span title={`Enviada el ${new Date(f.wa_sent_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}`} style={{height:32,width:celu?"auto":88,display:"inline-flex",alignItems:"center",justifyContent:"center",padding:"0 8px",fontSize:12,fontWeight:800,color:"#4ade80"}}>✓ Enviada</span>:iconBtn("Mandar por WhatsApp",()=>mandarWa(f),"WhatsApp",null,celu?undefined:88))}
-    {!esNC(f)&&est!=="anulada"&&iconBtn("Emitir nota de crédito contra esta factura",()=>abrirNc(f),"Nota de crédito","#f87171")}
+  const sec=(titulo,sub,der)=><div style={{display:"flex",alignItems:"baseline",gap:"6px 12px",flexWrap:"wrap",marginTop:40,paddingBottom:12,borderBottom:HL}}><h2 style={{margin:0,fontSize:20,fontWeight:800,letterSpacing:"-0.015em",color:"#fff"}}>{titulo}</h2>{sub&&<span style={{fontSize:13.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{sub}</span>}<span style={{flex:1}}/>{der}</div>;
+  const fbtn=(on,l,click,n)=><button key={l} type="button" onClick={click} style={{background:"none",border:"none",padding:"0 0 3px",fontFamily:"inherit",fontSize:13,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",color:on?"#fff":"rgba(255,255,255,0.45)",boxShadow:on?`0 2px 0 ${GOLD_LIGHT}`:"none"}}>{l}{n!=null&&<span style={{marginLeft:5,opacity:0.5,fontWeight:500}}>{n}</span>}</button>;
+  const emChip=(id)=><span style={{display:"inline-flex",alignItems:"center",gap:8,fontSize:13,color:"rgba(255,255,255,0.8)",minWidth:0}}><i style={{width:9,height:9,borderRadius:"50%",background:colorEm(id),flexShrink:0}}/><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nomEm(id)}</span></span>;
+  const condTxt=o=>esRI(o)?"Responsable inscripto":o.clients?.tax_condition==="monotributista"?"Monotributo":"Consumidor final";
+  const emOp=o=>emDeOp[o.id]||principal?.id||1;
+  const al=(t,on,txt,c)=><button key={txt} type="button" title={t} onClick={on} style={{...LNK,fontWeight:600,color:c||"rgba(255,255,255,0.7)",textDecorationColor:c?"rgba(255,138,128,0.4)":"rgba(255,255,255,0.25)",whiteSpace:"nowrap"}}>{txt}</button>;
+  const acciones=(f)=>{const est=estadoDe(f);if(f.status!=="emitida")return null;return <div style={{display:"flex",gap:"6px 14px",flexWrap:celu?"wrap":"nowrap",justifyContent:celu?"flex-start":"flex-end",alignItems:"center"}}>
+    {al(esNC(f)?"Ver nota de crédito":"Ver factura",()=>window.open(`/factura/${f.public_token}`,"_blank"),"Ver")}
+    {al("Copiar link",()=>{navigator.clipboard.writeText(`${window.location.origin}/factura/${f.public_token}`);toast("Link copiado","success");},"Link")}
+    {!esNC(f)&&(f.wa_sent_at?<span title={`Enviada el ${new Date(f.wa_sent_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}`} style={{fontSize:12.5,fontWeight:700,color:"#5fd68b",whiteSpace:"nowrap"}}>✓ Enviada</span>:al("Mandar por WhatsApp",()=>mandarWa(f),"WhatsApp"))}
+    {!esNC(f)&&est!=="anulada"&&al("Emitir nota de crédito contra esta factura",()=>abrirNc(f),"Nota de crédito","#ff8a80")}
   </div>;};
-  const vacio=<div style={{display:"flex",justifyContent:celu?"flex-start":"flex-end"}}/>;
   // Anchos fijos (cada fila es su propia grilla: con "auto" cada una se ensanchaba distinto y no alineaban).
-  const COLS=celu?"1fr":"128px 64px minmax(0,1fr) 84px 140px 118px 318px";
+  const PF=varios?"96px minmax(150px,1fr) 170px 130px 130px 170px 104px 26px":"96px minmax(150px,1fr) 170px 130px 130px 104px 26px";
+  const FF=varios?"62px 158px 150px minmax(150px,1fr) 84px 138px 124px 266px":"62px 158px minmax(150px,1fr) 84px 138px 124px 266px";
+  const filaPF=(o,oculta)=>{const c=o.clients||{};const nom=`${c.first_name||""} ${c.last_name||""}`.trim()||"—";const usd=Number(o.budget_total||0);
+    const emite=varios&&!oculta?<span style={{position:"relative",minWidth:0}}>
+      <button type="button" onClick={()=>setEmMenu(m=>m===o.id?null:o.id)} style={{display:"inline-flex",alignItems:"center",gap:6,maxWidth:"100%",background:"none",border:"none",padding:0,cursor:"pointer",fontFamily:"inherit"}}>{emChip(emOp(o))}<span style={{fontSize:11,color:"rgba(255,255,255,0.5)"}}>▾</span></button>
+      {emMenu===o.id&&<><div onClick={()=>setEmMenu(null)} style={{position:"fixed",inset:0,zIndex:40}}/><div style={{position:"absolute",top:"calc(100% + 6px)",left:-10,zIndex:41,minWidth:210,padding:6,borderRadius:10,background:"#16233c",border:"1px solid rgba(255,255,255,0.14)",boxShadow:"0 14px 34px rgba(0,0,0,0.45)"}}>
+        {emisores.map(e=><button key={e.id} type="button" disabled={!e.listo} onClick={()=>{setEmDeOp(p=>({...p,[o.id]:e.id}));setEmMenu(null);}} style={{display:"flex",alignItems:"center",gap:8,width:"100%",padding:"9px 10px",borderRadius:7,border:"none",background:emOp(o)===e.id?"rgba(255,255,255,0.07)":"transparent",cursor:e.listo?"pointer":"default",opacity:e.listo?1:0.45,fontFamily:"inherit",textAlign:"left"}}>{emChip(e.id)}{!e.listo&&<span style={{marginLeft:"auto",fontSize:11,color:"rgba(255,255,255,0.5)",whiteSpace:"nowrap"}}>sin certificado</span>}</button>)}
+      </div></>}
+    </span>:null;
+    const facturar=!oculta?<button type="button" onClick={()=>abrirOp(o.operation_code,emOp(o))} style={{height:32,padding:"0 16px",borderRadius:999,border:"1px solid rgba(232,208,152,0.5)",background:"none",color:GOLD_LIGHT,fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>Facturar</button>:null;
+    const equis=<button type="button" onClick={()=>omitir(o,oculta)} title={oculta?"Volver a Por facturar":"No emitir factura"} aria-label={oculta?"Volver a Por facturar":"No emitir factura"} style={{background:"none",border:"none",padding:0,width:26,height:26,color:oculta?"#5fd68b":"rgba(255,255,255,0.3)",cursor:"pointer",fontSize:oculta?15:14,fontFamily:"inherit"}}>{oculta?"↺":"✕"}</button>;
+    const cod=<span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:700,color:"#fff",whiteSpace:"nowrap"}}>{o.operation_code}</span>;
+    if(celu)return <div key={o.id} style={{padding:"12px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
+      <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"baseline"}}>{cod}<span style={{fontSize:13.5,fontWeight:700,color:"#fff",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>USD {arsF(usd)}</span></div>
+      <p style={{margin:"4px 0 0",fontSize:14,fontWeight:600,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</p>
+      <p style={{margin:"2px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{condTxt(o)}{blue>0?` · ${psEnt(usd*blue)}`:""}</p>
+      <div style={{display:"flex",alignItems:"center",gap:14,marginTop:10}}>{emite}<span style={{flex:1}}/>{facturar}{equis}</div>
+    </div>;
+    return <div key={o.id} style={{display:"grid",gridTemplateColumns:PF,alignItems:"center",columnGap:18,padding:"12px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
+      {cod}
+      <span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>
+      <span style={{fontSize:13.5,color:"rgba(255,255,255,0.48)",whiteSpace:"nowrap"}}>{condTxt(o)}</span>
+      <span style={{fontSize:14,color:"#fff",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>USD {arsF(usd)}</span>
+      <span style={{fontSize:14,color:"rgba(255,255,255,0.48)",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{blue>0?psEnt(usd*blue):"—"}</span>
+      {varios&&(emite||<span/>)}
+      {facturar||<span/>}
+      {equis}
+    </div>;};
+  const totPF=porFacturar.reduce((a,o)=>a+Number(o.budget_total||0),0);
+  const periodoMay=periodoTxt.charAt(0).toUpperCase()+periodoTxt.slice(1);
 
   return <div>
-    {/* Resumen del mes + alta */}
-    <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(4,minmax(0,1fr)) 190px",gap:8,marginBottom:14,alignItems:"stretch"}}>
-      <div style={{gridColumn:celu?"1 / -1":"auto"}}>{kpi("Facturado",`$ ${arsF(totMes)}`,null,periodoTxt+(ncMes.length?", neto de NC":""))}</div>
-      {kpi("Facturas",String(delMes.length),null,periodoTxt)}
-      {kpi("Notas de crédito",String(ncMes.length),ncMes.length?"#c4b5fd":null,periodoTxt)}
-      {kpi("Por facturar",String(porFacturar.length),porFacturar.length?"#fbbf24":null,"ops entregadas")}
-      <button onClick={()=>{setModal(true);setErr("");}} style={{gridColumn:celu?"1 / -1":"auto",minHeight:64,borderRadius:12,border:"1px solid rgba(184,149,106,0.6)",background:"linear-gradient(135deg,#B8956A,#E8C99B)",color:"#0A1628",fontSize:14,fontWeight:800,cursor:"pointer",fontFamily:"inherit",boxShadow:"0 8px 24px rgba(184,149,106,0.25)",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><span style={{fontSize:20,lineHeight:1}}>+</span>Nueva factura</button>
+    <div style={{display:"flex",alignItems:"center",gap:"10px 16px",flexWrap:"wrap",paddingBottom:18}}>
+      <p style={{margin:0,flex:"1 1 220px",fontSize:13.5,color:"rgba(255,255,255,0.55)",fontVariantNumeric:"tabular-nums"}}>{varios&&mono?<>Entre los {emisores.length} CUIT te quedan <b style={{color:"#fff",fontSize:16,fontWeight:800}}>{psEnt(quedaTotal)}</b></>:null}</p>
+      <button type="button" onClick={()=>{setModal(true);setErr("");}} style={{height:44,padding:"0 22px",borderRadius:999,border:"none",background:GOLD_LIGHT,color:"#0A1628",fontSize:14,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",width:celu?"100%":"auto"}}>＋ Nueva factura</button>
     </div>
-    <MonotributoCard token={token} refresco={rows.length}/>
-    {!configured&&<div style={{padding:"12px 16px",marginBottom:14,background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.35)",borderRadius:12,fontSize:12.5,color:"#fbbf24"}}>ARCA sin conectar: faltan ARCA_CUIT, ARCA_CERT y ARCA_KEY en Vercel.</div>}
+    {!configured&&!lo&&<p style={{margin:"0 0 14px",fontSize:13,fontWeight:700,color:"#fbbf24"}}>ARCA sin conectar: el CUIT principal no tiene el certificado cargado en Vercel.</p>}
+
+    {/* Cupo anual de cada CUIT */}
+    {mono&&emisores.map(e=>{const x=resumenes[e.id];if(!x)return null;return <Fragment key={e.id}>
+      <CupoCuit em={e} color={colorEm(e.id)} r={x.r} d={x.d} unico={!varios} celu={celu} ocupado={ocupadoEm} onPrincipal={()=>hacerPrincipal(e)} onAjustar={()=>setEditor(v=>v===e.id?null:e.id)} onVer={()=>{setFEm(e.id);setMes("");setTimeout(()=>listaRef.current?.scrollIntoView({behavior:"smooth",block:"start"}),50);}}/>
+      {editor===e.id&&<EmisorEditor key={`ed${e.id}`} token={token} em={e} r={x.r} d={x.d} celu={celu} puedeQuitar={!e.principal&&e.id!==1&&!rows.some(f=>Number(f.emisor_id||1)===e.id)} onClose={()=>setEditor(null)} onCambio={recargar}/>}
+    </Fragment>;})}
+    {editor==="nuevo"&&<EmisorEditor key="nuevo" token={token} em={null} celu={celu} onClose={()=>setEditor(null)} onCambio={recargar}/>}
+    {mono&&<div style={{display:"flex",gap:"8px 18px",flexWrap:"wrap",alignItems:"center",paddingTop:12,borderTop:HL}}>
+      {editor!=="nuevo"&&<button type="button" style={LNK} onClick={()=>setEditor("nuevo")}>＋ Agregar CUIT</button>}
+      {emisores.some(e=>resumenes[e.id]?.r.escalaVieja)&&<span style={{fontSize:12.5,fontWeight:700,color:"#fbbf24"}}>Revisar la escala del monotributo: puede haber una nueva desde febrero</span>}
+    </div>}
 
     {/* Por facturar */}
-    {(porFacturar.length>0||ocultas.length>0)&&(()=>{
-      const tarjeta=(o,oculta)=>{const c=o.clients||{};return <div key={o.id} style={{display:"flex",alignItems:"stretch",borderRadius:11,border:"1px solid rgba(255,255,255,0.08)",background:"rgba(255,255,255,0.03)",minWidth:0,opacity:oculta?0.6:1}}>
-        <button onClick={()=>!oculta&&abrirOp(o.operation_code)} style={{flex:1,minWidth:0,textAlign:"left",padding:"9px 11px",border:"none",background:"transparent",color:"#fff",cursor:oculta?"default":"pointer",fontFamily:"inherit"}}>
-          <span style={{display:"flex",justifyContent:"space-between",gap:8}}><span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12,fontWeight:700,color:GOLD_LIGHT,whiteSpace:"nowrap"}}>{o.operation_code}</span><span style={{fontSize:12,color:"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>USD {Number(o.budget_total).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</span></span>
-          <span style={{display:"block",fontSize:13,fontWeight:700,marginTop:3,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{`${c.first_name||""} ${c.last_name||""}`.trim()||"—"}</span>
-        </button>
-        <button onClick={()=>omitir(o,oculta)} title={oculta?"Volver a Por facturar":"No emitir factura"} style={{width:34,border:"none",borderLeft:"1px solid rgba(255,255,255,0.06)",background:"transparent",color:oculta?"#4ade80":"rgba(255,255,255,0.35)",fontSize:oculta?14:16,cursor:"pointer",fontFamily:"inherit",borderRadius:"0 11px 11px 0"}}>{oculta?"↺":"×"}</button>
-      </div>;};
-      const grupo=(titulo,lista,color)=><div style={{padding:"12px 14px",borderRadius:14,border:`1px solid ${color}33`,background:`${color}0a`,minWidth:0}}>
-        <p style={{fontSize:11.5,fontWeight:800,color,margin:"0 0 8px",textTransform:"uppercase",letterSpacing:"0.06em"}}>{titulo} · {lista.length}</p>
-        {lista.length===0?<p style={{margin:0,fontSize:12.5,color:"rgba(255,255,255,0.4)"}}>Nada pendiente.</p>
-        :<div style={{display:"grid",gridTemplateColumns:celu?"1fr":"repeat(auto-fill,minmax(190px,1fr))",gap:8}}>{(verTodoPorFacturar?lista:lista.slice(0,6)).map(o=>tarjeta(o,false))}</div>}
-        {lista.length>6&&!verTodoPorFacturar&&<button onClick={()=>setVerTodoPorFacturar(true)} style={{marginTop:8,background:"none",border:"none",color:"rgba(255,255,255,0.55)",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",padding:0}}>Ver las {lista.length}</button>}
-      </div>;
-      return <div style={{marginBottom:14}}>
-        <div style={{display:"grid",gridTemplateColumns:celu?"1fr":"1fr 1fr",gap:10}}>
-          {grupo("Por facturar · Monotributistas y consumidores finales",grupoMono,"#fbbf24")}
-          {grupo("Por facturar · Responsables inscriptos",grupoRI,"#8CC8F5")}
-        </div>
-        {ocultas.length>0&&<div style={{marginTop:8}}>
-          <button onClick={()=>setVerOmitidas(v=>!v)} style={{background:"none",border:"none",color:"rgba(255,255,255,0.45)",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",padding:0}}>{verOmitidas?"▲":"▼"} {ocultas.length} sin facturar (ocultas)</button>
-          {verOmitidas&&<div style={{display:"grid",gridTemplateColumns:celu?"1fr":"repeat(auto-fill,minmax(190px,1fr))",gap:8,marginTop:8}}>{ocultas.map(o=>tarjeta(o,true))}</div>}
-        </div>}
-      </div>;})()}
+    {(porFacturar.length>0||ocultas.length>0)&&<>
+      {sec("Por facturar",`${porFacturar.length} ${porFacturar.length===1?"operación entregada":"operaciones entregadas"}${porFacturar.length?` · USD ${arsF(totPF)}${blue>0?` · ${psEnt(totPF*blue)}`:""}`:""}`)}
+      {!celu&&porFacturar.length>0&&<div style={{display:"grid",gridTemplateColumns:PF,columnGap:18,padding:"12px 0 6px",...CAB}}><span>Operación</span><span>Cliente</span><span>Condición</span><span style={{textAlign:"right"}}>Importe</span><span style={{textAlign:"right"}} title="Al dólar de hoy">En pesos</span>{varios&&<span>Emite</span>}<span/><span/></div>}
+      {(verTodoPorFacturar?porFacturar:porFacturar.slice(0,8)).map(o=>filaPF(o,false))}
+      {(porFacturar.length>8||ocultas.length>0)&&<div style={{display:"flex",gap:"8px 18px",flexWrap:"wrap",padding:"12px 0 0"}}>
+        {porFacturar.length>8&&<button type="button" style={{...LNK,textDecoration:"none",fontSize:13,color:GOLD_LIGHT}} onClick={()=>setVerTodoPorFacturar(v=>!v)}>{verTodoPorFacturar?"Ver menos":`Ver las ${porFacturar.length}`}</button>}
+        {ocultas.length>0&&<button type="button" style={{...LNK,textDecoration:"none",fontSize:13,color:"rgba(255,255,255,0.45)"}} onClick={()=>setVerOmitidas(v=>!v)}>{verOmitidas?"Esconder":"Ver"} {ocultas.length===1?"la que no se factura":`las ${ocultas.length} que no se facturan`}</button>}
+      </div>}
+      {verOmitidas&&ocultas.map(o=>filaPF(o,true))}
+    </>}
 
-    {/* Filtros */}
-    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginBottom:10}}>
-      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar por cliente, CUIT, número u operación" style={{...inp,height:36,flex:"1 1 260px",fontSize:13}}/>
-      <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{[["todas","Todas"],["emitidas","Emitidas"],["anuladas","Anuladas"],["nc","Notas de crédito"],["errores","Errores"]].map(([k,l])=>tab(k,l))}</div>
-      <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>{[["","Total"],...[...new Set([mesAct,...meses])].sort().reverse().slice(0,6).map(m=>[m,mesTxt(m)])].map(([m,l])=><button key={m} onClick={()=>setMes(m)} style={{height:32,padding:"0 10px",borderRadius:8,border:"1px solid "+(mes===m?"rgba(140,200,245,0.5)":"rgba(255,255,255,0.08)"),background:mes===m?"rgba(140,200,245,0.12)":"transparent",color:mes===m?"#8CC8F5":"rgba(255,255,255,0.55)",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{l}</button>)}</div>
+    {/* Facturas */}
+    <div ref={listaRef} style={{scrollMarginTop:12}}/>
+    {sec("Facturas",`${periodoMay}: ${delMes.length} ${delMes.length===1?"factura":"facturas"} · $ ${arsF(totMes)}${ncMes.length?` neto de ${ncMes.length} ${ncMes.length===1?"nota":"notas"} de crédito`:""}`,
+      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar cliente, CUIT, número u operación" style={{height:34,width:celu?"100%":300,padding:"0 0 0 2px",border:"none",borderBottom:"1px solid rgba(255,255,255,0.18)",background:"none",color:"#fff",fontSize:13.5,fontFamily:"inherit",outline:"none",boxSizing:"border-box"}}/>)}
+    <div style={{display:"flex",gap:"12px 28px",flexWrap:"wrap",alignItems:"center",padding:"14px 0 6px"}}>
+      {varios&&<div style={{display:"flex",gap:"8px 14px",flexWrap:"wrap"}}>{fbtn(!fEm,"Todos los CUIT",()=>setFEm(0))}{emisores.map(e=>fbtn(fEm===e.id,e.nombre,()=>setFEm(e.id)))}</div>}
+      <div style={{display:"flex",gap:"8px 14px",flexWrap:"wrap"}}>{[["todas","Todas"],["emitidas","Emitidas"],["anuladas","Anuladas"],["nc","Notas de crédito"],["errores","Errores"]].map(([k,l])=>fbtn(filtro===k,l,()=>setFiltro(k),cnt(k)))}</div>
+      <div style={{display:"flex",gap:"8px 14px",flexWrap:"wrap",marginLeft:celu?0:"auto"}}>{[...[...new Set([mesAct,...meses])].sort().reverse().slice(0,6).map(m=>[m,mesTxt(m)]),["","Todo"]].map(([m,l])=>fbtn(mes===m,l,()=>setMes(m)))}</div>
     </div>
-
-    {/* Lista */}
     {lo?<p style={{color:"rgba(255,255,255,0.4)",textAlign:"center",padding:"2rem 0"}}>Cargando...</p>
     :lista.length===0?<p style={{color:"rgba(255,255,255,0.35)",textAlign:"center",padding:"3rem 0",fontSize:13}}>{rows.length===0?"Todavía no hay facturas.":"Nada con esos filtros."}</p>
-    :<div style={{border:"1px solid rgba(255,255,255,0.07)",borderRadius:14,overflow:"hidden",background:"rgba(255,255,255,0.02)"}}>
-      {!celu&&<div style={{display:"grid",gridTemplateColumns:COLS,gap:12,padding:"9px 16px",borderBottom:"1px solid rgba(255,255,255,0.08)",fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.4)",textTransform:"uppercase",letterSpacing:"0.06em"}}>
-        <span>Número</span><span>Fecha</span><span>Cliente</span><span>Operación</span><span style={{textAlign:"right"}}>Importe</span><span>Estado</span><span style={{textAlign:"right"}}>Acciones</span>
+    :<div>
+      {!celu&&<div style={{display:"grid",gridTemplateColumns:FF,columnGap:16,padding:"12px 0 6px",...CAB}}>
+        <span>Fecha</span><span>Número</span>{varios&&<span>Emisor</span>}<span>Cliente</span><span>Operación</span><span style={{textAlign:"right"}}>Importe</span><span>Estado</span><span/>
       </div>}
-      {lista.map((f,i)=>{const est=estadoDe(f);const fc=anulaDe[f.id];const cr=creditoDe(f);const nombreF=f.receptor_nombre||"Consumidor Final";const docF=f.doc_nro?`${f.doc_tipo===80?"CUIT":"DNI"} ${f.doc_nro}`:"";
+      {lista.map((f)=>{const est=estadoDe(f);const fc=anulaDe[f.id];const cr=creditoDe(f);const nombreF=f.receptor_nombre||"Consumidor Final";const docF=f.doc_nro?`${f.doc_tipo===80?"CUIT":"DNI"} ${f.doc_nro}`:"";
         const extra=est==="anulada"?`Anulada por ${anuladaPor[f.id].map(nroF).join(", ")}`:est==="parcial"?`NC por $ ${arsF(cr)} (${anuladaPor[f.id].map(nroF).join(", ")})`:est==="nc"&&fc?`Anula la factura ${nroF(fc)}`:f.error_detalle||"";
-        if(celu)return <div key={f.id} style={{padding:"12px 14px",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none",opacity:est==="anulada"?0.6:1}}>
+        const imp=<span style={{fontSize:celu?15:14,fontWeight:800,color:est==="anulada"?"rgba(255,255,255,0.4)":"#fff",textDecoration:est==="anulada"?"line-through":"none",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{esNC(f)?"−":""}$ {arsF(f.importe)}</span>;
+        const prueba=f.environment!=="produccion"&&<span style={{fontSize:9,fontWeight:800,padding:"1px 5px",borderRadius:4,background:"rgba(251,191,36,0.15)",color:"#fbbf24",marginLeft:6,fontFamily:"inherit"}}>PRUEBA</span>;
+        if(celu)return <div key={f.id} style={{padding:"12px 0",borderBottom:HL2}}>
           <div style={{display:"flex",justifyContent:"space-between",gap:10,alignItems:"flex-start"}}>
-            <div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#fff",margin:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{esNC(f)&&<span style={{color:"#c4b5fd",marginRight:6}}>NC</span>}{nombreF}</p><p style={{fontSize:12,color:"rgba(255,255,255,0.45)",margin:"3px 0 0"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:GOLD_LIGHT}}>{nroF(f)}</span> · {fechaF(f)}{f.operations?.operation_code&&<> · {f.operations.operation_code}</>}</p>{extra&&<p style={{fontSize:11.5,color:"rgba(255,255,255,0.5)",margin:"3px 0 0"}}>{extra}</p>}</div>
-            <span style={{fontSize:15,fontWeight:800,color:esNC(f)?"#c4b5fd":"#fff",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{esNC(f)?"−":""}$ {arsF(f.importe)}</span>
+            <div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#fff",margin:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{esNC(f)&&<span style={{color:"rgba(255,255,255,0.55)",marginRight:6}}>NC</span>}{nombreF}</p><p style={{fontSize:12,color:"rgba(255,255,255,0.45)",margin:"3px 0 0"}}><span style={{fontFamily:"'JetBrains Mono',monospace",color:"rgba(255,255,255,0.75)"}}>{nroF(f)}</span>{prueba} · {fechaF(f)}{f.operations?.operation_code&&<> · {f.operations.operation_code}</>}</p>{varios&&<p style={{margin:"4px 0 0"}}>{emChip(f.emisor_id)}</p>}{extra&&<p style={{fontSize:11.5,color:"rgba(255,255,255,0.5)",margin:"3px 0 0"}}>{extra}</p>}</div>
+            {imp}
           </div>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap",marginTop:8}}>{chip(est,extra)}{acciones(f)}</div>
         </div>;
-        return <div key={f.id} style={{display:"grid",gridTemplateColumns:COLS,gap:12,alignItems:"center",padding:"11px 16px",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none",opacity:est==="anulada"?0.6:1,background:esNC(f)?"rgba(167,139,250,0.04)":"transparent"}}>
-          <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12,fontWeight:700,color:esNC(f)?"#c4b5fd":GOLD_LIGHT,whiteSpace:"nowrap"}}>{esNC(f)?"NC ":""}{nroF(f)}{f.environment!=="produccion"&&<span style={{fontSize:9,fontWeight:800,padding:"1px 5px",borderRadius:4,background:"rgba(251,191,36,0.15)",color:"#fbbf24",marginLeft:6,fontFamily:"inherit"}}>PRUEBA</span>}</span>
-          <span style={{fontSize:12.5,color:"rgba(255,255,255,0.65)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{fechaF(f)}</span>
-          <div style={{minWidth:0}}><p style={{fontSize:13.5,fontWeight:700,color:"#fff",margin:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nombreF}</p><p style={{fontSize:11.5,color:"rgba(255,255,255,0.45)",margin:"2px 0 0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{[docF,extra].filter(Boolean).join(" · ")||" "}</p></div>
-          <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12,color:"rgba(255,255,255,0.7)",whiteSpace:"nowrap"}}>{f.operations?.operation_code||"—"}</span>
-          <span style={{fontSize:14,fontWeight:800,color:esNC(f)?"#c4b5fd":"#fff",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{esNC(f)?"−":""}$ {arsF(f.importe)}</span>
+        return <div key={f.id} style={{display:"grid",gridTemplateColumns:FF,columnGap:16,alignItems:"center",padding:"12px 0",borderBottom:HL2}}>
+          <span style={{fontSize:13.5,color:"rgba(255,255,255,0.75)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{fechaF(f).slice(0,5)}</span>
+          <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,color:"rgba(255,255,255,0.85)",whiteSpace:"nowrap"}}>{esNC(f)?"NC ":"C "}{nroF(f)}{prueba}</span>
+          {varios&&emChip(f.emisor_id)}
+          <div style={{minWidth:0}}><p style={{fontSize:14,color:"#fff",margin:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nombreF}</p>{(docF||extra)&&<p style={{fontSize:11.5,color:"rgba(255,255,255,0.4)",margin:"2px 0 0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{[docF,extra].filter(Boolean).join(" · ")}</p>}</div>
+          <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,color:"rgba(255,255,255,0.48)",whiteSpace:"nowrap"}}>{f.operations?.operation_code||"—"}</span>
+          {imp}
           <span>{chip(est,extra)}</span>
-          {acciones(f)||vacio}
+          {acciones(f)||<span/>}
         </div>;})}
     </div>}
 
@@ -16142,12 +16250,13 @@ function FacturasPanel({token}){
     {modal&&<div onClick={cerrar} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:celu?"stretch":"flex-start",justifyContent:"center",padding:celu?0:"34px 16px",overflowY:"auto"}}>
       <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:celu?"none":1900,minHeight:celu?"100%":undefined,boxSizing:"border-box",background:"linear-gradient(180deg,#142038,#0F1A2D)",border:celu?"none":"1px solid rgba(255,255,255,0.1)",borderRadius:celu?0:18,padding:celu?"18px 16px 24px":"22px 28px 26px",margin:celu?0:"auto"}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <h3 style={{fontSize:18,fontWeight:800,color:"#fff",margin:0}}>Nueva factura C</h3>
+          <h3 style={{fontSize:18,fontWeight:800,color:"#fff",margin:0}}>Nueva factura C{varios?<span style={{fontWeight:600,color:"rgba(255,255,255,0.5)"}}> · {nomEm(emModal)}</span>:null}</h3>
           <button onClick={cerrar} aria-label="Cerrar" style={{width:36,height:36,borderRadius:"50%",border:"1px solid rgba(255,255,255,0.12)",background:"transparent",color:"rgba(255,255,255,0.7)",fontSize:18,cursor:"pointer"}}>×</button>
         </div>
         {/* A dos columnas en compu (03/11/2026): operación y receptor a la izquierda, qué se factura a la derecha. */}
         <div style={{display:"grid",gridTemplateColumns:celu?"minmax(0,1fr)":"minmax(300px,380px) minmax(0,1fr)",gap:celu?0:32,alignItems:"start"}}>
         <div style={{minWidth:0}}>
+        {varios&&<><label style={lb}>Emite</label>{seg(emisores.map(e=>[e.id,e.nombre+(e.listo?"":" · sin certificado")]),emModal,v=>{setEmisorId(v);setTocado(false);})}</>}
         {paso(1,"Operación (opcional)")}
         <div style={{display:"flex",gap:8}}>
           <input value={opCode} onChange={e=>setOpCode(e.target.value)} placeholder="AC-0123" style={{...inp,flex:1,fontFamily:"'JetBrains Mono',monospace"}} onKeyDown={e=>e.key==="Enter"&&traerOp()}/>

@@ -36,7 +36,8 @@ export default async function FacturaPublica({ params }) {
     headers: { apikey: SB_SERVICE, Authorization: `Bearer ${SB_SERVICE}` }, cache: "no-store",
   }).then((x) => x.json()).catch(() => null);
   const inv = Array.isArray(r) && r[0];
-  const cfg = await arcaConfig();
+  // Los datos del emisor son los del CUIT que emitió este comprobante.
+  const cfg = await arcaConfig(inv?.emisor_id || 1);
 
   if (!inv || inv.status !== "emitida") {
     return <div style={{ minHeight: "100vh", background: NAVY, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "system-ui,sans-serif" }}>
@@ -44,7 +45,7 @@ export default async function FacturaPublica({ params }) {
     </div>;
   }
 
-  const qr = await QRCode.toDataURL(qrUrl(inv, cfg?.cuit || process.env.ARCA_CUIT || "0"), { margin: 0, width: 220 });
+  const qr = await QRCode.toDataURL(qrUrl(inv, String(cfg?.cuit || process.env.ARCA_CUIT || "0").replace(/\D/g, "")), { margin: 0, width: 220 });
   const esNC = Number(inv.tipo_cbte || 11) === 13;
   // Factura que anula (si es nota de crédito): por anula_id o, si la columna no existe, por el número en el detalle.
   let anula = null;
