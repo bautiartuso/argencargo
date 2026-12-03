@@ -2098,6 +2098,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     </div>}
     {lo?<p style={{color:"rgba(255,255,255,0.4)",textAlign:"center",padding:"2rem 0"}}>Cargando...</p>:<>
 
+    {isAereo&&!isGI&&<AvisoFobAereo fob={items.reduce((s,it)=>s+Number(it.unit_price_usd||0)*Number(it.quantity||1),0)} style={{marginBottom:14}}/>}
+
     {tab==="general"&&<>
       {/* GI: Asignación de socio + comisión por op (override del cliente) — visible apenas entra al detalle */}
       {op.service_type==="gestion_integral"&&<GiAssignmentCard op={op} setOp={setOp} opClient={opClient} token={token} flash={flash}/>}
@@ -11552,6 +11554,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           <span style={{fontSize:13,fontWeight:700,color:"#fff"}}>TOTAL DECLARADO</span>
           <span style={{fontSize:16,fontWeight:700,color:IC}}>USD {totalDeclaredUSD.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
         </div>
+        <AvisoFobAereo fob={totalDeclaredUSD} de="La factura suma" style={{marginTop:10}}/>
         {needsCompression&&<div style={{padding:"10px 14px",background:"rgba(251,146,60,0.08)",border:"1px solid rgba(251,146,60,0.3)",borderRadius:8,marginTop:10}}>
           <p style={{fontSize:12,color:"#fb923c",margin:0,fontWeight:600}}>⚠ Esta factura tiene <strong>{totalInvoiceItems} items</strong> y el límite RG 5608 es <strong>{MAX_INVOICE_ITEMS}</strong>. Comprimí los items de cada op (botones naranjas abajo) para llegar al límite.</p>
         </div>}
@@ -11589,7 +11592,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
       </div>}
       {flight.status==="preparando"&&<div style={{marginTop:16,padding:"16px 18px",borderRadius:14,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:12,background:flight.invoice_presented_at?"linear-gradient(135deg,rgba(34,197,94,0.12),rgba(34,197,94,0.03))":"linear-gradient(135deg,rgba(184,149,106,0.14),rgba(184,149,106,0.03))",border:`1px solid ${flight.invoice_presented_at?"rgba(34,197,94,0.4)":"rgba(232,201,155,0.4)"}`}}>
         {flight.invoice_presented_at?<div style={{display:"flex",alignItems:"center",gap:12}}><span style={{width:38,height:38,borderRadius:11,display:"inline-flex",alignItems:"center",justifyContent:"center",background:"rgba(34,197,94,0.18)",border:"1px solid rgba(34,197,94,0.45)",fontSize:18}}>✓</span><div><p style={{fontSize:14,fontWeight:800,color:"#4ade80",margin:0}}>Factura presentada · {formatDate(flight.invoice_presented_at)}</p><p style={{fontSize:12,color:"rgba(255,255,255,0.55)",margin:"2px 0 0"}}>El agente ya puede despacharla</p></div></div>:<div style={{display:"flex",alignItems:"center",gap:12}}><span style={{width:38,height:38,borderRadius:11,display:"inline-flex",alignItems:"center",justifyContent:"center",background:"rgba(184,149,106,0.18)",border:"1px solid rgba(232,201,155,0.45)",fontSize:18}}>📄</span><div><p style={{fontSize:14,fontWeight:800,color:"#E8C99B",margin:0}}>Factura sin presentar</p><p style={{fontSize:12,color:"rgba(255,255,255,0.55)",margin:"2px 0 0"}}>El agente no puede despachar hasta que la presentes</p></div></div>}
-        {flight.invoice_presented_at?<Btn small variant="secondary" onClick={()=>updateFlight({invoice_presented_at:null})}>Reabrir factura</Btn>:<Btn variant="gold" disabled={presentando} onClick={async()=>{if(items.length===0){onFlash("Agregá items primero");return;}if(!((dest.dest_address||"").trim()||flight.dest_address||flight.destination_address)){onFlash("Completá la dirección");return;}if(items.some(it=>!it.hs_code||!it.description||!Number(it.unit_price_declared_usd))){onFlash("Completá HS code, descripción y valor en todos los items");return;}setPresentando(true);try{await saveAllItems();{const d={};Object.keys(dest).forEach(k=>{if((flight[k]||"")!==dest[k])d[k]=dest[k];});if(d.dest_address!==undefined)d.destination_address=d.dest_address;if(Object.keys(d).length)await updateFlightSilent(d);}await updateFlight({invoice_presented_at:new Date().toISOString()});await Promise.all(flightOps.map(fo=>dq("operations",{method:"PATCH",token,filters:`?id=eq.${fo.operation_id}&status=eq.en_deposito_origen`,body:{status:"en_preparacion"}})));await fijarItemsFactura();}finally{setPresentando(false);}dq("notifications",{method:"POST",token,body:{user_id:flight.agent_id,portal:"agente",title:`Factura lista para vuelo ${flight.flight_code}`,body:"Ya podés despachar",link:"?tab=active_flights"}}).catch(e=>console.error("notif error",e));fetch("/api/push/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:flight.agent_id,title:`Factura lista para vuelo ${flight.flight_code}`,body:"Ya podés despachar",url:"/agente?tab=active_flights"})}).catch(()=>{});onFlash("Factura presentada · agente notificado");}}>{presentando?"Presentando…":"📤 Guardar y presentar factura"}</Btn>}
+        {flight.invoice_presented_at?<Btn small variant="secondary" onClick={()=>updateFlight({invoice_presented_at:null})}>Reabrir factura</Btn>:<Btn variant="gold" disabled={presentando} onClick={async()=>{if(items.length===0){onFlash("Agregá items primero");return;}if(!((dest.dest_address||"").trim()||flight.dest_address||flight.destination_address)){onFlash("Completá la dirección");return;}if(items.some(it=>!it.hs_code||!it.description||!Number(it.unit_price_declared_usd))){onFlash("Completá HS code, descripción y valor en todos los items");return;}if(totalDeclaredUSD>FOB_AEREO_TOPE&&!await confirmDialog(`La factura suma USD ${fobUsdTxt(totalDeclaredUSD)} y supera los USD ${FOB_AEREO_TOPE.toLocaleString("es-AR")}.\n\n¿Presentarla igual?`,{danger:true,confirmText:"Presentar igual"}))return;setPresentando(true);try{await saveAllItems();{const d={};Object.keys(dest).forEach(k=>{if((flight[k]||"")!==dest[k])d[k]=dest[k];});if(d.dest_address!==undefined)d.destination_address=d.dest_address;if(Object.keys(d).length)await updateFlightSilent(d);}await updateFlight({invoice_presented_at:new Date().toISOString()});await Promise.all(flightOps.map(fo=>dq("operations",{method:"PATCH",token,filters:`?id=eq.${fo.operation_id}&status=eq.en_deposito_origen`,body:{status:"en_preparacion"}})));await fijarItemsFactura();}finally{setPresentando(false);}dq("notifications",{method:"POST",token,body:{user_id:flight.agent_id,portal:"agente",title:`Factura lista para vuelo ${flight.flight_code}`,body:"Ya podés despachar",link:"?tab=active_flights"}}).catch(e=>console.error("notif error",e));fetch("/api/push/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:flight.agent_id,title:`Factura lista para vuelo ${flight.flight_code}`,body:"Ya podés despachar",url:"/agente?tab=active_flights"})}).catch(()=>{});onFlash("Factura presentada · agente notificado");}}>{presentando?"Presentando…":"📤 Guardar y presentar factura"}</Btn>}
       </div>}
     </FeCard>
     {/* Impuestos del vuelo. Se paga un monto unico en pesos al despachante y hay que repartirlo
@@ -12161,6 +12164,11 @@ function AgentesTab({signups,ST,lo,token,approve,reject,ccDe,saldoDe,volDe}){
   </div>;
 }
 
+// Aviso de FOB alto en el aéreo (02/12/2026): arriba de USD 2.999 la operación o la factura del vuelo
+// se marca en rojo.
+const FOB_AEREO_TOPE=2999;
+const fobUsdTxt=(n)=>Number(n||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const AvisoFobAereo=({fob,de="FOB",style})=>Number(fob)>FOB_AEREO_TOPE?<div style={{display:"flex",alignItems:"center",gap:10,padding:"11px 14px",borderRadius:10,background:"rgba(248,113,113,0.12)",border:"1.5px solid rgba(248,113,113,0.45)",...style}}><span style={{fontSize:16}}>⛔</span><span style={{fontSize:13,fontWeight:800,color:"#fca5a5"}}>{de} USD {fobUsdTxt(fob)} · supera los USD {FOB_AEREO_TOPE.toLocaleString("es-AR")}</span></div>:null;
 // Día y hora de Argentina, corto: "02/12 14:35".
 const fechaHoraAR=(d)=>{if(!d)return"";const x=new Date(d);if(isNaN(x))return"";const z={timeZone:"America/Argentina/Buenos_Aires"};return `${x.toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit",...z})} ${x.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit",hour12:false,...z})}`;};
 
@@ -13561,7 +13569,8 @@ function AgentsPanel({token}){
                     const clasificarFaltantes=async(e)=>{e.stopPropagation();if(!sinNcm.length&&!sinTasas.length)return;setPdfBusy(o.id);let ok=0;
                       for(const it of [...sinNcm,...sinTasas]){if(!it.description)continue;try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({description:it.description})});const d=await r.json();if(d?.ncm_code){const _n=(v,fb)=>v!=null&&v!==""?Number(v):fb;await dq("operation_items",{method:"PATCH",token,filters:`?id=eq.${it.id}`,body:{ncm_code:ncmOk(it.ncm_code)?it.ncm_code:d.ncm_code,import_duty_rate:_n(d.import_duty_rate,0),statistics_rate:_n(d.statistics_rate,0),iva_rate:_n(d.iva_rate,21),...(d.intervention?{intervention:d.intervention}:{})}});ok++;}}catch(err){console.error("clasificar",err);}}
                       setPdfBusy(null);toast(`${ok} producto${ok!==1?"s":""} clasificado${ok!==1?"s":""}`,"success");load();};
-                    const todoOk=!sinNcm.length&&!sinTasas.length&&!conInterv.length&&!antid.length&&!sinPrecio.length&&!sinMedidas.length&&!sinPres;
+                    const fobAlto=totalFob>FOB_AEREO_TOPE;
+                    const todoOk=!sinNcm.length&&!sinTasas.length&&!conInterv.length&&!antid.length&&!sinPrecio.length&&!sinMedidas.length&&!sinPres&&!fobAlto;
                     return <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",marginBottom:14,padding:"10px 12px",borderRadius:12,background:todoOk?"rgba(34,197,94,0.05)":"rgba(0,0,0,0.2)",border:`1px solid ${todoOk?"rgba(34,197,94,0.25)":"rgba(255,255,255,0.08)"}`}}>
                       <span style={{fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:".08em",marginRight:4}}>Antes del vuelo</span>
                       {itemsOfOp.length===0?chip(false,"Sin productos cargados","rojo"):<>
@@ -13570,6 +13579,7 @@ function AgentsPanel({token}){
                         {chip(!conInterv.length,conInterv.length?`Intervención: ${tiposInterv.join(" · ")} (${conInterv.length})`:"Sin intervenciones","rojo")}
                         {antid.length>0&&chip(false,`Antidumping en ${antid.length} producto${antid.length!==1?"s":""}`,"rojo")}
                         {sinPrecio.length>0&&chip(false,`${sinPrecio.length} sin precio`)}
+                        {fobAlto&&chip(false,`FOB USD ${fobUsdTxt(totalFob)} · supera 2.999`,"rojo")}
                       </>}
                       {pkgsOfOp.length>0&&sinMedidas.length>0&&chip(false,`${sinMedidas.length} bulto${sinMedidas.length!==1?"s":""} sin peso o medidas`)}
                       {chip(!sinPres,sinPres?"Sin presupuesto":"Presupuesto cargado")}
