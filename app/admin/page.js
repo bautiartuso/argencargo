@@ -16377,6 +16377,48 @@ function gananciaMaritimaAgua({ships,pkgs,items,tariffs,ovByCli}){
   });
   return {importe,costo,ganancia:importe-costo,cargas:ships.length,contenedores:Object.keys(porCont).length};
 }
+// Ganancia estimada de impuestos de los vuelos en viaje (03/12/2026). Misma cuenta que "Ganancia de
+// impuestos" del vuelo: solo aéreo A sin RI; se cobra el impuesto del presupuesto y se paga sobre lo
+// declarado en la factura del vuelo + flete real por kilo + 1 % de seguro. Si el vuelo ya tiene el
+// impuesto pagado y repartido, se usa lo pagado de verdad.
+async function gananciaImpuestosAereoEnViaje({token,fo,fIds}){
+  const filas=(Array.isArray(fo)?fo:[]).filter(x=>x.operations&&x.operation_id&&x.operations.channel==="aereo_blanco"&&x.operations.clients?.tax_condition!=="responsable_inscripto");
+  const opIds=[...new Set(filas.map(x=>x.operation_id))];
+  if(!opIds.length)return {gan:0,cobrado:0,pagar:0,ops:0,sinFactura:0,reales:0};
+  const [inv,pk,cfg]=await Promise.all([
+    dq("flight_invoice_items",{token,filters:`?flight_id=in.(${fIds.join(",")})&select=operation_id,quantity,unit_price_declared_usd,hs_code&limit=5000`}),
+    dq("operation_packages",{token,filters:`?operation_id=in.(${opIds.join(",")})&select=operation_id,gross_weight_kg,quantity&limit=5000`}),
+    dq("calc_config",{token,filters:"?key=eq.cert_flete_aereo_real&select=value"}),
+  ]);
+  const certReal=Number(Array.isArray(cfg)&&cfg[0]?.value)>0?Number(cfg[0].value):2.5;
+  const num=(v)=>Number(String(v??"").replace(",","."))||0;
+  const items=(Array.isArray(inv)?inv:[]).filter(i=>opIds.includes(i.operation_id));
+  // Alícuotas: primero todas las posiciones exactas en una consulta; las que falten, por prefijo.
+  const conPuntos=(c)=>[c.slice(0,4),c.slice(4,6),c.slice(6,8)].filter(Boolean).join(".");
+  const codes=[...new Set(items.map(i=>String(i.hs_code||"").replace(/\D/g,"")).filter(c=>c.length>=4))];
+  const alic={};const mayor=(r)=>Array.isArray(r)&&r.length?r.reduce((m,x)=>Number(x.die||0)>Number(m.die||0)?x:m,r[0]):null;
+  if(codes.length){
+    const ex=await dq("ncm_database",{token,filters:`?ncm_code=in.(${codes.map(c=>`"${conPuntos(c)}"`).join(",")})&select=ncm_code,die,te,iva&limit=2000`}).catch(()=>[]);
+    codes.forEach(c=>{const h=mayor((Array.isArray(ex)?ex:[]).filter(x=>x.ncm_code===conPuntos(c)));if(h)alic[c]=h;});
+    await Promise.all(codes.filter(c=>!alic[c]).map(async(c)=>{const con=conPuntos(c);
+      for(const f of [`ncm_code=like.${con.slice(0,7)}*`,`ncm_code=like.${c.slice(0,4)}*`]){const h=mayor(await dq("ncm_database",{token,filters:`?${f}&select=ncm_code,die,te,iva&limit=10`}).catch(()=>[]));if(h){alic[c]=h;break;}}}));
+  }
+  let cobrado=0,pagar=0,ops=0,sinFactura=0,reales=0;
+  opIds.forEach(id=>{
+    const o=filas.find(x=>x.operation_id===id).operations;const cob=Number(o.budget_taxes||0);
+    const real=filas.filter(x=>x.operation_id===id).reduce((a,x)=>a+Number(x.tax_share_usd||0),0);
+    if(real>0){ops++;reales++;cobrado+=cob;pagar+=real;return;}
+    const suyos=items.filter(i=>i.operation_id===id);
+    const fobOp=suyos.reduce((a,i)=>a+num(i.quantity)*num(i.unit_price_declared_usd),0);
+    if(!(fobOp>0)){sinFactura++;return;}
+    const kgOp=(Array.isArray(pk)?pk:[]).filter(p=>p.operation_id===id).reduce((a,p)=>a+Number(p.gross_weight_kg||0)*Number(p.quantity||1),0);
+    const cifOp=(fobOp+kgOp*certReal)*1.01;let t=0;
+    suyos.forEach(i=>{const h=alic[String(i.hs_code||"").replace(/\D/g,"")];const a=h?{die:Number(h.die||0),te:Number(h.te||0),iva:Number(h.iva??21)}:{die:35,te:3,iva:21};
+      const cif=cifOp*(num(i.quantity)*num(i.unit_price_declared_usd))/fobOp;const die=cif*a.die/100,te=cif*a.te/100;t+=die+te+(cif+die+te)*a.iva/100;});
+    ops++;cobrado+=cob;pagar+=t;
+  });
+  return {gan:cobrado-pagar,cobrado,pagar,ops,sinFactura,reales};
+}
 function ProyeccionTransito({token,usd}){
   const [d,setD]=useState(null);
   useEffect(()=>{(async()=>{try{
@@ -16386,7 +16428,7 @@ function ProyeccionTransito({token,usd}){
     ]);
     const fIds=(Array.isArray(fl)?fl:[]).map(x=>x.id);const cIds=(Array.isArray(ct)?ct:[]).map(x=>x.id);
     const [fo,sh,tf]=await Promise.all([
-      fIds.length?dq("flight_operations",{token,filters:`?flight_id=in.(${fIds.join(",")})&select=operation_id,operations(budget_total,budget_taxes,channel,ri_argencargo_collects_taxes,is_collected,clients(tax_condition))`}):[],
+      fIds.length?dq("flight_operations",{token,filters:`?flight_id=in.(${fIds.join(",")})&select=operation_id,flight_id,tax_share_usd,operations(budget_total,budget_taxes,channel,ri_argencargo_collects_taxes,is_collected,clients(tax_condition))`}):[],
       cIds.length?dq("maritime_shipments",{token,filters:`?container_id=in.(${cIds.join(",")})&operation_id=is.null&select=id,client_id,container_id,revenue_manual,cost_estimado`}):[],
       dq("tariffs",{token,filters:"?service_key=eq.maritimo_b&select=id,type,min_qty,max_qty,rate"}),
     ]);
@@ -16404,14 +16446,15 @@ function ProyeccionTransito({token,usd}){
     ]):[[],[],[]];
     const ovByCli={};(Array.isArray(ov)?ov:[]).forEach(r=>{(ovByCli[r.client_id]=ovByCli[r.client_id]||[]).push(r);});
     const mar=gananciaMaritimaAgua({ships,pkgs:Array.isArray(pk)?pk:[],items:Array.isArray(it)?it:[],tariffs:Array.isArray(tf)?tf:[],ovByCli});
-    setD({aereo:{pend:aTotal-aCob,ops:aOps,vuelos:fIds.length,sinPres},mar});
+    const imp=await gananciaImpuestosAereoEnViaje({token,fo,fIds}).catch(e=>{console.error("ganancia impuestos aéreo",e);return null;});
+    setD({aereo:{pend:aTotal-aCob,ops:aOps,vuelos:fIds.length,sinPres},imp,mar});
   }catch(e){console.error("proyección",e);setD({error:true});}})();},[token]);
   const fila=(icono,l,sub,v,c,i)=><div className="fin-row" style={{display:"flex",alignItems:"center",gap:10,padding:"9px 8px",margin:"0 -8px",borderRadius:10,borderTop:i?"1px solid rgba(255,255,255,0.05)":"none"}}>
     <span style={{width:28,textAlign:"center",fontSize:15,flexShrink:0}}>{icono}</span>
     <span style={{flex:1,minWidth:0}}><span style={{display:"block",fontSize:13,fontWeight:700,color:"#fff",lineHeight:1.3}}>{l}</span><span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.45)"}}>{sub}</span></span>
     <span style={{fontSize:13.5,fontWeight:800,color:c,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{v}</span>
   </div>;
-  const total=d&&!d.error?d.aereo.pend+d.mar.ganancia:0;
+  const total=d&&!d.error?d.aereo.pend+(d.imp?.gan||0)+d.mar.ganancia:0;
   // Mismo panel de vidrio que el resto del dashboard (26/10/2026).
   return <section className="fin-glass fin-in" style={{animationDelay:"280ms",flex:1,display:"flex",flexDirection:"column"}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,marginBottom:14,position:"relative"}}>
@@ -16420,6 +16463,7 @@ function ProyeccionTransito({token,usd}){
     </div>
     {!d?<p style={{fontSize:12,color:"rgba(255,255,255,0.4)",margin:"8px 0 0"}}>Calculando…</p>:d.error?<p style={{fontSize:12,color:"#fbbf24",margin:"8px 0 0"}}>No se pudo calcular</p>:<>
       {fila("✈️","Aéreo por cobrar",`${d.aereo.ops} op${d.aereo.ops!==1?"s":""} en ${d.aereo.vuelos} vuelo${d.aereo.vuelos!==1?"s":""} · sin impuestos${d.aereo.sinPres?` · ${d.aereo.sinPres} sin presupuesto`:""}`,`+${usd(d.aereo.pend)}`,"#93c5fd",0)}
+      {d.imp&&d.imp.ops>0&&fila("🧾","Aéreo ganancia de impuestos",`${d.imp.ops} op${d.imp.ops!==1?"s":""} sin RI · cobra ${usd(d.imp.cobrado)} − paga ${usd(d.imp.pagar)}${d.imp.sinFactura?` · ${d.imp.sinFactura} sin factura`:""}`,`${d.imp.gan>=0?"+":"−"}${usd(Math.abs(d.imp.gan))}`,d.imp.gan>=0?"#4ade80":"#d98080",1)}
       {fila("🚢","Marítimo ganancia en el agua",`${d.mar.cargas} carga${d.mar.cargas!==1?"s":""} en ${d.mar.contenedores} contenedor${d.mar.contenedores!==1?"es":""} · cobra ${usd(d.mar.importe)} − costo ${usd(d.mar.costo)}`,`${d.mar.ganancia>=0?"+":"−"}${usd(Math.abs(d.mar.ganancia))}`,d.mar.ganancia>=0?"#4ade80":"#d98080",1)}
     </>}
   </section>;
