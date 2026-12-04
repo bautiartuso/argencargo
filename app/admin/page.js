@@ -16152,7 +16152,6 @@ function FacturasPanel({token}){
     {!esNC(f)&&est!=="anulada"&&al("Emitir nota de crédito contra esta factura",()=>abrirNc(f),"Nota de crédito","#ff8a80")}
   </div>;};
   // Anchos fijos (cada fila es su propia grilla: con "auto" cada una se ensanchaba distinto y no alineaban).
-  const PF=varios?"96px minmax(150px,1fr) 170px 130px 130px 170px 104px 26px":"96px minmax(150px,1fr) 170px 130px 130px 104px 26px";
   const FF=varios?"62px 158px 150px minmax(150px,1fr) 84px 138px 124px 266px":"62px 158px minmax(150px,1fr) 84px 138px 124px 266px";
   const filaPF=(o,oculta)=>{const c=o.clients||{};const nom=`${c.first_name||""} ${c.last_name||""}`.trim()||"—";const usd=Number(o.budget_total||0);
     const emite=varios&&!oculta?<span style={{position:"relative",minWidth:0}}>
@@ -16170,24 +16169,37 @@ function FacturasPanel({token}){
       <p style={{margin:"2px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{condTxt(o)}{blue>0?` · ${psEnt(usd*blue)}`:""}</p>
       <div style={{display:"flex",alignItems:"center",gap:14,marginTop:10}}>{emite}<span style={{flex:1}}/>{facturar}{equis}</div>
     </div>;
-    return <div key={o.id} style={{display:"grid",gridTemplateColumns:PF,alignItems:"center",columnGap:18,padding:"12px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
+    return <div key={o.id} style={{display:"grid",gridTemplateColumns:"84px minmax(0,1fr) auto auto 26px",alignItems:"center",columnGap:14,padding:"10px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
       {cod}
-      <span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>
-      <span style={{fontSize:13.5,color:"rgba(255,255,255,0.48)",whiteSpace:"nowrap"}}>{condTxt(o)}</span>
-      <span style={{fontSize:14,color:"#fff",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>USD {arsF(usd)}</span>
-      <span style={{fontSize:14,color:"rgba(255,255,255,0.48)",textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{blue>0?psEnt(usd*blue):"—"}</span>
-      {varios&&(emite||<span/>)}
+      <span style={{minWidth:0}}>
+        <span style={{display:"flex",alignItems:"baseline",gap:8,minWidth:0}}><span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>{esRI(o)&&<span title="Responsable inscripto" style={{fontSize:11,fontWeight:800,color:"#60a5fa",flexShrink:0}}>RI</span>}</span>
+        {emite&&<span style={{display:"block",marginTop:3}}>{emite}</span>}
+      </span>
+      <span style={{textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>
+        <span style={{display:"block",fontSize:14,color:"#fff"}}>USD {arsF(usd)}</span>
+        {blue>0&&<span title="Al dólar de hoy" style={{display:"block",marginTop:1,fontSize:12,color:"rgba(255,255,255,0.42)"}}>{psEnt(usd*blue)}</span>}
+      </span>
       {facturar||<span/>}
       {equis}
     </div>;};
+  // Por facturar en dos columnas (04/12/2026): a la izquierda los que llevan CUIT (monotributistas y
+  // responsables inscriptos), a la derecha los consumidores finales.
+  const esCF=o=>!esRI(o)&&o.clients?.tax_condition!=="monotributista";
+  const dosCols=(lista,oculta)=>{const grupos=[[lista.some(o=>esRI(o))?"Monotributistas y RI":"Monotributistas",lista.filter(o=>!esCF(o))],["Consumidores finales",lista.filter(esCF)]].filter(([,g])=>!celu||g.length>0);
+    return <div style={{display:"grid",gridTemplateColumns:celu?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",columnGap:44,alignItems:"start"}}>
+      {grupos.map(([t,g])=><div key={t} style={{minWidth:0}}>
+        <div style={{display:"flex",alignItems:"baseline",gap:10,padding:"14px 0 8px",borderBottom:HL2}}><span style={CAB}>{t}</span><span style={{fontSize:12.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{g.length}{g.length?` · USD ${arsF(g.reduce((a,o)=>a+Number(o.budget_total||0),0))}`:""}</span></div>
+        {g.length===0?<p style={{margin:0,padding:"14px 0",fontSize:13,color:"rgba(255,255,255,0.35)"}}>Nada por facturar</p>:(oculta||verTodoPorFacturar?g:g.slice(0,8)).map(o=>filaPF(o,oculta))}
+      </div>)}
+    </div>;};
+  const masDe8=[porFacturar.filter(o=>!esCF(o)),porFacturar.filter(esCF)].some(g=>g.length>8);
+  const btnNueva=<button type="button" onClick={()=>{setModal(true);setErr("");}} style={{height:36,padding:"0 18px",borderRadius:999,border:"none",background:GOLD_LIGHT,color:"#0A1628",fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>＋ Nueva factura</button>;
+  const hayPF=porFacturar.length>0||ocultas.length>0;
   const totPF=porFacturar.reduce((a,o)=>a+Number(o.budget_total||0),0);
   const periodoMay=periodoTxt.charAt(0).toUpperCase()+periodoTxt.slice(1);
 
   return <div>
-    <div style={{display:"flex",alignItems:"center",gap:"10px 16px",flexWrap:"wrap",paddingBottom:18}}>
-      <p style={{margin:0,flex:"1 1 220px",fontSize:13.5,color:"rgba(255,255,255,0.55)",fontVariantNumeric:"tabular-nums"}}>{varios&&mono?<>Entre los {emisores.length} CUIT te quedan <b style={{color:"#fff",fontSize:16,fontWeight:800}}>{psEnt(quedaTotal)}</b></>:null}</p>
-      <button type="button" onClick={()=>{setModal(true);setErr("");}} style={{height:44,padding:"0 22px",borderRadius:999,border:"none",background:GOLD_LIGHT,color:"#0A1628",fontSize:14,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",width:celu?"100%":"auto"}}>＋ Nueva factura</button>
-    </div>
+    {varios&&mono&&<p style={{margin:"0 0 14px",fontSize:13.5,color:"rgba(255,255,255,0.55)",fontVariantNumeric:"tabular-nums"}}>Entre los {emisores.length} CUIT te quedan <b style={{color:"#fff",fontSize:16,fontWeight:800}}>{psEnt(quedaTotal)}</b></p>}
     {!configured&&!lo&&<p style={{margin:"0 0 14px",fontSize:13,fontWeight:700,color:"#fbbf24"}}>ARCA sin conectar: el CUIT principal no tiene el certificado cargado en Vercel.</p>}
 
     {/* Cupo anual de cada CUIT */}
@@ -16202,21 +16214,20 @@ function FacturasPanel({token}){
     </div>}
 
     {/* Por facturar */}
-    {(porFacturar.length>0||ocultas.length>0)&&<>
-      {sec("Por facturar",`${porFacturar.length} ${porFacturar.length===1?"operación entregada":"operaciones entregadas"}${porFacturar.length?` · USD ${arsF(totPF)}${blue>0?` · ${psEnt(totPF*blue)}`:""}`:""}`)}
-      {!celu&&porFacturar.length>0&&<div style={{display:"grid",gridTemplateColumns:PF,columnGap:18,padding:"12px 0 6px",...CAB}}><span>Operación</span><span>Cliente</span><span>Condición</span><span style={{textAlign:"right"}}>Importe</span><span style={{textAlign:"right"}} title="Al dólar de hoy">En pesos</span>{varios&&<span>Emite</span>}<span/><span/></div>}
-      {(verTodoPorFacturar?porFacturar:porFacturar.slice(0,8)).map(o=>filaPF(o,false))}
-      {(porFacturar.length>8||ocultas.length>0)&&<div style={{display:"flex",gap:"8px 18px",flexWrap:"wrap",padding:"12px 0 0"}}>
-        {porFacturar.length>8&&<button type="button" style={{...LNK,textDecoration:"none",fontSize:13,color:GOLD_LIGHT}} onClick={()=>setVerTodoPorFacturar(v=>!v)}>{verTodoPorFacturar?"Ver menos":`Ver las ${porFacturar.length}`}</button>}
+    {hayPF&&<>
+      {sec("Por facturar",`${porFacturar.length} ${porFacturar.length===1?"operación entregada":"operaciones entregadas"}${porFacturar.length?` · USD ${arsF(totPF)}${blue>0?` · ${psEnt(totPF*blue)}`:""}`:""}`,btnNueva)}
+      {porFacturar.length>0&&dosCols(porFacturar,false)}
+      {(masDe8||ocultas.length>0)&&<div style={{display:"flex",gap:"8px 18px",flexWrap:"wrap",padding:"12px 0 0"}}>
+        {masDe8&&<button type="button" style={{...LNK,textDecoration:"none",fontSize:13,color:GOLD_LIGHT}} onClick={()=>setVerTodoPorFacturar(v=>!v)}>{verTodoPorFacturar?"Ver menos":`Ver las ${porFacturar.length}`}</button>}
         {ocultas.length>0&&<button type="button" style={{...LNK,textDecoration:"none",fontSize:13,color:"rgba(255,255,255,0.45)"}} onClick={()=>setVerOmitidas(v=>!v)}>{verOmitidas?"Esconder":"Ver"} {ocultas.length===1?"la que no se factura":`las ${ocultas.length} que no se facturan`}</button>}
       </div>}
-      {verOmitidas&&ocultas.map(o=>filaPF(o,true))}
+      {verOmitidas&&dosCols(ocultas,true)}
     </>}
 
     {/* Facturas */}
     <div ref={listaRef} style={{scrollMarginTop:12}}/>
     {sec("Facturas",`${periodoMay}: ${delMes.length} ${delMes.length===1?"factura":"facturas"} · $ ${arsF(totMes)}${ncMes.length?` neto de ${ncMes.length} ${ncMes.length===1?"nota":"notas"} de crédito`:""}`,
-      <input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar cliente, CUIT, número u operación" style={{height:34,width:celu?"100%":300,padding:"0 0 0 2px",border:"none",borderBottom:"1px solid rgba(255,255,255,0.18)",background:"none",color:"#fff",fontSize:13.5,fontFamily:"inherit",outline:"none",boxSizing:"border-box"}}/>)}
+      <>{!hayPF&&btnNueva}<input value={q} onChange={e=>setQ(e.target.value)} placeholder="Buscar cliente, CUIT, número u operación" style={{height:34,width:celu?"100%":300,padding:"0 0 0 2px",border:"none",borderBottom:"1px solid rgba(255,255,255,0.18)",background:"none",color:"#fff",fontSize:13.5,fontFamily:"inherit",outline:"none",boxSizing:"border-box"}}/></>)}
     <div style={{display:"flex",gap:"12px 28px",flexWrap:"wrap",alignItems:"center",padding:"14px 0 6px"}}>
       {varios&&<div style={{display:"flex",gap:"8px 14px",flexWrap:"wrap"}}>{fbtn(!fEm,"Todos los CUIT",()=>setFEm(0))}{emisores.map(e=>fbtn(fEm===e.id,e.nombre,()=>setFEm(e.id)))}</div>}
       <div style={{display:"flex",gap:"8px 14px",flexWrap:"wrap"}}>{[["todas","Todas"],["emitidas","Emitidas"],["anuladas","Anuladas"],["nc","Notas de crédito"],["errores","Errores"]].map(([k,l])=>fbtn(filtro===k,l,()=>setFiltro(k),cnt(k)))}</div>
