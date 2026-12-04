@@ -16172,7 +16172,7 @@ function FacturasPanel({token}){
     return <div key={o.id} style={{display:"grid",gridTemplateColumns:"84px minmax(0,1fr) auto auto 26px",alignItems:"center",columnGap:14,padding:"10px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
       {cod}
       <span style={{minWidth:0}}>
-        <span style={{display:"flex",alignItems:"baseline",gap:8,minWidth:0}}><span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>{esRI(o)&&<span title="Responsable inscripto" style={{fontSize:11,fontWeight:800,color:"#60a5fa",flexShrink:0}}>RI</span>}</span>
+        <span style={{display:"flex",alignItems:"baseline",gap:8,minWidth:0}}><span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>{!esRI(o)&&o.clients?.tax_condition!=="monotributista"&&<span title="Consumidor final" style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.4)",flexShrink:0}}>CF</span>}</span>
         {emite&&<span style={{display:"block",marginTop:3}}>{emite}</span>}
       </span>
       <span style={{textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>
@@ -16182,17 +16182,16 @@ function FacturasPanel({token}){
       {facturar||<span/>}
       {equis}
     </div>;};
-  // Por facturar en dos columnas (04/12/2026): a la izquierda los que llevan CUIT (monotributistas y
-  // responsables inscriptos), a la derecha los consumidores finales.
-  const esCF=o=>!esRI(o)&&o.clients?.tax_condition!=="monotributista";
-  const dosCols=(lista,oculta)=>{const grupos=[[lista.some(o=>esRI(o))?"Monotributistas y RI":"Monotributistas",lista.filter(o=>!esCF(o))],["Consumidores finales",lista.filter(esCF)]].filter(([,g])=>!celu||g.length>0);
+  // Por facturar en dos columnas (04/12/2026): a la izquierda monotributistas y consumidores finales,
+  // a la derecha los responsables inscriptos.
+  const dosCols=(lista,oculta)=>{const grupos=[["Monotributistas y consumidores finales",lista.filter(o=>!esRI(o))],["Responsables inscriptos",lista.filter(o=>esRI(o))]].filter(([,g])=>!celu||g.length>0);
     return <div style={{display:"grid",gridTemplateColumns:celu?"minmax(0,1fr)":"minmax(0,1fr) minmax(0,1fr)",columnGap:44,alignItems:"start"}}>
       {grupos.map(([t,g])=><div key={t} style={{minWidth:0}}>
         <div style={{display:"flex",alignItems:"baseline",gap:10,padding:"14px 0 8px",borderBottom:HL2}}><span style={CAB}>{t}</span><span style={{fontSize:12.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{g.length}{g.length?` · USD ${arsF(g.reduce((a,o)=>a+Number(o.budget_total||0),0))}`:""}</span></div>
         {g.length===0?<p style={{margin:0,padding:"14px 0",fontSize:13,color:"rgba(255,255,255,0.35)"}}>Nada por facturar</p>:(oculta||verTodoPorFacturar?g:g.slice(0,8)).map(o=>filaPF(o,oculta))}
       </div>)}
     </div>;};
-  const masDe8=[porFacturar.filter(o=>!esCF(o)),porFacturar.filter(esCF)].some(g=>g.length>8);
+  const masDe8=[porFacturar.filter(o=>!esRI(o)),porFacturar.filter(o=>esRI(o))].some(g=>g.length>8);
   const btnNueva=<button type="button" onClick={()=>{setModal(true);setErr("");}} style={{height:36,padding:"0 18px",borderRadius:999,border:"none",background:GOLD_LIGHT,color:"#0A1628",fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>＋ Nueva factura</button>;
   const hayPF=porFacturar.length>0||ocultas.length>0;
   const totPF=porFacturar.reduce((a,o)=>a+Number(o.budget_total||0),0);
