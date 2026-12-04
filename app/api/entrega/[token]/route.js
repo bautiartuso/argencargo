@@ -2,7 +2,7 @@
 // POST /api/entrega/[token] → cliente confirma envío/retiro + método de pago
 
 import { fetchDolar } from "../../../../lib/dolar";
-import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta } from "../../../../lib/retiro-lugar";
+import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta, consultaRetiroEspecial, mapaRetiroEspecial, claveLugar, esHoraExacta, horarioTxt } from "../../../../lib/retiro-lugar";
 import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
 import { franquiciaDe, baseConFranquicia } from "../../../../lib/calc";
 
@@ -67,13 +67,25 @@ function saldoOf(op, pagos) {
 
 const HERMANA_SEL = "id,operation_code,description,channel,created_at,delivery_ready_at,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_choice,delivery_cost_usd,delivery_day,delivery_slot,delivery_confirmed_at,delivery_group_id";
 
+// Retiro propio del contenedor (otra dirección, hora a elegir): { [op_id]: esp }. Si la consulta
+// falla, nadie tiene retiro propio y todo sigue como siempre.
+async function retirosEspeciales(opIds) {
+  const ids = (opIds || []).filter(Boolean);
+  if (!ids.length) return {};
+  const r = await sbFetch(`/${consultaRetiroEspecial(ids)}`).catch(() => null);
+  return mapaRetiroEspecial(r?.body);
+}
+
 // Otras cargas LISTAS del mismo cliente (avisadas o entregables, sin entregar todavía):
 // el link las ofrece para coordinar todo en una sola visita.
 async function loadHermanas(op) {
   if (!op.client_id) return [];
   const r = await sbFetch(`/operations?client_id=eq.${op.client_id}&id=neq.${op.id}&delivery_completed_at=is.null&status=not.in.(pendiente,en_deposito_origen,en_preparacion,en_transito,operacion_cerrada,cancelada)&or=(status.eq.entregada,delivery_ready_at.not.is.null)&select=${HERMANA_SEL}&order=created_at.asc`);
-  // Solo se pueden coordinar juntas las cargas que se retiran en el mismo lugar (LCL/FCL va por Conesa).
-  const list = (Array.isArray(r.body) ? r.body : []).filter((o) => esLclFcl(o.channel) === esLclFcl(op.channel));
+  // Solo se pueden coordinar juntas las cargas que se retiran en el mismo lugar (LCL/FCL va por Conesa;
+  // un contenedor con retiro propio, por su dirección).
+  const todas = Array.isArray(r.body) ? r.body : [];
+  const espH = todas.length ? await retirosEspeciales([op.id, ...todas.map((o) => o.id)]) : {};
+  const list = todas.filter((o) => claveLugar(o.channel, espH[o.id]) === claveLugar(op.channel, espH[op.id]));
   if (list.length === 0) return [];
   const [pk, pagos] = await Promise.all([
     sbFetch(`/operation_packages?operation_id=in.(${list.map((o) => o.id).join(",")})&select=operation_id,quantity,gross_weight_kg,length_cm,width_cm,height_cm,national_tracking`),
@@ -219,6 +231,7 @@ export async function GET(req, { params }) {
   });
 
   const settings = Array.isArray(settingsRes.body) && settingsRes.body[0] ? settingsRes.body[0] : {};
+  const espOp = (await retirosEspeciales([op.id]))[op.id] || null;
 
   const client = op.clients || {};
   const match = matchLocality(client.city, client.province, localities, client.postal_code);
@@ -419,11 +432,14 @@ export async function GET(req, { params }) {
       price: price,
       default_address: fullAddress(client),
       // Lugar de retiro según el canal: LCL/FCL se retira en el depósito de Conesa (lib/retiro-lugar).
-      office_address: lugarRetiro(op.channel, settings).address,
-      office_locality: lugarRetiro(op.channel, settings).locality,
-      office_hours: lugarRetiro(op.channel, settings).hours,
-      lugar_nombre: lugarRetiro(op.channel, settings).nombre,
-      franjas_oficina: franjasRetiro(op.channel, "oficina"),
+      office_address: lugarRetiro(op.channel, settings, espOp).address,
+      office_locality: lugarRetiro(op.channel, settings, espOp).locality,
+      office_hours: lugarRetiro(op.channel, settings, espOp).hours,
+      lugar_nombre: lugarRetiro(op.channel, settings, espOp).nombre,
+      lugar_deposito: !!lugarRetiro(op.channel, settings, espOp).lclfcl || !!espOp,
+      franjas_oficina: franjasRetiro(op.channel, "oficina", espOp),
+      // Retiro con hora a elegir (no franja): contenedor con retiro propio.
+      hora_exacta: !!espOp,
     },
     payment: {
       titular: settings.payment_titular || "",
@@ -538,7 +554,8 @@ export async function POST(req, { params }) {
   if (op.delivery_completed_at) return Response.json({ error: "Esta carga ya fue entregada: solo podés cambiar la forma de pago" }, { status: 400 });
   // Retiro de LCL/FCL: solo las franjas del depósito. Va acá, con la op ya cargada: el 12/11/2026 estuvo unas
   // horas antes de `const op` y toda confirmación con retiro se caía ("Cannot access 'op' before initialization").
-  if (delivery_choice === "oficina" && esLclFcl(op.channel) && !franjasRetiro(op.channel, "oficina").includes(delivery_slot)) return Response.json({ error: "Elegí uno de los horarios de retiro del depósito" }, { status: 400 });
+  const espOp = (await retirosEspeciales([op.id]))[op.id] || null;
+  if (delivery_choice === "oficina" && (esLclFcl(op.channel) || espOp) && !franjasRetiro(op.channel, "oficina", espOp).includes(delivery_slot)) return Response.json({ error: "Elegí uno de los horarios de retiro del depósito" }, { status: 400 });
   // Una carga que todavía viaja no se coordina (29/10/2026: AC-0274 se coordinó desde un link que
   // quedó abierto después de que la op volvió a "en tránsito").
   if (["pendiente", "en_deposito_origen", "en_preparacion", "en_transito", "cancelada"].includes(op.status) || (["arribo_argentina", "en_aduana"].includes(op.status) && !op.delivery_ready_at)) {
@@ -562,7 +579,9 @@ export async function POST(req, { params }) {
     const ids = body.extra_ops.filter((x) => typeof x === "string" && /^[0-9a-f-]{36}$/.test(x)).slice(0, 20);
     if (ids.length > 0) {
       const exRes = await sbFetch(`/operations?id=in.(${ids.join(",")})&client_id=eq.${op.client_id}&delivery_completed_at=is.null&status=not.in.(operacion_cerrada,cancelada)&or=(status.eq.entregada,delivery_ready_at.not.is.null)&select=${HERMANA_SEL}`);
-      extraOps = (Array.isArray(exRes.body) ? exRes.body : []).filter((o) => esLclFcl(o.channel) === esLclFcl(op.channel));
+      const exList = Array.isArray(exRes.body) ? exRes.body : [];
+      const espEx = exList.length ? await retirosEspeciales(exList.map((o) => o.id)) : {};
+      extraOps = exList.filter((o) => claveLugar(o.channel, espEx[o.id]) === claveLugar(op.channel, espOp));
     }
   }
 
@@ -749,10 +768,11 @@ export async function POST(req, { params }) {
       const fmtU = (v) => `USD ${v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       const tcV = Number(tcJson?.venta) > 0 ? Number(tcJson.venta) : 0;
       // LCL/FCL se retira en el depósito: el mensaje dice dónde, para que no vayan a la oficina.
-      const enDeposito = esLclFcl(op.channel) ? ` en ${lugarRetiro(op.channel).address}, ${lugarRetiro(op.channel).locality.split(",")[0]},` : "";
+      const lugW = lugarRetiro(op.channel, {}, espOp);
+      const enDeposito = (lugW.lclfcl || lugW.especial) ? ` en ${lugW.address}${lugW.locality ? `, ${lugW.locality.split(",")[0]}` : ""},` : "";
       const cuando = (delivery_choice === "carrier")
         ? "Va por transportista — te avisamos apenas se despache"
-        : `${delivery_choice === "oficina" ? `Te esperamos${enDeposito}` : "Te la llevamos"} el ${diaLabel} de ${delivery_slot}`;
+        : `${delivery_choice === "oficina" ? `Te esperamos${enDeposito}` : "Te la llevamos"} el ${diaLabel} ${esHoraExacta(delivery_slot) ? `a las ${delivery_slot}` : `de ${delivery_slot}`}`;
       const enPesos = payment_method === "transferencia" || (payment_method === "efectivo" && splitFinal?.[0]?.currency === "ARS");
       const totalTxt = enPesos && tcV > 0 ? `ARS ${Math.round(combinedTot * tcV).toLocaleString("es-AR")} (${fmtU(combinedTot)})` : fmtU(combinedTot);
       let pagoTxt;
@@ -775,7 +795,7 @@ export async function POST(req, { params }) {
       const franja = franjaCorta(delivery_slot);
       const cuando2 = (delivery_choice === "carrier")
         ? "Va por transportista: te avisamos apenas se despache"
-        : `${delivery_choice === "oficina" ? `Te esperamos${enDeposito}` : "Te la llevamos"} el ${diaSem} ${dd}${franja ? ` de ${franja} hs` : ""}`;
+        : `${delivery_choice === "oficina" ? `Te esperamos${enDeposito}` : "Te la llevamos"} el ${diaSem} ${dd}${franja ? ` ${horarioTxt(delivery_slot)} hs` : ""}`;
       const totalSolo = enPesos && tcV > 0 ? `ARS ${Math.round(combinedTot * tcV).toLocaleString("es-AR")}` : fmtU(combinedTot);
       const nombre = client.first_name || "Hola";
       let r2 = { ok: false };

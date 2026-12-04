@@ -17,7 +17,7 @@ import { CARRIERS as CARRIERS_AG, ORIGENES as ORIGENES_AG, parsePedido, codigoPe
 import { isoAR, hoyAR } from "../../lib/fecha-ar";
 import { periodoDe, periodoAnterior, periodoSiguiente, nombrePeriodo, estadoGasto, porAvisar, textoVence } from "../../lib/gastos-fijos";
 import { resumenMonotributo, CATEGORIAS as CATS_MONO } from "../../lib/monotributo";
-import { franjasRetiro, lugarRetiro } from "../../lib/retiro-lugar";
+import { franjasRetiro, lugarRetiro, SEL_RETIRO_ESPECIAL, mapaRetiroEspecial } from "../../lib/retiro-lugar";
 import { diasFeriados } from "../../lib/feriados-ar";
 import { repartirDeudas } from "../../lib/reparto-deudas";
 import { CcFinancieraPanel, parseMontoAr } from "../ccfinanciera/page";
@@ -5590,7 +5590,18 @@ function CobroEntregaModal({op,saldo,cobradoPrevio,token,sinMontos,soloCobro,pre
 // Coordinar a mano: muchos clientes contestan por WhatsApp en vez de usar el link.
 // Este modal deja fijar entrega + dia + franja + metodo desde el panel, y marca la op
 // como coordinada (igual que si hubiera completado el link).
+// Retiro propio del contenedor marítimo de la op (04/12/2026): otra dirección y hora a elegir. null = lo de siempre.
+function useRetiroEsp(op,token){
+  const [esp,setEsp]=useState(null);
+  useEffect(()=>{let vivo=true;setEsp(null);
+    if(!op?.id||!String(op.channel||"").startsWith("maritimo"))return;
+    dq("maritime_shipments",{token,filters:`?operation_id=eq.${op.id}&select=${SEL_RETIRO_ESPECIAL}`}).then(r=>{if(vivo)setEsp(mapaRetiroEspecial(r)[op.id]||null);}).catch(()=>{});
+    return()=>{vivo=false;};
+  },[op?.id,op?.channel,token]);
+  return esp;
+}
 function CoordinarModal({op,otras=[],token,onClose,onSaved,onEntregada}){
+  const retiroEsp=useRetiroEsp(op,token);
   const celu=useEsCelu();
   const [entrega,setEntrega]=useState(op.delivery_choice||"oficina");
   const [dia,setDia]=useState(op.delivery_day||hoyAR());
@@ -5600,7 +5611,7 @@ function CoordinarModal({op,otras=[],token,onClose,onSaved,onEntregada}){
   const [guardando,setGuardando]=useState(false);
   const [err,setErr]=useState("");
   // LCL/FCL se retira en el depósito de Conesa, con sus propias franjas (lib/retiro-lugar).
-  const franjas=franjasRetiro(op.channel,entrega==="oficina"?"oficina":"propio");
+  const franjas=franjasRetiro(op.channel,entrega==="oficina"?"oficina":"propio",retiroEsp);
   const guardar=async()=>{
     setErr("");
     if(entrega!=="carrier"&&!franja){setErr("Elegí la franja horaria.");return;}
@@ -6519,7 +6530,7 @@ function EntregasPanel({token,onOpenOp,vista}){
           return <div key={f} style={{display:"flex",gap:14,marginBottom:16}}>
             <div style={{flexShrink:0,width:74,textAlign:"right",paddingTop:12}}>
               <span style={{fontSize:12.5,fontWeight:800,color:GOLD_LIGHT,fontFeatureSettings:'"tnum"'}}>{f==="Sin franja"?"—":f.split(" a ")[0]}</span>
-              {f!=="Sin franja"&&<span style={{display:"block",fontSize:9.5,color:"rgba(255,255,255,0.35)"}}>a {f.split(" a ")[1]}</span>}
+              {f!=="Sin franja"&&f.includes(" a ")&&<span style={{display:"block",fontSize:9.5,color:"rgba(255,255,255,0.35)"}}>a {f.split(" a ")[1]}</span>}
             </div>
             <div style={{flex:1,borderLeft:"2px solid rgba(184,149,106,0.25)",paddingLeft:14,display:"flex",flexDirection:"column",gap:8}}>
               {renderConGrupos(enFranja,"porentregar")}
@@ -6574,8 +6585,9 @@ function EntregasPanel({token,onOpenOp,vista}){
 // cliente no haya completado el link se puede elegir cómo se entrega, el día, la forma de pago y
 // pasarle el importe; arriba siempre está el estado del aviso y el link. Inspirada en MyBox.
 // Franjas según la forma de entrega y el canal de la op (LCL/FCL retira en Conesa: lib/retiro-lugar).
-const franjasEntregaDe=(op,modo)=>modo==="oficina"||modo==="propio"?franjasRetiro(op?.channel,modo):[];
+const franjasEntregaDe=(op,modo,esp=null)=>modo==="oficina"||modo==="propio"?franjasRetiro(op?.channel,modo,esp):[];
 function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload}){
+  const retiroEsp=useRetiroEsp(op,token);
   const celu=useEsCelu();
   const [tc,setTc]=useState("");
   const [blue,setBlue]=useState(0);
@@ -6676,7 +6688,7 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
     return {match,costo:match?computeDeliveryCostUsd(match,cfg,kgDeBultos(Array.isArray(pkR)?pkR:[])):0,direccion:direccionDeCliente(opClient)};
   };
   // La franja depende de la forma de entrega: si la guardada no existe en la nueva, se limpia.
-  const slotPara=(nueva)=>franjasEntregaDe(op,nueva).includes(op.delivery_slot)?op.delivery_slot:null;
+  const slotPara=(nueva)=>franjasEntregaDe(op,nueva,retiroEsp).includes(op.delivery_slot)?op.delivery_slot:null;
   const cambiarEntrega=async(nueva)=>{
     if(nueva===op.delivery_choice)return;
     if(nueva==="propio"){
@@ -6821,7 +6833,7 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
           <p style={rotulo}>Día y franja</p>
           <DatePicker value={op.delivery_day||""} onChange={v=>guardar({delivery_day:v||null})} placeholder="Elegir día"/>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,marginTop:8}}>
-            {franjasEntregaDe(op,op.delivery_choice).map(f=><button key={f} type="button" disabled={guardando} onClick={()=>guardar({delivery_slot:op.delivery_slot===f?null:f})} style={{...seg(op.delivery_slot===f),flex:"none",width:"100%"}}>{f.replace(" a "," – ")}</button>)}
+            {franjasEntregaDe(op,op.delivery_choice,retiroEsp).map(f=><button key={f} type="button" disabled={guardando} onClick={()=>guardar({delivery_slot:op.delivery_slot===f?null:f})} style={{...seg(op.delivery_slot===f),flex:"none",width:"100%"}}>{f.replace(" a "," – ")}</button>)}
           </div>
         </div>}
         {!op.delivery_confirmed_at&&<div style={{marginTop:14,paddingTop:12,borderTop:"1px dashed rgba(255,255,255,0.08)",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}>

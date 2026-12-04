@@ -360,7 +360,7 @@ export default function EntregaPublica({ params }) {
           </>}
   </>;
 
-  if (confirmed) return <ConfirmedView data={confirmed} delivery={modoRi ? "ri" : delivery} clientName={clientName} op={op} cargo={cargo} taxDetail={data.tax_detail} isBlanco={isBlanco} entregada={entregada} onEdit={() => { setConfirmed(null); setPaso(data.modo_ri || entregada ? 3 : 2); }} />;
+  if (confirmed) return <ConfirmedView data={confirmed} delivery={modoRi ? "ri" : delivery} clientName={clientName} op={op} cargo={cargo} taxDetail={data.tax_detail} isBlanco={isBlanco} entregada={entregada} lugar={data?.delivery || null} onEdit={() => { setConfirmed(null); setPaso(data.modo_ri || entregada ? 3 : 2); }} />;
 
   return <div style={pageStyle()}>
     <div style={cardStyle()}>
@@ -471,7 +471,7 @@ export default function EntregaPublica({ params }) {
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={GOLD_A} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
               <span><b>{deliveryInfo.office_address}</b>{deliveryInfo.office_locality ? `, ${deliveryInfo.office_locality}` : ""}{deliveryInfo.office_hours && <span style={{ display: "block", color: MUTED, fontSize: 11 }}>{deliveryInfo.office_hours}</span>}</span>
             </div>
-            <DiaFranja modo="oficina" franjasOficina={deliveryInfo.franjas_oficina} minDia={data?.delivery_min_day} feriados={data?.feriados_ar} dia={diaEntrega} setDia={setDiaEntrega} franja={franjaEntrega} setFranja={setFranjaEntrega} />
+            <DiaFranja modo="oficina" franjasOficina={deliveryInfo.franjas_oficina} horaExacta={!!deliveryInfo.hora_exacta} minDia={data?.delivery_min_day} feriados={data?.feriados_ar} dia={diaEntrega} setDia={setDiaEntrega} franja={franjaEntrega} setFranja={setFranjaEntrega} />
           </div>}
           {hasPropio && delivery === "propio" && <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${LINE}` }}>
             <label style={fieldLblStyle()}>Dirección de entrega</label>
@@ -611,7 +611,7 @@ export default function EntregaPublica({ params }) {
 
 // Selector de día (próximos 5 días hábiles) + franja horaria. Las franjas dependen del modo:
 // oficina cada 2 hs (10-18), fletero propio cada 3 hs (10-19).
-function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, franjasOficina }) {
+function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, franjasOficina, horaExacta = false }) {
   const fer = new Set(Array.isArray(feriados) ? feriados : []);
   // Las de retiro vienen del servidor (LCL/FCL tiene las del depósito); si no llegan, las de la oficina.
   const franjas = modo === "oficina"
@@ -619,7 +619,8 @@ function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, fra
     : ["10:00 a 13:00", "13:00 a 16:00", "16:00 a 19:00"];
   // Una franja de HOY ya no sirve si su hora de fin ya pasó (12:24 → la de 10-12 no va más).
   const ahora = new Date();
-  const finDe = (f) => { const [h, m] = f.split(" a ")[1].split(":").map(Number); return h + (m || 0) / 60; };
+  // Una hora suelta ("11:00", retiro con hora a elegir) vence a esa misma hora.
+  const finDe = (f) => { const p = String(f).split(" a "); const [h, m] = (p[1] || p[0]).split(":").map(Number); return h + (m || 0) / 60; };
   const franjaPasada = (isoDia, f) => {
     const hoyIso = `${ahora.getFullYear()}-${String(ahora.getMonth() + 1).padStart(2, "0")}-${String(ahora.getDate()).padStart(2, "0")}`;
     return isoDia === hoyIso && (ahora.getHours() + ahora.getMinutes() / 60) >= finDe(f);
@@ -653,16 +654,21 @@ function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, fra
         <div style={{ fontSize: 10, color: MUTED, marginTop: 1 }}>{x.fecha}</div>
       </div>)}
     </div>
-    <label style={fieldLblStyle()}>¿En qué horario?</label>
+    <label style={fieldLblStyle()}>{horaExacta && modo === "oficina" ? "¿A qué hora pasás?" : "¿En qué horario?"}</label>
     {/* Con cinco franjas o más (retiro en depósito) van todas en un renglón, también en el celular: la hora
         de inicio arriba y la de fin abajo, como los días. Con menos, quedan como siempre. */}
+    {horaExacta && modo === "oficina" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 6 }}>
+      {franjas.map((f) => { const off = dia ? franjaPasada(dia, f) : false; return <div key={f} onClick={() => !off && setFranja(f)} style={chip(franja === f, off)}>
+        <div style={{ fontSize: 13, fontWeight: 800, color: off ? MUTED : INK, whiteSpace: "nowrap", textDecoration: off ? "line-through" : "none", fontVariantNumeric: "tabular-nums" }}>{f}</div>
+      </div>; })}
+    </div> :
     <div style={{ display: "grid", gridTemplateColumns: franjas.length >= 5 ? `repeat(${franjas.length},minmax(0,1fr))` : "repeat(auto-fit,minmax(108px,1fr))", gap: 6 }}>
       {franjas.map((f) => { const off = dia ? franjaPasada(dia, f) : false; const [ini, fin] = f.split(" a "); return <div key={f} onClick={() => !off && setFranja(f)} style={chip(franja === f, off)}>
         {franjas.length >= 5
           ? <><div style={{ fontSize: 12, fontWeight: 800, color: off ? MUTED : INK, whiteSpace: "nowrap", textDecoration: off ? "line-through" : "none" }}>{ini}</div><div style={{ fontSize: 10, color: MUTED, marginTop: 1, whiteSpace: "nowrap" }}>a {fin}</div></>
           : <div style={{ fontSize: 11.5, fontWeight: 700, color: off ? MUTED : INK, whiteSpace: "nowrap", textDecoration: off ? "line-through" : "none" }}>{f}</div>}
       </div>; })}
-    </div>
+    </div>}
   </div>;
 }
 
@@ -732,7 +738,7 @@ function OptRow({ selected, onClick, label, meta, price, disabled }) {
   </div>;
 }
 
-function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBlanco, entregada, onEdit }) {
+function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBlanco, entregada, onEdit, lugar = null }) {
   const esMaritimoCv = String(op?.channel || "").startsWith("maritimo");
   const L = { efectivo: "Efectivo", transferencia: "Transferencia en pesos", crypto: "Cripto (USDT)" };
   const tc = Number(data.tc_venta || 0);
@@ -745,8 +751,9 @@ function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBla
     : split && split[0] ? `${L[split[0].method]}${split[0].currency === "ARS" ? " en pesos" : split[0].currency === "mixto" ? " (USD + ARS)" : ""}` : (L[data.payment_method] || data.payment_method);
   const transfPart = split ? split.find((p) => p.method === "transferencia") : null;
   // LCL/FCL se retira en el depósito: la confirmación dice la dirección.
-  const lug = lugarRetiro(op?.channel);
-  const entregaLabel = delivery === "ri" ? "Entrega a domicilio por courier" : delivery === "oficina" ? (lug.lclfcl ? `Retiro en depósito · ${lug.address}, ${lug.locality.split(",")[0]}` : "Retiro por oficina") : delivery === "propio" ? `Envío a domicilio · ${data.delivery_zone || ""}` : "Envío por Vía Cargo";
+  // El lugar llega del servidor (un contenedor puede tener retiro propio); si no, sale del canal.
+  const lug = lugar?.office_address ? { address: lugar.office_address, locality: lugar.office_locality || "", lclfcl: !!lugar.lugar_deposito } : lugarRetiro(op?.channel);
+  const entregaLabel = delivery === "ri" ? "Entrega a domicilio por courier" : delivery === "oficina" ? (lug.lclfcl ? `Retiro en depósito · ${lug.address}${lug.locality ? `, ${lug.locality.split(",")[0]}` : ""}` : "Retiro por oficina") : delivery === "propio" ? `Envío a domicilio · ${data.delivery_zone || ""}` : "Envío por Vía Cargo";
   const [verDetalle, setVerDetalle] = useState(false);
   const rowS = { display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "6px 0", borderBottom: `1px solid ${LINE}`, gap: 12 };
   // Rediseño 22/10/2026: cabecera navy con el estado, total grande, datos para pagar con botón de copiar.
