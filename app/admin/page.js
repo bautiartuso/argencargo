@@ -16172,7 +16172,7 @@ function FacturasPanel({token}){
     return <div key={o.id} style={{display:"grid",gridTemplateColumns:"84px minmax(0,1fr) auto auto 26px",alignItems:"center",columnGap:14,padding:"10px 0",borderBottom:HL2,opacity:oculta?0.6:1}}>
       {cod}
       <span style={{minWidth:0}}>
-        <span style={{display:"flex",alignItems:"baseline",gap:8,minWidth:0}}><span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span>{!esRI(o)&&o.clients?.tax_condition!=="monotributista"&&<span title="Consumidor final" style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.4)",flexShrink:0}}>CF</span>}</span>
+        <span style={{display:"flex",alignItems:"baseline",gap:8,minWidth:0}}><span style={{fontSize:14,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom}</span></span>
         {emite&&<span style={{display:"block",marginTop:3}}>{emite}</span>}
       </span>
       <span style={{textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>
