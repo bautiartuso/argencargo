@@ -27,6 +27,7 @@ import IntelligencePanel from "./components/IntelligencePanel";
 import { armarDatosAdmin, abrirCotizacionPdf } from "../../lib/cotizacion-pdf";
 import { calcRepartoImpuestos, guardarImpuestosVuelo } from "../../lib/impuestos-vuelo";
 import { opsLiberadasAduana } from "../../lib/vuelo-etapa";
+import {motivoWaFallo} from "../../lib/wa-error";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
@@ -5717,7 +5718,7 @@ function EntregasPanel({token,onOpenOp,vista}){
     const list=[...(Array.isArray(pend)?pend:[]),...(Array.isArray(entr)?entr:[])];
     setRows(list);
     // Estado del último WhatsApp del bot por op (enviado / entregado / leído): "¿vio el aviso?"
-    dq("bot_messages",{token,filters:"?select=content,wamid,delivered_at,read_at,failed_at,created_at&role=in.(assistant,human)&order=created_at.desc&limit=1500"}).then(ms=>{
+    dq("bot_messages",{token,filters:"?select=content,wamid,delivered_at,read_at,failed_at,error,created_at&role=in.(assistant,human)&order=created_at.desc&limit=1500"}).then(ms=>{
       if(!Array.isArray(ms))return;const m={};
       for(const o of list){const hit=ms.find(x=>String(x.content||"").includes(o.operation_code));if(hit)m[o.operation_code]=hit;}
       setWaByOp(m);
@@ -6190,7 +6191,7 @@ function EntregasPanel({token,onOpenOp,vista}){
 
   // ¿Vio el aviso? Estado del último WhatsApp del bot y si abrió el link.
   const estadoAviso=(o,st)=>{const w=waByOp[o.operation_code];const hh=(d)=>new Date(d).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
-    const wa=!w?<span style={{color:"rgba(255,255,255,0.35)"}}>sin WhatsApp</span>:w.failed_at?<span style={{color:"#f87171"}} title={w.error||""}>⚠ WA no entregado</span>:w.read_at?<span style={{color:"#53bdeb",fontWeight:700}} title={`Leído ${hh(w.read_at)}`}>✓✓ leyó el WA</span>:w.delivered_at?<span style={{color:"rgba(255,255,255,0.6)"}} title={`Entregado ${hh(w.delivered_at)}`}>✓✓ WA entregado, sin leer</span>:<span style={{color:"rgba(255,255,255,0.45)"}}>✓ WA enviado</span>;
+    const wa=!w?<span style={{color:"rgba(255,255,255,0.35)"}}>sin WhatsApp</span>:w.failed_at?<span style={{color:"#f87171"}} title={w.error||""}>⚠ WA no entregado{w.error?` · ${motivoWaFallo(w.error)}`:""}</span>:w.read_at?<span style={{color:"#53bdeb",fontWeight:700}} title={`Leído ${hh(w.read_at)}`}>✓✓ leyó el WA</span>:w.delivered_at?<span style={{color:"rgba(255,255,255,0.6)"}} title={`Entregado ${hh(w.delivered_at)}`}>✓✓ WA entregado, sin leer</span>:<span style={{color:"rgba(255,255,255,0.45)"}}>✓ WA enviado</span>;
     const lk=o.link_opened_at?<span style={{color:"#4ade80",fontWeight:700}} title={`Primera vez ${hh(o.link_opened_at)}`}>🔗 abrió el link{Number(o.link_open_count)>1?` ×${o.link_open_count}`:""} · {hh(o.link_last_opened_at||o.link_opened_at)}</span>:<span style={{color:"#fbbf24"}}>🔗 no abrió el link</span>;
     return <span style={{display:"flex",gap:10,flexWrap:"wrap",...(st||{})}}>{wa}{lk}</span>;};
 

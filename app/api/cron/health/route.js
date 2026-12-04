@@ -8,6 +8,7 @@
 import { sb } from "../../../../lib/studio";
 import { tgConfigured, tgSettings, tgAlert } from "../../../../lib/telegram";
 import { liStatus } from "../../../../lib/linkedin";
+import { motivoWaFallo, waFalloEsPago } from "../../../../lib/wa-error";
 export const maxDuration = 60;
 
 const usd = (v) => `USD ${Number(v || 0).toFixed(2)}`;
@@ -35,7 +36,7 @@ export async function GET(req) {
     // 4) WhatsApp rechazado
     const wf = await sb(`/bot_messages?failed_at=gte.${hace30}&select=id,error`);
     const wfs = Array.isArray(wf.body) ? wf.body : [];
-    if (wfs.length) out.push(await tgAlert("wa_failed", `⚠️ <b>Meta rechazó ${wfs.length} mensaje${wfs.length > 1 ? "s" : ""} de WhatsApp del bot</b> en la última media hora: ${String(wfs[0].error || "").slice(0, 120)}`, { cooldownHours: 3 }));
+    if (wfs.length) out.push(await tgAlert("wa_failed", `⚠️ <b>Meta rechazó ${wfs.length} mensaje${wfs.length > 1 ? "s" : ""} de WhatsApp del bot</b> en la última media hora: ${motivoWaFallo(wfs[0].error)}.${waFalloEsPago(wfs[0].error) ? "\n\nSe paga en Meta → Facturación y pagos → Cuentas de mensajes → Argencargo Entregas → Pagar. Hasta entonces los avisos a clientes que no escribieron en las últimas 24 h no salen." : ""}`, { cooldownHours: 3 }));
     // 5) Presupuestos del mes
     const cfg = await tgSettings();
     const b = { claude: Number(cfg?.budgets?.claude || 40), fal: Number(cfg?.budgets?.fal || 40) };
