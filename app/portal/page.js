@@ -154,11 +154,13 @@ const estadoVisible=(op,v)=>op?.status==="en_preparacion"&&vueloEnCamino(v)?"en_
 // directa a domicilio (misma regla que esRiDir del admin). En "entregada" no corresponde decir
 // "Lista para retirar": ya la tiene; lo que queda es el pago (19/10/2026).
 const entregadaDirecta=(op,client)=>!!op.delivery_completed_at||(op.channel==="aereo_blanco"&&op.ri_entrega_directa!==false&&(op.ri_entrega_directa===true||client?.tax_condition==="responsable_inscripto"));
-// Seguimiento del courier en el portal (19/10/2026): de prueba, solo para DIEMAG en ops creadas desde
-// hoy (más AC-0293 explícita). El resto sigue viendo las novedades mezcladas como hasta ahora.
+// Seguimiento del courier en el portal (19/10/2026): arrancó de prueba con un cliente (más AC-0293
+// explícita); desde el 07/12/2026 lo ven también todos los responsables inscriptos. Siempre en ops
+// creadas desde `desde`. El resto sigue viendo las novedades mezcladas como hasta ahora.
 const SEG_COURIER={desde:"2026-10-19",clientes:["DIEMAG"],ops:["AC-0293"]};
+const segCourierCliente=(client)=>SEG_COURIER.clientes.includes(client?.client_code)||client?.tax_condition==="responsable_inscripto";
 // portal_hide_tracking (06/11/2026): el admin esconde el seguimiento del courier de una op (FL-0165, guía compartida).
-const muestraCourier=(op,client)=>!op?.portal_hide_tracking&&!!op?.international_tracking&&!!op?.international_carrier&&(SEG_COURIER.ops.includes(op.operation_code)||(SEG_COURIER.clientes.includes(client?.client_code)&&String(op.created_at||"").slice(0,10)>=SEG_COURIER.desde));
+const muestraCourier=(op,client)=>!op?.portal_hide_tracking&&!!op?.international_tracking&&!!op?.international_carrier&&(SEG_COURIER.ops.includes(op.operation_code)||(segCourierCliente(client)&&String(op.created_at||"").slice(0,10)>=SEG_COURIER.desde));
 const courierKey=(c)=>{const x=String(c||"").toLowerCase();return x.includes("dhl")?"dhl":x.includes("fedex")?"fedex":x.includes("ups")?"ups":null;};
 const courierUrl=(c,n)=>({dhl:`https://www.dhl.com/ar-es/home/tracking/tracking-express.html?submit=1&tracking-id=${encodeURIComponent(n)}`,fedex:`https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}`,ups:`https://www.ups.com/track?tracknum=${encodeURIComponent(n)}`})[courierKey(c)]||null;
 const courierNombre=(c)=>({dhl:"DHL",fedex:"FedEx",ups:"UPS"})[courierKey(c)]||String(c||"");
