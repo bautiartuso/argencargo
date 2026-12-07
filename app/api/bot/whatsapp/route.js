@@ -176,7 +176,7 @@ async function leerComprobante(media) {
 }
 
 // Chequeos previos a acreditar solo: cuenta destino nuestra, fecha reciente, sin anomalías.
-function motivoNoAcreditar(l, cuenta) {
+function motivoNoAcreditar(l, cuenta, feriados) {
   if (l.moneda === "USDT") {
     // Cripto (11/10/2026): la cuenta es nuestra billetera USDT TRC-20 (gi_settings.payment_crypto_wallet).
     const w = String(cuenta.payment_crypto_wallet || "").replace(/\s/g, "");
@@ -185,7 +185,7 @@ function motivoNoAcreditar(l, cuenta) {
     const ok = d === w || (d.length >= 12 && (w.startsWith(d.slice(0, 8)) && w.endsWith(d.slice(-8))));
     if (!ok) return "la billetera destino no es la nuestra";
     if (l.red && !/trc|trx|tron/i.test(l.red)) return `red ${l.red} (se cobra por TRC-20)`;
-    return motivoFecha(l);
+    return motivoFecha(l, feriados);
   }
   const dest = `${l.destinatario || ""} ${l.banco || ""}`.toLowerCase();
   const destDigits = dest.replace(/\D/g, "");
@@ -195,9 +195,32 @@ function motivoNoAcreditar(l, cuenta) {
   const titular = String(cuenta.payment_titular || "").toLowerCase().split(/\s+/).filter((w) => w.length >= 4 && !["s.a.", "sa", "srl", "s.r.l."].includes(w));
   const cuentaOk = cbus.some((c) => destDigits.includes(c)) || aliasWords.some((w) => dest.includes(w)) || titular.some((w) => dest.includes(w));
   if (!cuentaOk) return "la cuenta destino no es la nuestra";
-  return motivoFecha(l);
+  return motivoFecha(l, feriados);
 }
-function motivoFecha(l) {
+// Feriados argentinos de los próximos días (holidays_calendar), como "YYYY-MM-DD".
+async function feriadosProximos() {
+  const hoy = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+  const hasta = new Date(Date.now() - 3 * 3600 * 1000 + 12 * 86400000).toISOString().slice(0, 10);
+  const r = await sb(`/holidays_calendar?country=eq.argentina&end_date=gte.${hoy}&start_date=lte.${hasta}&select=start_date,end_date`).catch(() => ({ body: [] }));
+  const set = new Set();
+  for (const h of Array.isArray(r?.body) ? r.body : []) {
+    for (let d = new Date(`${h.start_date}T00:00:00Z`); d <= new Date(`${h.end_date || h.start_date}T00:00:00Z`); d = new Date(d.getTime() + 86400000)) set.add(d.toISOString().slice(0, 10));
+  }
+  return set;
+}
+// Días que faltan hasta el próximo día hábil (lunes a viernes, sin feriados). Una transferencia hecha
+// un feriado o un fin de semana sale con fecha del próximo día hábil: no es "fecha futura" (07/12/2026).
+function diasAlProximoHabil(feriados) {
+  const hoyAr = new Date(Date.now() - 3 * 3600 * 1000);
+  const base = Date.UTC(hoyAr.getUTCFullYear(), hoyAr.getUTCMonth(), hoyAr.getUTCDate());
+  for (let n = 1; n <= 10; n++) {
+    const d = new Date(base + n * 86400000);
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6 && !(feriados && feriados.has(d.toISOString().slice(0, 10)))) return n;
+  }
+  return 1;
+}
+function motivoFecha(l, feriados) {
   const m = String(l.fecha || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
   if (!m) return "sin fecha legible";
   const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
@@ -205,7 +228,7 @@ function motivoFecha(l) {
   const hoyAr = new Date(Date.now() - 3 * 3600 * 1000);
   const dias = (Date.UTC(hoyAr.getUTCFullYear(), hoyAr.getUTCMonth(), hoyAr.getUTCDate()) - f.getTime()) / 86400000;
   if (dias > 3) return `comprobante de hace ${Math.round(dias)} días`;
-  if (dias < -1) return "fecha futura";
+  if (dias < -diasAlProximoHabil(feriados)) return "fecha futura";
   // "Pendiente" / "en proceso" lo muestran algunas apps de banco en toda transferencia recién
   // hecha: no frena la acreditación (Bautista, 14/10/2026). Otras anomalías sí.
   const obs = String(l.observaciones || "").split(/[.;]\s*/).map((x) => x.trim()).filter((x) => x && !/pendiente|en proceso|procesando|en curso/i.test(x)).join(". ");
@@ -235,7 +258,8 @@ function resumirLectura(l, esperadoArs, esperadoUsd) {
   } else if (esperadoArs && l.monto != null && (l.moneda || "ARS") === "ARS") {
     const diff = Math.abs(Number(l.monto) - esperadoArs) / esperadoArs;
     const difAbs = Math.round(Math.abs(Number(l.monto) - esperadoArs));
-    partes.push(diff <= TOL_COMPROBANTE ? `✅ coincide con el saldo (ARS ${esperadoArs.toLocaleString("es-AR")})` : `⚠️ esperado ARS ${esperadoArs.toLocaleString("es-AR")} · diferencia ARS ${difAbs.toLocaleString("es-AR")}`);
+    const deMas = Number(l.monto) > esperadoArs;
+    partes.push(diff <= TOL_COMPROBANTE ? `✅ coincide con el saldo (ARS ${esperadoArs.toLocaleString("es-AR")})` : deMas ? `✅ cubre el saldo (ARS ${esperadoArs.toLocaleString("es-AR")}) · pagó ARS ${difAbs.toLocaleString("es-AR")} de más` : `⚠️ esperado ARS ${esperadoArs.toLocaleString("es-AR")} · faltan ARS ${difAbs.toLocaleString("es-AR")}`);
   }
   if (l.observaciones) partes.push(`⚠️ ${l.observaciones}`);
   return partes.join(" · ") || "comprobante sin datos legibles";
@@ -611,7 +635,7 @@ export async function POST(req) {
             if (lectura?.es_comprobante && Number(lectura.monto) > 0 && lectura.moneda === "USDT" && opDest && Number(opDest.saldo_usd) > 0) {
               const stg = await sb(`/gi_settings?select=payment_crypto_wallet&limit=1`);
               const cuenta = Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {};
-              const motivo = motivoNoAcreditar(lectura, cuenta);
+              const motivo = motivoNoAcreditar(lectura, cuenta, await feriadosProximos());
               if (!motivo) {
                 const r = await apiEntrega("POST", { accion: "acreditar", metodo: "cripto", op: opDest.op, monto_usd: Number(lectura.monto), referencia: lectura.referencia || "", receipt_url: fileUrl, fecha: lectura.fecha || "" });
                 if (r?.ok || r?.duplicado) acreditado = r; else { noAcredita = r?.error || "error al acreditar"; console.error("[bot/whatsapp] acreditar cripto", r); }
@@ -619,7 +643,7 @@ export async function POST(req) {
             } else if (lectura?.es_comprobante && Number(lectura.monto) > 0 && (lectura.moneda || "ARS") === "ARS" && opDest && Number(opDest.saldo_usd) > 0 && tcBlue > 0) {
               const stg = await sb(`/gi_settings?select=payment_alias,payment_titular&limit=1`);
               const cuenta = Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {};
-              const motivo = motivoNoAcreditar(lectura, cuenta);
+              const motivo = motivoNoAcreditar(lectura, cuenta, await feriadosProximos());
               if (!motivo) {
                 const r = await apiEntrega("POST", { accion: "acreditar", op: opDest.op, monto_ars: Number(lectura.monto), tc: tcBlue, referencia: lectura.referencia || "", receipt_url: fileUrl, fecha: lectura.fecha || "" });
                 if (r?.ok || r?.duplicado) acreditado = r; else { noAcredita = r?.error || "error al acreditar"; console.error("[bot/whatsapp] acreditar", r); }
@@ -729,10 +753,15 @@ export async function POST(req) {
             : `Su entrega YA está coordinada${e.dia ? ` (${e.dia}${e.franja ? `, ${e.franja}` : ""}${e.modalidad === "propio" ? ", envío a domicilio" : e.modalidad === "oficina" ? ", retiro por oficina" : ""})` : ""}: recordásela en una línea, sin volver a preguntar cómo ni cuándo.`)
           : "Todavía no coordinó la entrega: invitalo a elegir día y franja (podés hacerlo vos con la tool coordinar).";
         const pagoTxt = acreditado.metodo === "cripto" ? `USDT ${Number(acreditado.usd).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `${ars(acreditado.monto_ars)} (${usd(acreditado.usd)})`;
+        // Pagó de más (07/12/2026, regla del dueño): si es por el tipo de cambio que bajó entre el día en
+        // que se le pasó el monto en pesos y el del pago, la diferencia queda para Argencargo y no se le
+        // menciona. Solo un sobrante grande (pago duplicado, error) se deriva al equipo.
+        const excedenteGrande = Number(acreditado.excedente || 0) > Math.max(5, Number(acreditado.saldo_antes || 0) * 0.06);
+        if (excedenteGrande) await notifyAdmins("💰 Pagó bastante de más", `${acreditado.op}: se acreditó ${pagoTxt} y sobran ${usd(acreditado.excedente)} sobre un saldo de ${usd(acreditado.saldo_antes)}. Revisar si corresponde devolver o dejar a favor.`).catch(() => {});
         text = acreditado.metodo === "cripto" && !acreditado.cierra
           ? `[PAGO PARCIAL acreditado por el sistema: ${pagoTxt} (cripto, se toma 1 USDT = 1 USD) de la operación ${acreditado.op}. FALTA ${usd(acreditado.restante)}. Decile con claridad que se acreditó ese pago y cuánto falta, y pedile que envíe el resto en USDT por TRC-20 a la misma billetera y mande el comprobante. ${entregaTxt}]`
           : acreditado.cierra
-          ? `[PAGO ACREDITADO ✅ por el sistema: ${pagoTxt} de la operación ${acreditado.op}. La carga queda PAGA, sin saldo.${acreditado.excedente > 0 ? ` Pagó de más ${usd(acreditado.excedente)}: decile que el equipo se lo devuelve o lo deja a favor.` : ""} Confirmale que quedó acreditado (monto en *negrita*). ${entregaTxt}]`
+          ? `[PAGO ACREDITADO ✅ por el sistema: ${pagoTxt} de la operación ${acreditado.op}. La carga queda PAGA, sin saldo.${excedenteGrande ? ` Pagó bastante de más (${usd(acreditado.excedente)}): decile que el equipo revisa esa diferencia y le escribe.` : acreditado.excedente > 0 ? " NO menciones ninguna diferencia, sobrante ni saldo a favor: está pago y listo." : ""} Confirmale que quedó acreditado (monto en *negrita*). ${entregaTxt}]`
           : `[PAGO PARCIAL acreditado por el sistema: ${ars(acreditado.monto_ars)} (${usd(acreditado.usd)} al cambio del día — no le digas el valor del tipo de cambio) de la operación ${acreditado.op}. FALTA ${usd(acreditado.restante)} ≈ ${ars(acreditado.restante * acreditado.tc)}.${acreditado.restante <= Math.max(5, acreditado.saldo_antes * 0.06) ? " Es un saldo chico: seguramente por la diferencia de tipo de cambio entre el día en que se le informó el monto y el del pago — decíselo así." : ""} Decile con claridad que se acreditó ese pago y cuánto falta, y pedile que transfiera el resto y mande el comprobante. ${entregaTxt}]`;
       } else if (acreditado?.duplicado) {
         text = `[Ese comprobante YA estaba acreditado (misma referencia ${acreditado.ref}). Decile que ese pago ya está registrado y no hace falta reenviarlo.]`;
