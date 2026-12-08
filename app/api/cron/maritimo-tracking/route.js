@@ -43,6 +43,7 @@ async function procesar(c) {
     body.tracking_events = r.eventos || [];
     body.tracking_last = resumenEvento(r.ultimo);
     body.tracking_vessel = r.buque || c.tracking_vessel || null;
+    if (r.buque && c.tracking_vessel && c.vessel_imo && r.buque.trim().toUpperCase() !== String(c.tracking_vessel).trim().toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
     if (r.eta) {
       body.eta_naviera = r.eta;
       if (r.eta !== (c.eta || "").slice(0, 10)) { body.eta = r.eta; avisos.push(`📅 ETA ${c.code}: ${dd(c.eta)} → ${dd(r.eta)} (${r.naviera})`); }
@@ -53,7 +54,7 @@ async function procesar(c) {
   const p = await sb(`/maritime_containers?id=eq.${c.id}`, { method: "PATCH", body: JSON.stringify(body) });
   if (!p.ok) {
     // Sin las columnas nuevas (falta el SQL) igual se actualizan las fechas, que son lo importante.
-    const { tracking_events, tracking_last, tracking_vessel, tracking_updated_at, tracking_error, eta_naviera, ...solo } = body;
+    const { tracking_events, tracking_last, tracking_vessel, tracking_updated_at, tracking_error, eta_naviera, vessel_imo, ...solo } = body;
     if (Object.keys(solo).length) await sb(`/maritime_containers?id=eq.${c.id}`, { method: "PATCH", body: JSON.stringify(solo) });
     return { code: c.code, ok: r.ok, error: r.error || `No se pudo guardar (${p.status}): ¿falta correr migrations/2026_10_27_tracking_maritimo.sql?`, ultimo: body.tracking_last || null, cambios: avisos };
   }
@@ -70,6 +71,7 @@ async function procesarFcl(c) {
     body.tracking_events = r.eventos || [];
     body.tracking_last = resumenEvento(r.ultimo);
     body.tracking_vessel = r.buque || c.tracking_vessel || null;
+    if (r.buque && c.tracking_vessel && c.vessel_imo && r.buque.trim().toUpperCase() !== String(c.tracking_vessel).trim().toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
     if (r.eta) {
       body.eta_naviera = r.eta;
       if (r.eta !== (c.eta || "").slice(0, 10)) { body.eta = r.eta; avisos.push(`📅 ETA ${cod} (${c.container_number}): ${dd(c.eta)} → ${dd(r.eta)}`); }

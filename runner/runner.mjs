@@ -14,6 +14,7 @@
 // Config: ~/.argencargo-runner.json { base, secret, chrome, claude, model, maxPieces }
 
 import fs from "fs/promises";
+import { rmSync } from "fs";
 import path from "path";
 import os from "os";
 import { execFile } from "child_process";
@@ -318,6 +319,26 @@ try {
     if (st && Date.now() - st.mtimeMs > 7 * 86400000) await fs.rm(path.join(wd, d), { recursive: true, force: true }).catch(() => {});
   }
 } catch {}
+
+// Un solo estudio a la vez en esta Mac (08/12/2026): Argencargo y MyBox comparten este candado, así
+// nunca quedan dos Claude y dos Chrome abiertos juntos (cada pieza ocupa cerca de 1 GB de memoria).
+// Si el otro solo está mirando su cola, se espera unos segundos; si está diseñando, se deja para la
+// próxima pasada. El runner corre con prioridad baja para no frenar lo que se esté usando en la Mac.
+try { os.setPriority(10); } catch {}
+const CANDADO = path.join(os.homedir(), ".studio-runner.lock");
+async function tomarCandado() {
+  for (let i = 0; i < 20; i++) {
+    try { await fs.writeFile(CANDADO, String(process.pid), { flag: "wx" }); return true; } catch {}
+    const pid = Number(await fs.readFile(CANDADO, "utf8").catch(() => 0));
+    let vivo = false;
+    if (pid && pid !== process.pid) { try { process.kill(pid, 0); vivo = true; } catch {} }
+    if (!vivo) { await fs.rm(CANDADO, { force: true }).catch(() => {}); continue; } // candado de un proceso que ya no existe
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  return false;
+}
+if (!(await tomarCandado())) { log("el otro estudio está trabajando; espero a la próxima pasada"); process.exit(0); }
+process.on("exit", () => { try { rmSync(CANDADO, { force: true }); } catch {} });
 
 const max = Number(cfg.maxPieces || 4);
 for (let i = 0; i < max; i++) {

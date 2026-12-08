@@ -31,6 +31,7 @@ import {motivoWaFallo} from "../../lib/wa-error";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
+import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
 import { CARRIER_LOGOS } from "../../lib/carrier-logos";
 const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
@@ -311,7 +312,7 @@ function EscaneosOriginales({token,opId,vivos}){
   return <Card v2 title="Escaneos originales" sub={`${ver.length} bulto${ver.length===1?"":"s"} como llegaron al depósito`}>
     <div style={{display:"flex",flexDirection:"column",gap:8}}>
       {ver.map(f=><div key={f.id} style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",padding:"10px 12px",borderRadius:10,background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.08)"}}>
-        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{(f.photo_urls||[]).map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" style={{width:72,height:72,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.18)",cursor:"zoom-in",display:"block"}}/></a>)}</div>
+        <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{(f.photo_urls||[]).map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" loading="lazy" decoding="async" style={{width:72,height:72,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.18)",cursor:"zoom-in",display:"block"}}/></a>)}</div>
         <div style={{flex:"1 1 220px",minWidth:0}}>
           <p style={{margin:0,fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:13,fontWeight:700,color:"#fff",overflowWrap:"anywhere"}}>{f.national_tracking||"Sin tracking"}</p>
           <p style={{margin:"3px 0 0",fontSize:12,color:"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums"}}>{f.length_cm&&f.width_cm&&f.height_cm?`${Number(f.length_cm)}×${Number(f.width_cm)}×${Number(f.height_cm)} cm`:"sin medidas"}{Number(f.gross_weight_kg)>0?` · ${Number(f.gross_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg`:""}{Number(f.quantity)>1?` · ×${f.quantity}`:""}</p>
@@ -2597,7 +2598,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
                 operación: con varias no se sabe de cuál es la foto (FL-0192). */}
             {!!op.has_battery&&opFlights.filter(f=>f.flights?.cost_battery&&(f.flights.battery_photo_urls||[]).length>0&&new Set((f.flights.flight_operations||[]).map(x=>x.operation_id).filter(Boolean)).size===1).map(f=><div key={f.flights.flight_code} style={{flex:"1 1 100%",display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"8px 12px",borderRadius:12,background:"rgba(251,146,60,0.07)",border:"1px solid rgba(251,146,60,0.3)"}}>
               <span style={{fontSize:12,fontWeight:700,color:"#fdba74"}}>🔋 Baterías marcadas por el agente · {f.flights.flight_code}</span>
-              {f.flights.battery_photo_urls.map(u=><a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" style={{width:52,height:52,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)",display:"block"}}/></a>)}
+              {f.flights.battery_photo_urls.map(u=><a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="" loading="lazy" decoding="async" style={{width:52,height:52,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)",display:"block"}}/></a>)}
             </div>)}
           </div>;
         })()}
@@ -3068,7 +3069,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           const C2={ok:["rgba(34,197,94,0.06)","rgba(34,197,94,0.18)"],del:["rgba(255,255,255,0.03)","rgba(255,255,255,0.1)"],sin:["rgba(255,255,255,0.03)","rgba(255,255,255,0.1)"],pend:["rgba(251,191,36,0.06)","rgba(251,191,36,0.2)"]}[est];
           return <div style={{marginTop:12,padding:"10px 12px",background:C2[0],border:`1px solid ${C2[1]}`,borderRadius:10,display:"flex",alignItems:"center",gap:12,flexWrap:"wrap"}}>
           {pk.photo_url?<>
-            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{fotosBulto(pk).map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" style={{width:60,height:60,objectFit:"cover",borderRadius:6,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>)}</div>
+            <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>{fotosBulto(pk).map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" loading="lazy" decoding="async" style={{width:60,height:60,objectFit:"cover",borderRadius:6,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>)}</div>
             <div style={{flex:1,minWidth:160}}>
               <p style={{fontSize:11,fontWeight:700,color:"#22c55e",margin:0,letterSpacing:"0.04em",textTransform:"uppercase"}}>📷 {fotosBulto(pk).length>1?`${fotosBulto(pk).length} fotos del agente`:"Foto del agente"}</p>
               <p style={{fontSize:10,color:"rgba(255,255,255,0.45)",margin:"2px 0 0"}}>Subida {pk.photo_uploaded_at?new Date(pk.photo_uploaded_at).toLocaleDateString("es-AR",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):""}</p>
@@ -7142,7 +7143,7 @@ function RegistrarPagoCC({token,cl,onDone}){
     </div>}
     <div style={{display:"flex",gap:12,marginTop:12,flexWrap:"wrap",alignItems:"center"}}>
       <input value={nota} onChange={e=>setNota(e.target.value)} placeholder="Nota (opcional)" style={{...campo,flex:"1 1 240px",width:"auto",fontVariantNumeric:"normal"}}/>
-      {recibo?<span style={{display:"inline-flex",alignItems:"center",gap:8}}><a href={recibo} target="_blank" rel="noreferrer"><img src={recibo} alt="" style={{width:40,height:40,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)"}}/></a><button type="button" onClick={()=>setRecibo(null)} style={{background:"transparent",border:"none",color:"#f87171",cursor:"pointer",fontSize:13}}>✕</button></span>
+      {recibo?<span style={{display:"inline-flex",alignItems:"center",gap:8}}><a href={recibo} target="_blank" rel="noreferrer"><img src={recibo} alt="" loading="lazy" decoding="async" style={{width:40,height:40,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)"}}/></a><button type="button" onClick={()=>setRecibo(null)} style={{background:"transparent",border:"none",color:"#f87171",cursor:"pointer",fontSize:13}}>✕</button></span>
       :<label style={{display:"inline-flex",alignItems:"center",gap:8,height:40,padding:"0 14px",borderRadius:10,border:"1px dashed rgba(232,201,155,0.45)",background:"rgba(184,149,106,0.06)",color:GOLD_LIGHT,fontSize:12.5,fontWeight:700,cursor:subiendo?"wait":"pointer"}}>
         <input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0];if(f)subir(f);e.target.value="";}} style={{display:"none"}}/>
         {subiendo?"Subiendo…":"📎 Comprobante (o pegalo con ⌘V)"}
@@ -9497,7 +9498,7 @@ function cargarDsiVuelo(flightId,token,forzar=false){
 }
 function traerAdjuntoDsi(m,a,token){
   const k=`${m.id}:${a.id}`;
-  if(!dsiAdjCache.has(k)){const p=ensureFreshToken(token).then(t=>fetch(`/api/aereo/dsi?accion=adjunto&msg=${m.id}&adj=${encodeURIComponent(a.id)}&nombre=${encodeURIComponent(a.nombre)}&tipo=${encodeURIComponent(a.tipo||"application/pdf")}`,{headers:{Authorization:`Bearer ${t}`}})).then(r=>{if(!r.ok)throw new Error("No se pudo bajar el adjunto");return r.blob();});p.catch(()=>dsiAdjCache.delete(k));dsiAdjCache.set(k,p);}
+  if(!dsiAdjCache.has(k)){if(dsiAdjCache.size>=40){const viejo=dsiAdjCache.keys().next().value;dsiAdjCache.delete(viejo);dsiGuiasPdfCache.delete(viejo);}const p=ensureFreshToken(token).then(t=>fetch(`/api/aereo/dsi?accion=adjunto&msg=${m.id}&adj=${encodeURIComponent(a.id)}&nombre=${encodeURIComponent(a.nombre)}&tipo=${encodeURIComponent(a.tipo||"application/pdf")}`,{headers:{Authorization:`Bearer ${t}`}})).then(r=>{if(!r.ok)throw new Error("No se pudo bajar el adjunto");return r.blob();});p.catch(()=>dsiAdjCache.delete(k));dsiAdjCache.set(k,p);}
   return dsiAdjCache.get(k);
 }
 // Guías que nombra un PDF (el manifiesto/guía aérea de FedEx puede cubrir varias guías). Se lee una vez.
@@ -11936,7 +11937,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         {(flight.cost_battery||flight.cost_brand||flight.battery_photo_urls?.length>0||flight.brand_photo_urls?.length>0)&&<div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>
           {[["🔋 Baterías",flight.cost_battery,flight.battery_photo_urls],["🏷 Marca",flight.cost_brand,flight.brand_photo_urls]].filter(([,on,u])=>on||u?.length>0).map(([l,,u])=><div key={l} style={{flex:"1 1 220px",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",padding:"8px 12px",borderRadius:10,background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.1)"}}>
             <span style={{fontSize:12,fontWeight:700,color:"rgba(255,255,255,0.75)",marginRight:"auto"}}>{l}</span>
-            {(u||[]).length===0?<span style={{fontSize:11.5,fontWeight:700,color:"#fbbf24"}}>sin foto</span>:(u||[]).map(x=><a key={x} href={x} target="_blank" rel="noreferrer"><img src={x} alt="" style={{width:44,height:44,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.18)",display:"block"}}/></a>)}
+            {(u||[]).length===0?<span style={{fontSize:11.5,fontWeight:700,color:"#fbbf24"}}>sin foto</span>:(u||[]).map(x=><a key={x} href={x} target="_blank" rel="noreferrer"><img src={x} alt="" loading="lazy" decoding="async" style={{width:44,height:44,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.18)",display:"block"}}/></a>)}
           </div>)}
         </div>}
         {(flight.status==="despachado"||flight.status==="recibido")&&<LegajoVueloBlock flight={flight} flightOps={flightOps} token={token} onMarcarRecibido={markReceived}/>}
@@ -12273,7 +12274,7 @@ function ReenviosPanel({token,signups=[],onChanged}){
       {notasAg.length>0&&<span><span style={lbl}>Agente</span>{notasAg.join(" · ")}</span>}
     </div>
     {!lb?<p style={{margin:0,fontSize:12,color:"rgba(255,255,255,0.4)"}}>Cargando bultos…</p>:lb.length===0?<p style={{margin:0,fontSize:12,color:"#fbbf24"}}>No se encontraron los bultos de este reenvío.</p>:<div style={{display:"flex",flexDirection:"column",gap:6}}>{lb.map(p=>{const fs=fotosBulto(p);const vol=p.length_cm&&p.width_cm&&p.height_cm?(Number(p.length_cm)*Number(p.width_cm)*Number(p.height_cm))/5000:0;return <div key={p.id} style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",padding:"6px 8px",borderRadius:9,background:"rgba(255,255,255,0.03)"}}>
-      <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>{fs.length?fs.map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" style={{width:64,height:64,objectFit:"cover",borderRadius:7,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>):<span style={{width:64,height:64,borderRadius:7,background:"rgba(251,191,36,0.1)",color:"#fbbf24",fontSize:10,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center"}}>Sin foto</span>}</div>
+      <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>{fs.length?fs.map(u=><a key={u} href={u} target="_blank" rel="noopener noreferrer"><img src={u} alt="" loading="lazy" decoding="async" style={{width:64,height:64,objectFit:"cover",borderRadius:7,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>):<span style={{width:64,height:64,borderRadius:7,background:"rgba(251,191,36,0.1)",color:"#fbbf24",fontSize:10,fontWeight:700,display:"inline-flex",alignItems:"center",justifyContent:"center"}}>Sin foto</span>}</div>
       <div style={{flex:"1 1 220px",minWidth:0,fontSize:12.5,color:"#fff"}}>
         <p style={{margin:0,fontWeight:700}}>#{p.package_number}{p.quantity>1?` ×${p.quantity}`:""} · <span style={mono}>{p.national_tracking||"sin tracking"}</span></p>
         <p style={{margin:"3px 0 0",color:"rgba(255,255,255,0.6)"}}>{p.length_cm&&p.width_cm&&p.height_cm?`${p.length_cm} × ${p.width_cm} × ${p.height_cm} cm`:"sin medidas"} · bruto <b style={{color:"#fff"}}>{p.gross_weight_kg?`${n2(p.gross_weight_kg)} kg`:"—"}</b>{vol>0&&<> · vol ÷5000 <b style={{color:"#fff"}}>{n2(vol)} kg</b></>}{Array.isArray(p.consolidated_from_trackings)&&p.consolidated_from_trackings.length>0&&<> · consolidado de {p.consolidated_from_trackings.join(", ")}</>}</p>
@@ -12473,7 +12474,7 @@ function CrearImpoModal({cliente,packages,onClose,onCrear}){
           {packages.map((p,k)=>{const on=sel.has(p.id);const q=Number(p.quantity||1);const dim=p.length_cm&&p.width_cm&&p.height_cm?`${Number(p.length_cm)}×${Number(p.width_cm)}×${Number(p.height_cm)}`:"";const br=Number(p.gross_weight_kg||0)*q;const trk=String(p.national_tracking||p.consolidated_from_trackings||"").split(/[\s,;|]+/)[0];
             return <button key={p.id} type="button" onClick={()=>toggle(p.id)} style={{display:"flex",alignItems:"center",gap:12,padding:"9px 12px",borderRadius:11,border:`1px solid ${on?"rgba(232,208,152,0.5)":"rgba(255,255,255,0.08)"}`,background:on?"rgba(184,149,106,0.1)":"rgba(0,0,0,0.18)",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left",transition:"all .12s"}}>
               <span style={{width:20,height:20,borderRadius:6,border:`2px solid ${on?GOLD_LIGHT:"rgba(255,255,255,0.25)"}`,background:on?GOLD_LIGHT:"transparent",color:"#0A1628",fontSize:12,fontWeight:900,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>
-              {p.photo_url?<img src={p.photo_url} alt="" style={{width:34,height:34,objectFit:"cover",borderRadius:7,border:"1px solid rgba(255,255,255,0.15)",flexShrink:0}}/>:<span style={{width:34,height:34,borderRadius:7,border:"1px dashed rgba(255,255,255,0.15)",flexShrink:0}}/>}
+              {p.photo_url?<img src={p.photo_url} alt="" loading="lazy" decoding="async" style={{width:34,height:34,objectFit:"cover",borderRadius:7,border:"1px solid rgba(255,255,255,0.15)",flexShrink:0}}/>:<span style={{width:34,height:34,borderRadius:7,border:"1px dashed rgba(255,255,255,0.15)",flexShrink:0}}/>}
               <span style={{flex:1,minWidth:0}}>
                 <span style={{display:"block",fontFamily:"'JetBrains Mono',monospace",fontSize:13,fontWeight:700,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",color:on?"#fff":"rgba(255,255,255,0.7)"}}>{trk||"sin tracking"}</span>
                 <span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.45)",marginTop:1,fontVariantNumeric:"tabular-nums"}}>#{k+1}{p.created_at?` · llegó ${new Date(p.created_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}`:""}{dim?` · ${dim} cm`:""}{q>1?` ×${q}`:""}</span>
@@ -12750,7 +12751,7 @@ function HuerfanosPanel({token,unassigned,setUnassigned,signups,onFlash}){
       </div>
       {g.pkgs.map(p=>{const on=sel.has(p.id);const dias=p.created_at?Math.floor((Date.now()-new Date(p.created_at).getTime())/864e5):null;return <div key={p.id} onClick={()=>toggle(p.id)} style={{display:"grid",gridTemplateColumns:"24px 48px 190px 44px 86px 110px minmax(0,1fr) 150px 84px",gap:12,alignItems:"center",padding:"10px 16px",borderTop:"1px solid rgba(255,255,255,0.04)",cursor:"pointer",background:on?"rgba(184,149,106,0.08)":"transparent"}}>
         {check(on)}
-        {p.photo_url?<span style={{position:"relative",display:"inline-block"}}><a href={p.photo_url} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()}><img src={p.photo_url} alt="" style={{width:44,height:44,objectFit:"cover",borderRadius:8,border:"1px solid rgba(184,149,106,0.4)",display:"block"}}/></a>{fotosBulto(p).length>1&&<span style={BADGE_FOTOS}>{fotosBulto(p).length}</span>}</span>:<span style={{fontSize:11,color:"rgba(255,255,255,0.25)"}}>—</span>}
+        {p.photo_url?<span style={{position:"relative",display:"inline-block"}}><a href={p.photo_url} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()}><img src={p.photo_url} alt="" loading="lazy" decoding="async" style={{width:44,height:44,objectFit:"cover",borderRadius:8,border:"1px solid rgba(184,149,106,0.4)",display:"block"}}/></a>{fotosBulto(p).length>1&&<span style={BADGE_FOTOS}>{fotosBulto(p).length}</span>}</span>:<span style={{fontSize:11,color:"rgba(255,255,255,0.25)"}}>—</span>}
         <span style={{fontSize:12,color:"#fff",minWidth:0}}><TrackingChips value={p.national_tracking}/></span>
         <span style={{color:"rgba(255,255,255,0.5)",fontSize:12.5}}>#{p.package_number}</span>
         <span style={{color:"#fff",fontSize:13,fontWeight:700,fontVariantNumeric:"tabular-nums"}}>{kg(p.gross_weight_kg)}</span>
@@ -13680,7 +13681,7 @@ function AgentsPanel({token}){
                             </tr></thead>
                             <tbody>{pkgsOfOp.map(p=>{const opAg=signups.find(s=>s.auth_user_id===o.created_by_agent_id);const opVD=Number(opAg?.volumetric_divisor)||5000;const q=Number(p.quantity||1),gw=Number(p.gross_weight_kg||0),l=Number(p.length_cm||0),wi=Number(p.width_cm||0),h=Number(p.height_cm||0);const bruto=gw*q;const vol=l&&wi&&h?((l*wi*h)/opVD)*q:0;const fact=Math.max(bruto,vol);return <tr key={p.id} style={{borderBottom:"1px solid rgba(255,255,255,0.04)"}}>
                               <td style={{padding:"6px 10px",color:"rgba(255,255,255,0.65)",fontWeight:600}}>{p.package_number}</td>
-                              <td style={{padding:"6px 10px"}}>{p.photo_url?<span style={{position:"relative",display:"inline-block"}}><a href={p.photo_url} target="_blank" rel="noopener noreferrer"><img src={p.photo_url} alt="" style={{width:36,height:36,objectFit:"cover",borderRadius:5,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>{fotosBulto(p).length>1&&<span style={BADGE_FOTOS}>{fotosBulto(p).length}</span>}</span>:<span title="Sin foto" style={{fontSize:10,padding:"2px 6px",borderRadius:4,background:"rgba(251,191,36,0.12)",color:"#fbbf24",fontWeight:700}}>📷 Pendiente</span>}</td>
+                              <td style={{padding:"6px 10px"}}>{p.photo_url?<span style={{position:"relative",display:"inline-block"}}><a href={p.photo_url} target="_blank" rel="noopener noreferrer"><img src={p.photo_url} alt="" loading="lazy" decoding="async" style={{width:36,height:36,objectFit:"cover",borderRadius:5,border:"1px solid rgba(34,197,94,0.4)",cursor:"zoom-in",display:"block"}}/></a>{fotosBulto(p).length>1&&<span style={BADGE_FOTOS}>{fotosBulto(p).length}</span>}</span>:<span title="Sin foto" style={{fontSize:10,padding:"2px 6px",borderRadius:4,background:"rgba(251,191,36,0.12)",color:"#fbbf24",fontWeight:700}}>📷 Pendiente</span>}</td>
                               <td style={{padding:"6px 10px",color:"rgba(255,255,255,0.65)",fontVariantNumeric:"tabular-nums"}}>{q}</td>
                               <td style={{padding:"6px 10px",color:"rgba(255,255,255,0.65)",fontVariantNumeric:"tabular-nums"}}>{l&&wi&&h?`${l}×${wi}×${h}`:"—"}</td>
                               <td style={{padding:"6px 10px",color:"rgba(255,255,255,0.75)",fontVariantNumeric:"tabular-nums"}}>{bruto?`${bruto.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</td>
@@ -20316,6 +20317,7 @@ function MaritimePanel({token,allClients=[]}){
   // Llegada a puerto (21/10/2026): el contenedor llegó a Buenos Aires y queda en aduana. Todavía no
   // se crean ops ni se avisa retiro: eso pasa con "Me lo entregaron" (el arribo de siempre).
   const [puertoModal,setPuertoModal]=useState(null); // {c, fecha}
+  const [buqueMt,setBuqueMt]=useState(null); // contenedor del que se mira el buque en el mapa
   // Seguimiento de la naviera (27/10/2026): consulta COSCO/Maersk ahora mismo para este contenedor.
   const [trackeando,setTrackeando]=useState(null);
   const refrescarTracking=async(c)=>{
@@ -20838,7 +20840,7 @@ function MaritimePanel({token,allClients=[]}){
   const [llegadaMt,setLlegadaMt]=useState(null); // carga a la que se le marca el día de llegada
   // Sincronía con la planilla del depósito: lo que marca el depósito aparece solo, sin refrescar.
   const ocupadoRef=useRef(false);
-  ocupadoRef.current=!!(showNew||editingWh||editingContainer||costModal||linkingContainer||creatingOp||llegadaMt||subiendoFoto||selectedShipments.size>0);
+  ocupadoRef.current=!!(showNew||editingWh||editingContainer||costModal||linkingContainer||creatingOp||llegadaMt||subiendoFoto||buqueMt||selectedShipments.size>0);
   useEffect(()=>{
     const tick=()=>{if(document.visibilityState==="visible"&&!ocupadoRef.current)load(true);};
     const iv=setInterval(tick,15000);
@@ -21211,6 +21213,7 @@ function MaritimePanel({token,allClients=[]}){
     <input ref={fotoInputRef} type="file" accept="image/*" multiple onChange={alElegirFoto} style={{display:"none"}}/>
     {arriboUI}
     {puertoUI}
+    {buqueMt&&<BuqueMapa contenedor={buqueMt.code} buque={buqueMt.tracking_vessel} imo={buqueMt.vessel_imo} color={navieraColor(buqueMt.shipping_line)} onClose={()=>setBuqueMt(null)} onGuardar={async({imo,buque})=>{const r=await dq("maritime_containers",{method:"PATCH",token,filters:`?id=eq.${buqueMt.id}`,body:{vessel_imo:imo,tracking_vessel:buque}});if(!Array.isArray(r)){toast("No se pudo guardar el buque","error");return false;}load(true);return true;}}/>}
     <style>{`.mt-v-card{container-type:inline-size}.mt-v-grid{display:grid;gap:10px;align-items:center;padding:12px 16px}.mt-v-head{padding:9px 18px;background:rgba(0,0,0,0.22);border-bottom:1px solid rgba(255,255,255,0.07);font-size:10px;font-weight:800;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:.07em}.mt-v-fila{border-bottom:1px solid rgba(255,255,255,0.05);transition:background .12s}.mt-v-fila:hover{background:rgba(255,255,255,0.02)}.mt-v-num{font-size:13px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums}.mt-v-det-t{margin:0 0 7px;font-size:10px;font-weight:800;color:rgba(255,255,255,0.45);text-transform:uppercase;letter-spacing:.07em}.mt-v-tab{display:flex;align-items:center;gap:10px;padding:11px 14px;border-radius:14px;border:1px solid rgba(255,255,255,0.07);background:rgba(255,255,255,0.025);cursor:pointer;font-family:inherit;text-align:left;color:#fff;transition:all .15s;min-width:0}.mt-v-tab:hover{border-color:rgba(184,149,106,0.4)}.mt-cel-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0 12px 8px}.mt-cel-stats>div{background:rgba(255,255,255,0.035);border-radius:9px;padding:6px 8px;min-width:0;overflow:hidden}.mt-cel-stats>div>span:first-child{display:block;font-size:9.5px;font-weight:800;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px}.mt-cel-stats .mt-v-num{font-size:12.5px}.mt-cel-tipo{padding:0 12px 8px}.mt-cel-tipo>div{flex-direction:row!important;align-items:center!important;flex-wrap:wrap;gap:8px!important}.mt-cel-acc{padding:0 12px 12px}.mt-cel-acc>div{justify-content:flex-start!important;gap:6px!important}.mt-cel-acc button{min-height:36px;padding:7px 13px!important;font-size:12.5px!important}.mt-cel-foto>div>div{width:56px!important;height:56px!important}@media(max-width:700px){.mt-tabs{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px!important}.mt-tabs .mt-v-tab{padding:9px 10px;gap:8px}.mt-tabs .mt-v-tab span{white-space:normal!important;line-height:1.2}.mt-desc-row>p{flex:1 1 100%!important;min-width:0!important}.mt-desc-row>input{width:100%!important;flex:1 1 100%}.mt-top-deps{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.mt-top-deps::-webkit-scrollbar{display:none}.mt-top-deps>button{flex-shrink:0}.mt-top-acc{margin-left:0!important}.mt-cont-stats{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 8px!important;width:100%}.mt-cont-stats>.mt-cont-m3{display:none!important}.mt-cont-stats>.mt-plata{grid-column:span 2;padding:6px 10px!important}.mt-cont-stats>.mt-plata>span:last-child{font-size:15px!important}.mt-cont-btns{grid-column:span 3}.mt-cont-btns>button{flex:1;min-height:36px}.mt-cont-btns>button:first-child{flex:2}.mt-cont-stats>span:last-child{justify-self:end;align-self:center}}@container (max-width:1060px){.mt-v-head{display:none}.mt-v-grid{grid-template-columns:26px 64px minmax(0,1fr) minmax(0,1fr) !important}.mt-v-det{padding-left:16px !important;grid-template-columns:1fr !important}}`}</style>
 
     {/* Barra: depósitos + acciones */}
@@ -21463,6 +21466,7 @@ function MaritimePanel({token,allClients=[]}){
                   ?accion(creatingOp?"Creando ops…":<>{ico(["M20 6 9 17l-5-5"])}Recibido</>,()=>setContainerStatus(c,"arribado"),"linear-gradient(135deg,#22c55e,#16a34a)","#04230f","Lo recibiste: crea las operaciones, manda los mails de retiro y abre los costos",creatingOp)
                   :accion(<>⚓ Llegó</>,()=>setPuertoModal({c,fecha:hoyAR(),avisar:true}),"linear-gradient(135deg,#fb923c,#f97316)","#2a1203","Llegó a Buenos Aires y queda en aduana")}
                 {c.port_arrived_at&&icoBtn("Mandar a los clientes el mail de que llegó (no se repite)",()=>avisarPuerto(c),["M4 6h16v12H4z","m4 7 8 6 8-6"],"#60a5fa")}
+                {!c.port_arrived_at&&(c.departed_at||c.vessel_imo||c.tracking_vessel)&&icoBtn("Ver el buque en el mapa",()=>setBuqueMt(c),["M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z","M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"],"#38bdf8")}
                 {icoBtn("Editar contenedor",()=>setEditingContainer(c),["M12 20h9","M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"],"#93c5fd")}
                 {icoBtn("Eliminar contenedor",()=>delContainer(c),["M3 6h18","M8 6V4h8v2","M19 6l-1 14H6L5 6","M10 11v6","M14 11v6"],"#f87171")}
               </div>

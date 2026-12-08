@@ -10,6 +10,7 @@ import { toast, confirmDialog } from "../../../lib/ui";
 import DatePicker from "../../components/DatePicker";
 import { NAVIERAS, navieraDe } from "../../../lib/navieras";
 import { hoyAR } from "../../../lib/fecha-ar";
+import BuqueMapa from "./BuqueMapa";
 
 const GOLD = "#B8956A", GOLD_LIGHT = "#E8D098";
 const useEsCelu = () => { const [c, setC] = useState(false); useEffect(() => { const f = () => setC(window.innerWidth < 760); f(); window.addEventListener("resize", f); return () => window.removeEventListener("resize", f); }, []); return c; };
@@ -92,6 +93,7 @@ export default function FclContenedoresTab({ op, setOp, token }) {
   const [lo, setLo] = useState(true);
   const [leyendo, setLeyendo] = useState(false);
   const [rastreando, setRastreando] = useState(null);
+  const [buque, setBuque] = useState(null); // contenedor del que se mira el buque en el mapa
   const modo = op.maritime_mode || "lcl";
   const load = async () => {
     const r = await dq("operation_containers", { token, filters: `?operation_id=eq.${op.id}&select=*&order=created_at.asc` });
@@ -212,6 +214,7 @@ export default function FclContenedoresTab({ op, setOp, token }) {
                 <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                   {c.bl_url && <a href={c.bl_url} target="_blank" rel="noreferrer" style={{ fontSize: 12.5, fontWeight: 700, color: "#8CC8F5", textDecoration: "none" }}>Ver BL</a>}
                   {link && <a href={link} target="_blank" rel="noreferrer" style={{ height: 32, display: "inline-flex", alignItems: "center", padding: "0 12px", borderRadius: 9, border: "1px solid rgba(140,200,245,0.35)", color: "#8CC8F5", fontSize: 12.5, fontWeight: 700, textDecoration: "none" }}>Rastrear en {navieraDe(c.shipping_line)?.n} ↗</a>}
+                  {!c.discharged_at && <button type="button" onClick={() => setBuque(c)} style={{ height: 32, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(56,189,248,0.4)", background: "transparent", color: "#7dd3fc", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>Buque en el mapa</button>}
                   {auto && <button type="button" onClick={() => rastrear(c)} disabled={rastreando === c.id} style={{ height: 32, padding: "0 12px", borderRadius: 9, border: "1px solid rgba(232,208,152,0.35)", background: "transparent", color: GOLD_LIGHT, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{rastreando === c.id ? "Consultando…" : "Actualizar seguimiento"}</button>}
                 </div>
               </div>
@@ -275,5 +278,11 @@ export default function FclContenedoresTab({ op, setOp, token }) {
           <button type="button" onClick={async () => { try { await agregar(); load(); } catch (e) { toast(e.message, "error"); } }} style={{ height: 44, padding: "0 16px", borderRadius: 11, border: "1px solid rgba(255,255,255,0.12)", background: "transparent", color: "rgba(255,255,255,0.75)", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>+ Contenedor a mano</button>
         </div>}
       </>}
+    {buque && <BuqueMapa contenedor={buque.container_number} buque={buque.tracking_vessel || buque.vessel} imo={buque.vessel_imo} color={navieraDe(buque.shipping_line)?.c || "#60a5fa"} onClose={() => setBuque(null)} onGuardar={async ({ imo, buque: nombre }) => {
+      const body = { vessel_imo: imo }; if (nombre && !buque.vessel) body.vessel = nombre;
+      const r = await dq("operation_containers", { method: "PATCH", token, filters: `?id=eq.${buque.id}`, body });
+      if (!Array.isArray(r)) { toast("No se pudo guardar el buque", "error"); return false; }
+      load(); return true;
+    }} />}
   </div>;
 }
