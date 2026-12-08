@@ -13,6 +13,8 @@
 // embebidos) sale en paralelo con la verificación del cliente. Antes eran cuatro esperas en fila y
 // la tarjeta aparecía varios segundos después que el resto del portal.
 
+import { imoValido, nombreBuque } from "../../../../lib/buque";
+
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
 const SB_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5oZnNsdml4aGxiaXlmbWVkbWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4MzM5NjEsImV4cCI6MjA5MTQwOTk2MX0.5TDSTpaPBHDGc2ML5u-UT3ct8_a4rwy6SSEQkbJy3cY";
@@ -126,6 +128,8 @@ export async function GET(req) {
         en_puerto: c ? (c.port_arrived_at || null) : null,
         // Naviera (21/10/2026): el portal muestra su logo y pinta la tarjeta con su color.
         naviera: c ? (c.shipping_line || null) : null,
+        // Buque (08/12/2026): nombre e IMO para el mapa de posición del portal, mientras navega.
+        buque: c && !c.port_arrived_at && imoValido(c.vessel_imo) ? { nombre: nombreBuque(c.tracking_vessel) || null, imo: c.vessel_imo } : null,
         entrega_estimada: addDays(c?.port_arrived_at || eta, 14),
         transbordo: tb > 0 ? { dias: tb, lugar: c.transbordo_lugar || "Brasil" } : null,
         cargas: [], bultos: 0, cbm: 0, _fob: 0, _ships: [],

@@ -6,26 +6,12 @@
 // MarineTraffic…), de donde se saca solo.
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { imoValido, leerImo, nombreBuque, urlMapaBuque } from "../../../lib/buque";
 
 const GOLD_LIGHT = "#E8D098";
 
-// IMO: 7 dígitos, el último es verificador (d1×7 + d2×6 + … + d6×2, último dígito de la suma).
-export const imoValido = (s) => {
-  const t = String(s || "");
-  if (!/^\d{7}$/.test(t)) return false;
-  let suma = 0;
-  for (let i = 0; i < 6; i++) suma += Number(t[i]) * (7 - i);
-  return suma % 10 === Number(t[6]);
-};
-// Saca el IMO de lo que se pegue: "9968865", "IMO 9968865" o un link que lo traiga. El MMSI (9 dígitos) no se confunde.
-export const leerImo = (txt) => {
-  const grupos = String(txt || "").match(/(?<!\d)\d{7}(?!\d)/g) || [];
-  return grupos.find(imoValido) || null;
-};
-// "KOTA EMBUN 008W" → "KOTA EMBUN": el número de viaje no es parte del nombre.
-export const nombreBuque = (s) => String(s || "").trim().replace(/\s+[A-Z]{0,3}\d{2,}[A-Z]{0,2}$/i, "").trim();
-
-const urlMapa = (imo) => `https://www.vesselfinder.com/aismap?zoom=5&lat=undefined&lon=undefined&width=100%25&height=600&names=true&imo=${imo}&track=true&fleet=false&fleet_name=false&clicktoact=false&store_pos=false&ra=${encodeURIComponent(typeof window !== "undefined" ? window.location.origin : "")}`;
+export { imoValido, leerImo, nombreBuque };
+const urlMapa = urlMapaBuque;
 
 // Ícono del botón (pin de mapa), para usar donde haga falta.
 export const IconoMapa = ({ size = 15 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z" /><circle cx="12" cy="10" r="2.5" /></svg>;
