@@ -1401,6 +1401,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     // hacia que una pestaña con datos viejos los pisara (caso AC-0252: el presupuesto 2.500
     // volvio solo a 1.030,98 y la deuda aplicada se borro en el cierre, 05/08).
     delete rest.debt_applied_usd;delete rest.credit_applied_usd;
+    // "Va sin legajo" tiene su propio guardado (Legajo, Entregas o al cerrar): una pestaña vieja no lo pisa.
+    delete rest.sin_legajo_at;
     delete rest.budget_total;delete rest.budget_taxes;delete rest.budget_flete;
     delete rest.budget_seguro;delete rest.budget_surcharge;delete rest.budget_mode;
     delete rest.account_balance_usd;
@@ -1889,6 +1891,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     // hacia que una pestaña con datos viejos los pisara (caso AC-0252: el presupuesto 2.500
     // volvio solo a 1.030,98 y la deuda aplicada se borro en el cierre, 05/08).
     delete rest.debt_applied_usd;delete rest.credit_applied_usd;
+    // "Va sin legajo" tiene su propio guardado (Legajo, Entregas o al cerrar): una pestaña vieja no lo pisa.
+    delete rest.sin_legajo_at;
     delete rest.budget_total;delete rest.budget_taxes;delete rest.budget_flete;
     delete rest.budget_seguro;delete rest.budget_surcharge;delete rest.budget_mode;
     delete rest.account_balance_usd;
