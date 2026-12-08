@@ -164,8 +164,10 @@ function Accesos({ token, lista, onCambio }) {
 
 function Panel({ sesion, perfil, chat, turno, onSalir }) {
   const token = sesion.access_token;
-  const admin = perfil.role === "admin";
-  const ctx = { token, admin, rol: admin ? "admin" : "empleado", perfil };
+  // `admin` acá decide si se muestra la plata (saldos, facturado): la ven el admin y el vendedor.
+  const vendedor = perfil.role === "empleado" && !!perfil.is_vendedor;
+  const admin = perfil.role === "admin" || vendedor;
+  const ctx = { token, admin, vendedor, rol: perfil.role === "admin" ? "admin" : "empleado", perfil };
   // est: { v: "cargando" | "ficha" | "sinFicha" | "elegir" }
   const [est, setEst] = useState({ v: "cargando" });
   const [creando, setCreando] = useState(false);
@@ -282,7 +284,7 @@ export default function PanelPage() {
   const [chat, setChat] = useState(null); // null = todavía no se sabe · { nada: true } = sin chat abierto
   const [turno, setTurno] = useState(0);
   const validar = async (s) => {
-    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email` });
+    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email,is_vendedor` });
     const prof = arr(p)[0];
     if (!prof) return { error: "No se pudo cargar tu perfil." };
     if (!["admin", "empleado"].includes(prof.role)) return { error: "Tu cuenta no tiene acceso al CRM." };

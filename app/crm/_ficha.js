@@ -25,7 +25,8 @@ const diasDesde = (f) => (f ? Math.floor((Date.now() - new Date(f).getTime()) / 
 // onProducto: avisa la respuesta sugerida del analizador de productos (el panel de WhatsApp la deja
 // como acceso rápido arriba de la caja de mensaje).
 export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag, onProducto }) {
-  const { token, admin, ir } = ctx;
+  const { token, ir } = ctx;
+  const admin = ctx.admin || ctx.vendedor; // acá `admin` = ve la plata (facturado y saldos), 08/12/2026
   // Paleta: la del CRM, o la de WhatsApp cuando va al costado del chat.
   const K = wa ? { panel: "transparent", line: W.line, mute: W.mute, sub: W.sub, txt: W.txt, hi: W.acento, ok: "#8fc0ff", caja: W.caja } : { panel: C.panel, line: C.line, mute: C.mute, sub: C.sub, txt: C.txt, hi: C.goldHi, ok: C.green, caja: "rgba(255,255,255,0.04)" };
   const [d, setD] = useState(null);

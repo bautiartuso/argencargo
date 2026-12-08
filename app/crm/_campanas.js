@@ -1,8 +1,8 @@
 "use client";
 // Campañas (30/10/2026): qué anuncio trae leads que importan. Por campaña → conjunto → anuncio:
 // gasto (Meta Ads), leads que escribieron por ese anuncio, cuántos hablaron, cotizaron e importaron,
-// facturado y costo por lead / por importador. La plata la ve solo el admin (la RPC la devuelve null
-// al empleado). Abajo, los que escribieron sin anuncio, para comparar.
+// facturado y costo por lead / por importador. La plata la ven el admin y el vendedor (08/12/2026); al
+// empleado común la RPC se la devuelve null. Abajo, los que escribieron sin anuncio, para comparar.
 // 08/12/2026: debajo, quiénes llegaron y en qué quedó cada uno (RPC crm_campana_personas). Tocar un
 // anuncio de la tabla deja solo a los que llegaron por ese.
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -26,7 +26,8 @@ const quedo = (f) => {
 };
 
 export default function Campanas({ ctx }) {
-  const { token, admin, movil, ir } = ctx;
+  const { token, movil, ir } = ctx;
+  const admin = ctx.admin || ctx.vendedor; // acá `admin` = ve la plata
   const [rango, setRango] = useState("30");
   const [filas, setFilas] = useState(null);
   const [organico, setOrganico] = useState(null);
