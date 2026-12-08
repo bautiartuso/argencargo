@@ -68,7 +68,7 @@ const CSS = `
 .sg-tab b{font-weight:800;color:${C.mute};font-variant-numeric:tabular-nums}
 .sg-tab:hover{border-color:${C.lineHi};color:${C.txt}}
 .sg-tab.on{border-color:${C.goldHi};background:rgba(232,208,152,.12);color:${C.goldHi}}.sg-tab.on b{color:${C.goldHi}}.sg-tab.on i{opacity:1}
-.sg-head,.sg-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(200px,1.45fr) minmax(210px,1.6fr) 104px 116px;gap:16px;align-items:center;padding-left:16px;padding-right:12px}
+.sg-head,.sg-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(200px,1.45fr) minmax(210px,1.6fr) 138px 116px;gap:16px;align-items:center;padding-left:16px;padding-right:12px}
 .sg-head{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.mute};padding-bottom:8px}
 .sg-row{position:relative;padding-top:12px;padding-bottom:12px;border-top:1px solid rgba(255,255,255,.06);cursor:pointer;transition:background .15s}
 .sg-row::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:3px;background:var(--c)}
@@ -153,7 +153,7 @@ function SeguimientoPanelBase({ token, ir }) {
     setRows(todo); setLo(false);
   }, [token]);
   useEffect(() => { cargar(); }, [cargar]);
-  // "En juego" en ganancia (admin y vendedor): margen por servicio y ganancia promedio por cliente.
+  // "En juego" en ganancia (admin y vendedor): margen por servicio y margen histórico de cada cliente.
   // Al empleado común la ruta le dice que no y sigue viendo el total.
   const [mg, setMg] = useState(null);
   useEffect(() => { api("/api/crm/margenes").then((r) => { if (r && r.canales) setMg(r); }).catch(() => {}); }, []);
@@ -161,7 +161,8 @@ function SeguimientoPanelBase({ token, ir }) {
     const m = c.m;
     if (!(m.monto > 0)) return null;
     if (!mg) return { v: m.monto, t: m.montoTxt };
-    if (m.montoTxt === "por importación" && mg.clientes?.[c.id] > 0) return { v: mg.clientes[c.id], t: "ganancia por importación", total: m.monto };
+    const mc = m.montoTxt === "por importación" ? mg.clientes?.[c.id] : 0;
+    if (mc > 0) return { v: m.monto * Math.min(mc, 1), t: "ganancia por importación", total: m.monto };
     const k = m.montoTxt === "cotización" ? canalOp(c.uq?.canal || c.ultima_quote_canal) : "todos";
     const margen = (mg.canales?.[k]?.n >= 5 ? mg.canales[k] : mg.canales?.todos)?.margen;
     if (!(margen > 0)) return { v: m.monto, t: m.montoTxt };
