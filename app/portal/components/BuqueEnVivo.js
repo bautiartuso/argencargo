@@ -18,7 +18,7 @@ export default function BuqueEnVivo({ nombre, imo, color, textoCargando, textoCe
   }, [onClose]);
 
   return createPortal(
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(3,8,18,0.84)", zIndex: 3000, display: "flex", alignItems: "center", justifyContent: "center", padding: celu ? 0 : 24 }}>
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(3,8,18,0.84)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", padding: celu ? 0 : 24 }}>
       <div onClick={(e) => e.stopPropagation()} style={{ background: "#0F1D33", border: celu ? "none" : `1px solid ${color || "rgba(232,208,152,0.45)"}`, borderRadius: celu ? 0 : 18, width: "100%", maxWidth: 1180, height: celu ? "100%" : "min(88vh,780px)", display: "flex", flexDirection: "column", overflow: "hidden", color: "#fff", boxShadow: "0 30px 80px rgba(0,0,0,0.6)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: celu ? "calc(env(safe-area-inset-top, 0px) + 12px) 14px 12px" : "14px 18px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
           <div style={{ minWidth: 0, fontSize: 16.5, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>🚢 {nombre}</div>

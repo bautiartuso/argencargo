@@ -145,8 +145,8 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
 
         {/* Datos del viaje */}
         <div className="mc-strip" style={{margin:"0 20px",borderRadius:14,border:`1px solid ${LINEA}`,background:"rgba(0,0,0,0.16)",overflow:"hidden"}}>
-          {nav&&celda(t("mar2.carrier"),<span style={{display:"inline-flex",alignItems:"center",gap:10}}>{logoNav(30)}<span>{nav.n}</span></span>,{flex:"1.2 1 180px"})}
-          {g.buque?.nombre&&!dep&&celda(t("mar2.vessel"),g.buque.nombre,{flex:"1 1 150px"})}
+          {nav&&celda(t("mar2.carrier"),<span style={{display:"inline-flex",alignItems:"center",gap:10}}>{logoNav(30)}<span style={{minWidth:0}}>{nav.n}{g.buque?.nombre&&<span style={{display:"block",marginTop:2,fontSize:12,fontWeight:700,color:SUB,letterSpacing:"0.02em"}}>{g.buque.nombre}</span>}</span></span>,{flex:"1.2 1 180px"})}
+          {g.buque?.nombre&&!dep&&!nav&&celda(t("mar2.vessel"),g.buque.nombre,{flex:"1 1 150px"})}
           {g.contenedor&&celda(t("mar2.container"),<span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:17,letterSpacing:"0.04em",color:ORO}}>{g.contenedor}</span>,{flex:"1.3 1 190px"})}
           {celda(t("mar2.origin"),usa?t("origin.usa"):t("origin.china"),{flex:"0.8 1 130px"})}
           {g.en_puerto&&!dep?celda(t("mar2.arrivalConfirmed"),fD(g.en_puerto)):celda(t("mar2.arrival"),dep||!g.eta_puerto?<span style={{fontSize:13.5,color:SUB,fontWeight:700}}>{t("mar2.etaSoon")}</span>:fD(g.eta_puerto))}
