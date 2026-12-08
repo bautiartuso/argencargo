@@ -198,7 +198,7 @@ function Shell({ sesion, perfil, onLogout }) {
         </div>
       </div>
       {perfil.role === "admin" && <button onClick={() => verComo(!comoVendedor)} style={{ width: "100%", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, background: comoVendedor ? "rgba(184,149,106,0.12)" : "transparent", border: `1px solid ${comoVendedor ? "rgba(184,149,106,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: 8, color: comoVendedor ? C.goldHi : "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}>{comoVendedor ? "Volver a mi vista" : "Ver como vendedor"}</button>}
-      {!(perfil.role === "empleado" && perfil.is_vendedor) && <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>}
+      {!vendedor && <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>}
       <button onClick={onLogout} style={{ width: "100%", padding: "8px 10px", fontSize: 11.5, background: "transparent", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, letterSpacing: "0.04em", fontFamily: "inherit" }}>Cerrar sesión</button>
     </div>
   </>;

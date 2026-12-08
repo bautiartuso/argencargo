@@ -167,7 +167,8 @@ export function ObjetivosPanel() {
   const escalones = data.escalones || [];
   const c = comisionDe(m.limpio, escalones);
   const idx = meses.indexOf(m);
-  const ant = idx > 0 ? meses[idx - 1] : null;
+  // Al vendedor la cuenta le corre desde su mes de arranque: no se compara contra un mes anterior a ese.
+  const ant = idx > 0 && !(data.desde && meses[idx - 1].mes < data.desde) ? meses[idx - 1] : null;
   const acumulado = meses.reduce((s, x) => s + x.comision, 0);
   const conOps = meses.filter((x) => x.nOps > 0);
   const mejor = meses.reduce((b, x) => (x.comision > (b?.comision || 0) ? x : b), null);
