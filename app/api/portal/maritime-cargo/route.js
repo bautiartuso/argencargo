@@ -14,7 +14,7 @@
 // la tarjeta aparecía varios segundos después que el resto del portal.
 
 import { imoValido, nombreBuque } from "../../../../lib/buque";
-import { puertoDe } from "../../../../lib/ruta-maritima";
+import { puertoDe, escalasDelViaje } from "../../../../lib/ruta-maritima";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
@@ -112,6 +112,14 @@ export async function GET(req) {
     return 0;
   };
 
+  // Itinerario real de los buques que navegan (08/12/2026): escalas con su hora, para el mapa.
+  const imos = [...new Set(list.map((s) => s.maritime_containers).filter((c) => c && !c.port_arrived_at && imoValido(c.vessel_imo)).map((c) => c.vessel_imo))];
+  const itinerario = {};
+  if (imos.length) {
+    const f = await svc(`/rest/v1/vessel_schedules?imo=in.(${imos.join(",")})&select=imo,escalas`);
+    (Array.isArray(f) ? f : []).forEach((b) => { itinerario[b.imo] = b.escalas; });
+  }
+
   // Una tarjeta por contenedor (esas cargas van a ser UNA operación) y una por depósito para lo
   // que todavía espera contenedor.
   const groups = {};
@@ -121,6 +129,7 @@ export async function GET(req) {
     if (!groups[key]) {
       const tb = c ? Number(c.transbordo_dias || 0) : 0;
       const eta = c ? (tb > 0 ? addDays(c.eta, tb) : (c.eta || null)) : null;
+      const salida = c ? puertoSalida(c.tracking_events) : null;
       groups[key] = {
         id: key,
         etapa: c ? "transito" : "deposito",
@@ -139,7 +148,10 @@ export async function GET(req) {
         buque: c && !c.port_arrived_at && imoValido(c.vessel_imo) ? { nombre: nombreBuque(c.tracking_vessel) || null, imo: c.vessel_imo } : null,
         // Puerto de salida (08/12/2026): clave del puerto donde la naviera marcó el zarpe ("ningbo",
         // "shanghai"…), para dibujar el recorrido en el mapa. Null = no se sabe: sale "de China".
-        puerto_salida: c ? puertoSalida(c.tracking_events) : null,
+        puerto_salida: salida,
+        // Escalas del buque en ESTE viaje (08/12/2026), del puerto de carga a Buenos Aires, con hora
+        // real o estimada. Null = no hay itinerario: el mapa dibuja la ruta estimada por fechas.
+        escalas: c && !c.port_arrived_at && itinerario[c.vessel_imo] ? escalasDelViaje(itinerario[c.vessel_imo], { puerto: salida, zarpo: c.departed_at }) : null,
         entrega_estimada: addDays(c?.port_arrived_at || eta, 14),
         transbordo: tb > 0 ? { dias: tb, lugar: c.transbordo_lugar || "Brasil" } : null,
         cargas: [], bultos: 0, cbm: 0, _fob: 0, _ships: [],

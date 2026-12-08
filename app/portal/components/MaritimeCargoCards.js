@@ -2,7 +2,11 @@
 import { useState, useEffect } from "react";
 import { useT } from "../../../lib/i18n-portal";
 import { navieraDe } from "../../../lib/navieras";
+import dynamic from "next/dynamic";
 import BuqueEnVivo from "./BuqueEnVivo";
+
+// Vista previa del recorrido adentro de la tarjeta (08/12/2026): un dibujo liviano, se baja aparte.
+const VistaMapa = dynamic(() => import("./MapaRecorrido"), { ssr: false, loading: () => <div style={{ width: "100%", aspectRatio: "1000 / 473", maxHeight: 300, background: "#0A1730" }} /> });
 
 // Cargas marítimas que todavía no son operación (28/09/2026, rediseño 29/09): tarjetas flotantes
 // dentro de "En curso", sin número de operación. Paleta de la marca (navy, blanco y dorado): nada
@@ -93,7 +97,7 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
   const lbl={margin:0,fontSize:10,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:SUB};
   const celda=(l,v,extra)=><div className="mc-celda" style={extra}><p style={lbl}>{l}</p><div style={{marginTop:5,fontSize:15,fontWeight:800,color:TX,fontVariantNumeric:"tabular-nums"}}>{v}</div></div>;
   return <div style={{display:"flex",flexDirection:"column",gap:14,marginBottom:16}}>
-    <style>{`.mc-card{transition:box-shadow .2s ease,border-color .2s ease}.mc-card:hover{border-color:rgba(232,208,152,0.35)!important;box-shadow:0 20px 44px rgba(0,0,0,0.38)}.mc-strip{display:flex;flex-wrap:wrap}.mc-celda{flex:1 1 150px;padding:12px 16px;border-left:1px solid ${LINEA}}.mc-celda:first-child{border-left:none}.mc-det{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px}.mc-fila{display:grid;grid-template-columns:130px minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid ${LINEA}}.mc-fila:first-child{border-top:none}.mc-ruta{display:flex;margin:0 20px 14px;padding:16px 10px 12px;border-radius:14px;border:1px solid ${LINEA};background:rgba(0,0,0,0.16)}.mc-paso{flex:1 1 0;min-width:0;text-align:center}.mc-paso-linea{display:flex;align-items:center;margin-bottom:9px}.mc-nodo{width:26px;height:26px;flex-shrink:0;border-radius:999px;display:flex;align-items:center;justify-content:center;margin:0 4px}.mc-tramo{flex:1;height:3px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden}.mc-paso-l{margin:0 6px;font-size:12.5px;line-height:1.25}.mc-paso-s{margin:3px 6px 0;font-size:11.5px;line-height:1.3}@media(max-width:700px){.mc-ruta{flex-direction:column;gap:0;padding:14px 16px}.mc-paso{display:grid;grid-template-columns:26px minmax(0,1fr);column-gap:12px;padding:0;text-align:left}.mc-paso-linea{flex-direction:column;align-items:center;gap:0;margin:0;grid-row:1/span 2;align-self:stretch}.mc-nodo{margin:0}.mc-tramo{width:3px;height:auto;flex:1;min-height:9px}.mc-tramo>span{width:100%!important;height:var(--h,0%);margin-left:0!important}.mc-paso-l{padding-top:4px;margin:0}.mc-paso-s{padding-bottom:12px;margin:3px 0 0}.mc-galeria{max-width:280px}.mc-celda{flex:1 1 45%;border-left:none;border-top:1px solid ${LINEA}}.mc-det{grid-template-columns:1fr}.mc-fila{grid-template-columns:1fr;gap:4px}.mc-pie{flex-direction:column;align-items:stretch!important}.mc-pie-total{text-align:left!important}}`}</style>
+    <style>{`.mc-card{transition:box-shadow .2s ease,border-color .2s ease}.mc-card:hover{border-color:rgba(232,208,152,0.35)!important;box-shadow:0 20px 44px rgba(0,0,0,0.38)}.mc-mapa{transition:border-color .2s ease}.mc-mapa:hover{border-color:rgba(232,208,152,0.65)!important}.mc-strip{display:flex;flex-wrap:wrap}.mc-celda{flex:1 1 150px;padding:12px 16px;border-left:1px solid ${LINEA}}.mc-celda:first-child{border-left:none}.mc-det{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px}.mc-fila{display:grid;grid-template-columns:130px minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid ${LINEA}}.mc-fila:first-child{border-top:none}.mc-ruta{display:flex;margin:0 20px 14px;padding:16px 10px 12px;border-radius:14px;border:1px solid ${LINEA};background:rgba(0,0,0,0.16)}.mc-paso{flex:1 1 0;min-width:0;text-align:center}.mc-paso-linea{display:flex;align-items:center;margin-bottom:9px}.mc-nodo{width:26px;height:26px;flex-shrink:0;border-radius:999px;display:flex;align-items:center;justify-content:center;margin:0 4px}.mc-tramo{flex:1;height:3px;border-radius:999px;background:rgba(255,255,255,0.1);overflow:hidden}.mc-paso-l{margin:0 6px;font-size:12.5px;line-height:1.25}.mc-paso-s{margin:3px 6px 0;font-size:11.5px;line-height:1.3}@media(max-width:700px){.mc-ruta{flex-direction:column;gap:0;padding:14px 16px}.mc-paso{display:grid;grid-template-columns:26px minmax(0,1fr);column-gap:12px;padding:0;text-align:left}.mc-paso-linea{flex-direction:column;align-items:center;gap:0;margin:0;grid-row:1/span 2;align-self:stretch}.mc-nodo{margin:0}.mc-tramo{width:3px;height:auto;flex:1;min-height:9px}.mc-tramo>span{width:100%!important;height:var(--h,0%);margin-left:0!important}.mc-paso-l{padding-top:4px;margin:0}.mc-paso-s{padding-bottom:12px;margin:3px 0 0}.mc-galeria{max-width:280px}.mc-celda{flex:1 1 45%;border-left:none;border-top:1px solid ${LINEA}}.mc-det{grid-template-columns:1fr}.mc-fila{grid-template-columns:1fr;gap:4px}.mc-pie{flex-direction:column;align-items:stretch!important}.mc-pie-total{text-align:left!important}}`}</style>
     {cargo.map(g=>{
       const abierta=abiertas.has(g.id);
       const toggle=()=>setAbiertas(p=>{const n=new Set(p);n.has(g.id)?n.delete(g.id):n.add(g.id);return n;});
@@ -116,7 +120,7 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
       const nav=!dep?navieraDe(g.naviera):null;const nc=nav?.c||null;
       // Recorrido en el mapa (08/12/2026): cualquier carga que ya zarpó de China y tiene fecha de
       // llegada, tenga o no cargado el buque. Desde Estados Unidos la ruta es otra: no se dibuja.
-      const viaje=!dep&&!usa&&g.zarpo&&g.eta_puerto&&g.eta_puerto>g.zarpo?{puerto:g.puerto_salida||null,zarpo:g.zarpo,eta:g.eta_puerto,transbordo:g.transbordo||null}:null;
+      const viaje=!dep&&!usa&&g.zarpo&&g.eta_puerto&&g.eta_puerto>g.zarpo?{puerto:g.puerto_salida||null,zarpo:g.zarpo,eta:g.eta_puerto,transbordo:g.transbordo||null,escalas:g.escalas||null}:null;
       const logoNav=(h)=>!nav?null:nav.sq?<img src={nav.logo} alt={nav.n} style={{width:h,height:h,borderRadius:h*0.24,objectFit:"cover",display:"block",flexShrink:0}}/>:<span style={{width:h*2.1,height:h,borderRadius:h*0.24,background:"#fff",display:"inline-flex",alignItems:"center",justifyContent:"center",padding:`0 ${Math.round(h*0.18)}px`,boxSizing:"border-box",flexShrink:0}}><img src={nav.logo} alt={nav.n} style={{maxWidth:"100%",maxHeight:h*0.62,objectFit:"contain",display:"block"}}/></span>;
       return <div key={g.id} className="mc-card" style={{borderRadius:20,border:`1px solid ${nc?nc+"8c":"rgba(255,255,255,0.12)"}`,borderTop:nc?`4px solid ${nc}`:undefined,background:nc?`linear-gradient(160deg,${nc}55 0%,${nc}1f 38%,${nc}08 70%,rgba(255,255,255,0.02) 100%)`:"linear-gradient(160deg,rgba(255,255,255,0.055),rgba(255,255,255,0.015))",boxShadow:"0 14px 34px rgba(0,0,0,0.3)",overflow:"hidden"}}>
         {/* Encabezado */}
@@ -137,13 +141,21 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
           return <div style={{display:"flex",gap:6,flexWrap:"wrap",margin:"-6px 20px 14px"}}>{chips.map(c=><span key={c} style={{fontSize:11.5,fontWeight:700,padding:"4px 10px",borderRadius:999,background:"rgba(255,255,255,0.06)",border:`1px solid ${LINEA}`,color:"rgba(255,255,255,0.8)"}}>{c}</span>)}</div>;})()}
 
         {/* Ruta del viaje */}
-        {(()=>{const r=rutaDe(g,dep,usa,cargando,cargas);return <>
+        {(()=>{const r=rutaDe(g,dep,usa,cargando,cargas);
+          const enViaje=!dep&&!g.en_puerto;
+          const abrirMapa=()=>setBuque({nombre:g.buque?.nombre||nav?.n||t("mar2.stageSea"),imo:g.buque?.imo||null,color:nc?nc+"8c":null,viaje});
+          return <>
           <Ruta r={r}/>
-          <div style={{margin:"0 20px 14px",padding:"13px 16px",borderRadius:14,background:"rgba(232,208,152,0.07)",border:"1px solid rgba(232,208,152,0.28)"}}>
+          {/* En viaje (08/12/2026): en vez del texto va el buque en el mapa; se toca y abre el mapa grande. */}
+          {enViaje&&viaje?<button type="button" className="mc-mapa" onClick={abrirMapa} aria-label={t("mar2.shipMapBtn")} style={{display:"block",position:"relative",width:"calc(100% - 40px)",margin:"0 20px 14px",padding:0,borderRadius:14,border:"1px solid rgba(232,208,152,0.28)",background:"#0A1730",overflow:"hidden",cursor:"pointer",fontFamily:"inherit"}}>
+            <VistaMapa viaje={viaje} mini/>
+            <span style={{position:"absolute",bottom:10,right:10,width:34,height:34,borderRadius:10,border:"1px solid rgba(232,208,152,0.5)",background:"rgba(12,24,46,0.86)",color:ORO,display:"flex",alignItems:"center",justifyContent:"center"}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6"/></svg></span>
+          </button>
+          :<div style={{margin:"0 20px 14px",padding:"13px 16px",borderRadius:14,background:"rgba(232,208,152,0.07)",border:"1px solid rgba(232,208,152,0.28)"}}>
             <p style={{margin:0,fontSize:14,fontWeight:800,color:TX}}>{msg?msg[0]:r.aduana?t("mar2.stageCustoms"):r.navegacion||t("mar2.stageSea")}</p>
             {r.siguiente&&<p style={{margin:"4px 0 0",fontSize:13,color:SUB,lineHeight:1.5}}><span style={{color:ORO,fontWeight:800}}>{t("mar2.nextStep")}:</span> {r.siguiente}</p>}
-            {!dep&&!g.en_puerto&&(g.buque||viaje)&&<button type="button" onClick={()=>setBuque({nombre:g.buque?.nombre||nav?.n||t("mar2.stageSea"),imo:g.buque?.imo||null,color:nc?nc+"8c":null,viaje:viaje?{...viaje,textoDia:r.navegacion}:null})} style={{marginTop:11,minHeight:42,padding:"0 16px",borderRadius:12,border:"1px solid rgba(232,208,152,0.55)",background:"rgba(232,208,152,0.12)",color:ORO,fontSize:14,fontWeight:800,fontFamily:"inherit",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:8}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>{t("mar2.shipMapBtn")}</button>}
-          </div>
+            {enViaje&&g.buque&&<button type="button" onClick={abrirMapa} style={{marginTop:11,minHeight:42,padding:"0 16px",borderRadius:12,border:"1px solid rgba(232,208,152,0.55)",background:"rgba(232,208,152,0.12)",color:ORO,fontSize:14,fontWeight:800,fontFamily:"inherit",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:8}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>{t("mar2.shipMapBtn")}</button>}
+          </div>}
         </>;})()}
 
         {/* Datos del viaje */}

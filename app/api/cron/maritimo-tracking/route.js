@@ -10,6 +10,8 @@
 // FCL (29/10/2026): también los contenedores enteros de las ops de Marítimo A (operation_containers)
 // que todavía no llegaron. Se actualiza el contenedor y la ETA de la op. POST { fcl_id } para uno.
 import { rastrearContenedor, soportaTracking, resumenEvento } from "../../../../lib/tracking/maritimo";
+import { codigoCosco, escalasCosco, fusionarEscalas } from "../../../../lib/tracking/buque-escalas";
+import { imoValido, nombreBuque } from "../../../../lib/buque";
 import { tgNotify } from "../../../../lib/telegram";
 import { payloadVerificado } from "../../../../lib/auth-server";
 
@@ -43,7 +45,7 @@ async function procesar(c) {
     body.tracking_events = r.eventos || [];
     body.tracking_last = resumenEvento(r.ultimo);
     body.tracking_vessel = r.buque || c.tracking_vessel || null;
-    if (r.buque && c.tracking_vessel && c.vessel_imo && r.buque.trim().toUpperCase() !== String(c.tracking_vessel).trim().toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
+    if (r.buque && c.tracking_vessel && c.vessel_imo && nombreBuque(r.buque).toUpperCase() !== nombreBuque(c.tracking_vessel).toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
     if (r.eta) {
       body.eta_naviera = r.eta;
       if (r.eta !== (c.eta || "").slice(0, 10)) { body.eta = r.eta; avisos.push(`📅 ETA ${c.code}: ${dd(c.eta)} → ${dd(r.eta)} (${r.naviera})`); }
@@ -71,7 +73,7 @@ async function procesarFcl(c) {
     body.tracking_events = r.eventos || [];
     body.tracking_last = resumenEvento(r.ultimo);
     body.tracking_vessel = r.buque || c.tracking_vessel || null;
-    if (r.buque && c.tracking_vessel && c.vessel_imo && r.buque.trim().toUpperCase() !== String(c.tracking_vessel).trim().toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
+    if (r.buque && c.tracking_vessel && c.vessel_imo && nombreBuque(r.buque).toUpperCase() !== nombreBuque(c.tracking_vessel).toUpperCase()) body.vessel_imo = null; // cambió de buque: el mapa pide el IMO nuevo
     if (r.eta) {
       body.eta_naviera = r.eta;
       if (r.eta !== (c.eta || "").slice(0, 10)) { body.eta = r.eta; avisos.push(`📅 ETA ${cod} (${c.container_number}): ${dd(c.eta)} → ${dd(r.eta)}`); }
@@ -97,6 +99,37 @@ async function correrFcl(ids = null) {
   return out;
 }
 
+// Itinerario de los buques que traen carga (08/12/2026): escalas reales y estimadas para el mapa
+// del portal. Cada buque se consulta como mucho cada 6 h (cada 24 h si COSCO no lo tiene).
+async function refrescarBuques() {
+  const q = await sb(`/maritime_containers?status=eq.en_transito&port_arrived_at=is.null&vessel_imo=not.is.null&select=vessel_imo,tracking_vessel`);
+  const buques = {};
+  (Array.isArray(q.data) ? q.data : []).forEach((c) => { const n = nombreBuque(c.tracking_vessel); if (imoValido(c.vessel_imo) && n) buques[c.vessel_imo] = n; });
+  const imos = Object.keys(buques);
+  if (!imos.length) return [];
+  const g = await sb(`/vessel_schedules?imo=in.(${imos.join(",")})&select=*`);
+  if (!g.ok || !Array.isArray(g.data)) return []; // falta migrations/2026_12_08_buque_escalas.sql
+  const guardados = Object.fromEntries(g.data.map((f) => [f.imo, f]));
+  const out = [];
+  for (const imo of imos) {
+    const fila = guardados[imo];
+    if (fila?.fuente === "manual") continue;
+    const edad = fila?.updated_at ? Date.now() - new Date(fila.updated_at).getTime() : Infinity;
+    if (edad < (fila?.fuente === "sin_datos" ? 24 : 6) * 3600e3) continue;
+    if (out.length) await pausa(2500);
+    try {
+      const codigo = fila?.cosco_code || (await codigoCosco(buques[imo]));
+      if (codigo === undefined) continue; // COSCO no respondió: queda para la próxima pasada
+      const nuevas = codigo ? await escalasCosco(codigo) : [];
+      if (!nuevas) continue;
+      const escalas = fusionarEscalas(fila?.escalas, nuevas);
+      await sb(`/vessel_schedules?on_conflict=imo`, { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ imo, nombre: buques[imo], cosco_code: codigo || null, fuente: codigo ? "cosco" : "sin_datos", escalas, updated_at: new Date().toISOString() }) });
+      out.push({ buque: buques[imo], escalas: escalas.length });
+    } catch {}
+  }
+  return out;
+}
+
 async function correr(ids = null) {
   const f = ids ? `id=in.(${ids.join(",")})` : `status=eq.en_transito&port_arrived_at=is.null`;
   const q = await sb(`/maritime_containers?${f}&select=*&order=created_at.desc`);
@@ -109,7 +142,9 @@ async function correr(ids = null) {
   if (!ids) out.push(...(await correrFcl()));
   const avisos = out.flatMap((o) => o.cambios || []);
   if (avisos.length) { try { await tgNotify(["🛰 Seguimiento marítimo", ...avisos].join("\n")); } catch {} }
-  return { ok: true, consultados: out.length, resultados: out };
+  let buques = [];
+  if (!ids) { try { buques = await refrescarBuques(); } catch {} }
+  return { ok: true, consultados: out.length, resultados: out, buques };
 }
 
 export async function GET(req) {
