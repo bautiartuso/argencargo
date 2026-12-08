@@ -219,6 +219,10 @@ const dqPage=async(t,{token,filters="",desde=0,hasta=59})=>{
 // la plata cuando entra un empleado (las ganancias y costos no son de su vista).
 let ROL_SESION="admin";
 const esEmpleado=()=>ROL_SESION==="empleado";
+// Vendedor (08/12/2026): empleado con la marca is_vendedor. En todo el panel es un empleado más (no
+// ve costos ni ganancias), salvo en la calculadora, donde ve la ganancia de lo que cotiza.
+let ES_VENDEDOR=false;
+const veGananciaCalc=()=>!esEmpleado()||ES_VENDEDOR;
 // Celular (01/10/2026): los paneles se rearman para el teléfono, no se achican.
 const useEsCelu=(ancho=760)=>{const [c,setC]=useState(false);useEffect(()=>{const f=()=>setC(window.innerWidth<ancho);f();window.addEventListener("resize",f);return()=>window.removeEventListener("resize",f);},[ancho]);return c;};
 // Rótulo del flete con su tarifa, para que el cliente vea de dónde sale el número (16/09/2026):
@@ -402,7 +406,7 @@ function NotifBell({token}){
 
 function AdminLogin({onLogin}){
   const [email,setEmail]=useState("");const [pw,setPw]=useState("");const [err,setErr]=useState("");const [lo,setLo]=useState(false);
-  const doLogin=async()=>{setLo(true);setErr("");try{const r=await ac("token?grant_type=password",{email,password:pw});if(r.error){setErr(r.error_description||"Credenciales inválidas");setLo(false);return;}const p=await dq("profiles",{token:r.access_token,filters:`?id=eq.${r.user.id}&select=*`});const prof=Array.isArray(p)?p[0]:null;if(!prof||!["admin","empleado"].includes(prof.role)){setErr("Acceso denegado.");setLo(false);return;}ROL_SESION=prof.role;const ss={token:r.access_token,refresh_token:r.refresh_token,user:r.user,profile:prof};saveSession(ss);onLogin(ss);}catch{setErr("Error de conexión.");}setLo(false);};
+  const doLogin=async()=>{setLo(true);setErr("");try{const r=await ac("token?grant_type=password",{email,password:pw});if(r.error){setErr(r.error_description||"Credenciales inválidas");setLo(false);return;}const p=await dq("profiles",{token:r.access_token,filters:`?id=eq.${r.user.id}&select=*`});const prof=Array.isArray(p)?p[0]:null;if(!prof||!["admin","empleado"].includes(prof.role)){setErr("Acceso denegado.");setLo(false);return;}ROL_SESION=prof.role;ES_VENDEDOR=prof.role==="empleado"&&!!prof.is_vendedor;const ss={token:r.access_token,refresh_token:r.refresh_token,user:r.user,profile:prof};saveSession(ss);onLogin(ss);}catch{setErr("Error de conexión.");}setLo(false);};
   return <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:DARK_BG,fontFamily:"'Inter','Segoe UI','Helvetica Neue',Arial,sans-serif",position:"relative",overflow:"hidden"}}>
     {/* Accent glows decorativos */}
     <div style={{position:"absolute",top:"-20%",right:"-10%",width:480,height:480,background:"radial-gradient(circle, rgba(184,149,106,0.12) 0%, transparent 70%)",pointerEvents:"none"}}/>
@@ -19477,7 +19481,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
             <div className="qc-total"><span>Total</span><strong>USD {fmt(effTotal)}</strong><button type="button" className="qc-pdf" title="PDF de la cotización para el cliente" onClick={()=>printPdf({...ch,...(hasRateOv?{flete:fleteEff,fleteRate:fleteRateEff}:{}),overweightSurcharge:owEff},{desEff,ivaDesEff,effTotalImp,effTotal,bd,certLines:cert.lines})}>PDF</button></div>
             {/* Costo (solo admin): el costo por rango cargado en Tarifas → Costos de flete. Antes
                 salía de un valor fijo de configuración y el Integral tomaba el mismo que LCL. */}
-            {!esEmpleado()?(()=>{
+            {veGananciaCalc()?(()=>{
               const costKey=isAer?"cost_aereo_usd_kg":ch.key==="maritimo_a_china"?"cost_maritimo_a_usd_cbm":"cost_maritimo_b_usd_cbm";
               const rateDef=ch.key==="maritimo_b"&&results?.origin==="USA"?costoMaritimoBUsa(config):(Number(ch.fleteCostRate||0)||Number(config[costKey]||0));
               const ovC=costOverride[ch.key];
@@ -24231,8 +24235,11 @@ export default function AdminPage(){
   // guardada: el servidor sigue viendo al admin, lo que cambia es lo que muestra el panel.
   const [comoEmpleado,setComoEmpleado]=useState(false);
   useEffect(()=>{const s=loadSession();if(s?.token&&["admin","empleado"].includes(s?.profile?.role)){
-    let como=false;try{const q=new URLSearchParams(window.location.search).get("como");if(q==="empleado")sessionStorage.setItem("ac_ver_como","empleado");if(q==="yo")sessionStorage.removeItem("ac_ver_como");como=s.profile.role==="admin"&&sessionStorage.getItem("ac_ver_como")==="empleado";if(q)window.history.replaceState(null,"",window.location.pathname);}catch{}
-    ROL_SESION=como?"empleado":s.profile.role;setComoEmpleado(como);setSession(como?{...s,profile:{...s.profile,role:"empleado"}}:s);}setRestoring(false);},[]);
+    let como=false,comoV=false;try{const q=new URLSearchParams(window.location.search).get("como");if(q==="empleado"||q==="vendedor")sessionStorage.setItem("ac_ver_como",q);if(q==="yo")sessionStorage.removeItem("ac_ver_como");const v=sessionStorage.getItem("ac_ver_como");como=s.profile.role==="admin"&&(v==="empleado"||v==="vendedor");comoV=como&&v==="vendedor";if(q)window.history.replaceState(null,"",window.location.pathname+window.location.hash);}catch{}
+    ROL_SESION=como?"empleado":s.profile.role;ES_VENDEDOR=comoV||(s.profile.role==="empleado"&&!!s.profile.is_vendedor);setComoEmpleado(como);setSession(como?{...s,profile:{...s.profile,role:"empleado"}}:s);
+    // La marca de vendedor se relee de la base: la sesión guardada puede ser de antes de que se la pusieran.
+    if(s.profile.role==="empleado")dq("profiles",{token:s.token,filters:`?id=eq.${s.user?.id||s.profile.id}&select=is_vendedor`}).then(r=>{const v=Array.isArray(r)&&r[0]?!!r[0].is_vendedor:null;if(v===null||v===!!s.profile.is_vendedor)return;ES_VENDEDOR=v;setSession(x=>x?{...x,profile:{...x.profile,is_vendedor:v}}:x);}).catch(()=>{});
+    }setRestoring(false);},[]);
   // Sesión siempre fresca (24/10/2026): el token vence a la hora y muchas pantallas usaban el de la
   // entrada (el legajo quedaba vacío con "Falta correr el SQL", el mail y la DSI fallaban). Cuando se
   // renueva, todo el panel pasa a usar el nuevo; y se renueva solo antes de que venza.
@@ -24246,7 +24253,7 @@ export default function AdminPage(){
   const logout=()=>{clearSession();setSession(null);};
   if(restoring)return <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:DARK_BG}}><p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p></div>;
   if(!session)return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AdminLogin onLogin={s=>{setSession(s);}}/></>;
-  return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AvisoVersion/>{comoEmpleado&&<div style={{position:"fixed",top:10,left:"50%",transform:"translateX(-50%)",zIndex:3000,display:"flex",alignItems:"center",gap:12,padding:"8px 10px 8px 16px",borderRadius:999,background:"linear-gradient(135deg,#1d4ed8,#2563eb)",border:"1px solid rgba(147,197,253,0.6)",boxShadow:"0 10px 30px rgba(0,0,0,0.45)",color:"#fff",fontSize:12.5,fontWeight:700,whiteSpace:"nowrap"}}>👁 Estás viendo el panel como Facu (empleado)<button type="button" onClick={salirComoEmpleado} style={{height:28,padding:"0 12px",borderRadius:999,border:"none",background:"#fff",color:"#1d4ed8",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Volver a mi vista</button></div>}<AdminDashboard session={session} onLogout={logout}/></>;
+  return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AvisoVersion/>{comoEmpleado&&<div style={{position:"fixed",top:10,left:"50%",transform:"translateX(-50%)",zIndex:3000,display:"flex",alignItems:"center",gap:12,padding:"8px 10px 8px 16px",borderRadius:999,background:"linear-gradient(135deg,#1d4ed8,#2563eb)",border:"1px solid rgba(147,197,253,0.6)",boxShadow:"0 10px 30px rgba(0,0,0,0.45)",color:"#fff",fontSize:12.5,fontWeight:700,whiteSpace:"nowrap"}}>👁 {ES_VENDEDOR?"Estás viendo el panel como el vendedor":"Estás viendo el panel como Facu (empleado)"}<button type="button" onClick={salirComoEmpleado} style={{height:28,padding:"0 12px",borderRadius:999,border:"none",background:"#fff",color:"#1d4ed8",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Volver a mi vista</button></div>}<AdminDashboard session={session} onLogout={logout}/></>;
 }
 
 

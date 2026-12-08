@@ -32,7 +32,7 @@ export default function CrmPage() {
   const [cargando, setCargando] = useState(true);
   const [err, setErr] = useState("");
   const validar = async (s) => {
-    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email` });
+    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email,is_vendedor` });
     const prof = arr(p)[0];
     if (!prof) return { error: "No se pudo cargar tu perfil." };
     if (!["admin", "empleado"].includes(prof.role)) return { error: "Tu cuenta no tiene acceso al CRM." };
@@ -110,8 +110,13 @@ const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "respuestas", 
 
 function Shell({ sesion, perfil, onLogout }) {
   const token = sesion.access_token;
-  const rol = perfil.role === "admin" ? "admin" : "empleado";
+  // Ver como el vendedor (08/12/2026): solo para el admin y solo en esta pestaña. Cambia lo que muestra
+  // el CRM, no la cuenta: el servidor lo sigue viendo como admin.
+  const [comoVendedor, setComoVendedor] = useState(() => { try { return perfil.role === "admin" && sessionStorage.getItem("crm_ver_como") === "vendedor"; } catch { return false; } });
+  const rol = perfil.role === "admin" && !comoVendedor ? "admin" : "empleado";
   const admin = rol === "admin";
+  // Vendedor: empleado con la marca is_vendedor. Ve Objetivos (su comisión); el empleado común no.
+  const vendedor = comoVendedor || (perfil.role === "empleado" && !!perfil.is_vendedor);
   const movil = useMovil();
   // La página inicial: ?p= (vuelta del OAuth de LinkedIn a Content Studio), si no la última abierta.
   const [nav, setNav] = useState(() => {
@@ -124,13 +129,14 @@ function Shell({ sesion, perfil, onLogout }) {
   const [sinResponder, setSinResponder] = useState(0);
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
   const ir = useCallback((p, extra = {}) => { const n = { p, ...extra }; setNav(n); setMenu(false); try { sessionStorage.setItem("crm_nav", JSON.stringify({ p })); } catch {} window.scrollTo(0, 0); }, []);
+  const verComo = (v) => { try { if (v) sessionStorage.setItem("crm_ver_como", "vendedor"); else sessionStorage.removeItem("crm_ver_como"); } catch {} setComoVendedor(v); if (v && ["conexiones", "historias"].includes(nav.p)) ir("seguimiento"); };
   const ctx = { token, rol, admin, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
     { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }] },
-    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora", href: "/admin#calculadora" }, { k: "cotizaciones", l: "Cotizaciones", href: "/admin#cotizaciones" }, { k: "respuestas", l: "Respuestas", badge: admin ? sinResponder : 0 }] },
-    // Objetivos muestra ganancias y costos: lo ve el admin (y el vendedor cuando tenga su usuario), no el empleado.
-    admin ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
+    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora", href: `/admin${comoVendedor ? "?como=vendedor" : ""}#calculadora` }, { k: "cotizaciones", l: "Cotizaciones", href: `/admin${comoVendedor ? "?como=vendedor" : ""}#cotizaciones` }, { k: "respuestas", l: "Respuestas", badge: admin ? sinResponder : 0 }] },
+    // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
+    admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
     { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
@@ -139,7 +145,7 @@ function Shell({ sesion, perfil, onLogout }) {
   if (nav.p === "contactos") cuerpo = <Contactos ctx={ctx} />;
   else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
-  else if (nav.p === "objetivos" && admin) cuerpo = <ObjetivosPanel />;
+  else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel />;
   else if (nav.p === "respuestas") cuerpo = <RespuestasPanel token={token} admin={admin} onPendientes={setSinResponder} />;
   else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;
   else if (nav.p === "historias" && admin) cuerpo = <HistoriasPanel token={token} />;
@@ -170,10 +176,11 @@ function Shell({ sesion, perfil, onLogout }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
         <div style={{ width: 34, height: 34, flexShrink: 0, borderRadius: "50%", background: "linear-gradient(135deg, rgba(184,149,106,0.22), rgba(184,149,106,0.08))", border: "1px solid rgba(184,149,106,0.25)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, color: C.goldHi }}>{iniciales}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", margin: 0 }}>{admin ? "Admin" : "Empleado"}</p>
+          <p style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", margin: 0 }}>{admin ? "Admin" : vendedor ? "Vendedor" : "Empleado"}</p>
           <p style={{ fontSize: 10.5, color: "rgba(255,255,255,0.4)", margin: "1px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{perfil.email}</p>
         </div>
       </div>
+      {perfil.role === "admin" && <button onClick={() => verComo(!comoVendedor)} style={{ width: "100%", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, background: comoVendedor ? "rgba(184,149,106,0.12)" : "transparent", border: `1px solid ${comoVendedor ? "rgba(184,149,106,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: 8, color: comoVendedor ? C.goldHi : "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}>{comoVendedor ? "Volver a mi vista" : "Ver como vendedor"}</button>}
       <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>
       <button onClick={onLogout} style={{ width: "100%", padding: "8px 10px", fontSize: 11.5, background: "transparent", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, letterSpacing: "0.04em", fontFamily: "inherit" }}>Cerrar sesión</button>
     </div>
