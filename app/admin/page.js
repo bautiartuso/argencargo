@@ -1914,7 +1914,11 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     if(op.status==="operacion_cerrada"&&estadoGuardado!=="operacion_cerrada"){
       // Aéreo courier: sin la DSI y la factura del courier en el Legajo no se cierra (22/10/2026).
       const l=await legajoCompleto(await ensureFreshToken(token),op);
-      if(!l.ok){alertDialog(`No se puede cerrar ${op.operation_code}: falta ${nombresFaltan(l.faltan)} en el Legajo.`);return;}
+      // 08/12/2026: se puede cerrar igual marcándola "sin legajo" a mano.
+      if(!l.ok){if(l.error){alertDialog(`No se puede cerrar ${op.operation_code}: ${l.error}.`);return;}
+        if(!await confirmDialog(`${op.operation_code}: falta ${nombresFaltan(l.faltan)} en el Legajo. ¿Va sin legajo?`,{confirmText:"Cerrar sin legajo"}))return;
+        if(!await marcarSinLegajo(token,op.id,true)){alertDialog("No se pudo guardar.");return;}
+        setOp(p=>({...p,sin_legajo_at:new Date().toISOString()}));}
       setShowCloseChecklist(true);return;}
     executeSave();
   };
@@ -5702,7 +5706,7 @@ function EntregasPanel({token,onOpenOp,vista}){
   //      pierden de vista al marcarlas entregadas, como pasaba antes.
   const load=async()=>{
     setLo(true);
-    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,service_type,retenida_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
+    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,service_type,retenida_at,liberada_rg_at,sin_legajo_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
     const [pend,entr,done]=await Promise.all([
       dq("operations",{token,filters:`?delivery_completed_at=is.null&or=(status.eq.entregada,delivery_ready_at.not.is.null)&status=not.in.(${PRE_ARRIBO.join(",")})&select=${sel}&order=eta.desc`}),
       dq("operations",{token,filters:`?delivery_completed_at=not.is.null&is_collected=eq.false&select=${sel}&order=delivery_completed_at.desc&limit=200`}).catch(()=>[]),
@@ -5712,7 +5716,7 @@ function EntregasPanel({token,onOpenOp,vista}){
     setHechas(doneList);
     // Pendiente de documentación (27/10/2026): entregadas del aéreo courier a las que les falta la DSI
     // o la factura del courier. Se ven en Arribadas aunque estén cobradas (o cerradas), hasta subirlas.
-    try{const cand=[...(Array.isArray(entr)?entr:[]),...doneList].filter(o=>o.channel==="aereo_blanco"&&o.service_type!=="gestion_integral"&&!o.retenida_at&&String(o.delivery_completed_at||"")>="2026-10-22");
+    try{const cand=[...(Array.isArray(entr)?entr:[]),...doneList].filter(o=>o.channel==="aereo_blanco"&&o.service_type!=="gestion_integral"&&!o.retenida_at&&!o.liberada_rg_at&&!o.sin_legajo_at&&String(o.delivery_completed_at||"")>="2026-10-22");
       if(cand.length){const l=await listarLegajo(await ensureFreshToken(token),{opIds:cand.map(o=>o.id)});const m={};if(l.ok){cand.forEach(o=>{const f=["dsi","factura_courier"].filter(t=>!l.docs.some(d=>d.operation_id===o.id&&d.tipo===t));if(f.length)m[o.id]=f;});}setDocsFaltan(m);}else setDocsFaltan({});
     }catch(e){console.error("legajo entregas",e);}
     const list=[...(Array.isArray(pend)?pend:[]),...(Array.isArray(entr)?entr:[])];
@@ -5804,6 +5808,14 @@ function EntregasPanel({token,onOpenOp,vista}){
     const hechos=new Set(cerradas.map(x=>x.o.id));
     setRows(p=>p.filter(r=>!hechos.has(r.id)));
     toast(`${cerradas.length===1?cerradas[0].o.operation_code:`${cerradas.length} operaciones`} · ${usd(cerradas.reduce((a,x)=>a+x.saldo,0))} a la cuenta corriente de ${cli}`,"success");
+  };
+  // Va sin legajo (08/12/2026): la saca de Pendiente de documentación; si estaba entregada y cobrada sin cerrar,
+  // la cierra el cierre automático de cada hora.
+  const sinLegajoEntrega=async(o)=>{
+    if(!await confirmDialog(`¿${o.operation_code} va sin legajo? No va a pedir DSI ni factura del courier.`,{confirmText:"Va sin legajo"}))return;
+    if(!await marcarSinLegajo(token,o.id,true)){toast("No se pudo guardar","error");return;}
+    setDocsFaltan(p=>{const n={...p};delete n[o.id];return n;});
+    toast(`${o.operation_code} va sin legajo`,"success");
   };
   const undoDelivered=async(o)=>{
     await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body:{delivery_completed_at:null}});
@@ -6230,7 +6242,7 @@ function EntregasPanel({token,onOpenOp,vista}){
         :contexto==="esperando"?[mb("🔁 Recordar",()=>waAviso(o),true),mb("Coordinar",()=>setCoordinarModal(o)),mb("📋",()=>copyLink(o))]
         :contexto==="porentregar"?[mb("💬 WA",()=>waSimple(o)),mb("🖊 Editar",()=>setCoordinarModal(o)),mb("✓ Entregar",()=>entregar(o),true)]
         :contexto==="acobrar"?[mb("🔔 Recordar",()=>recordarPago(o)),mb("💬 WA",()=>waSimple(o,`Hola! Te escribimos de Argencargo por el saldo pendiente de tu operación ${o.operation_code}.`)),mb("↺",()=>undoDelivered(o)),mb("→ CC",()=>cerrarACC([o])),mb("💰 Cobrar",()=>setCobroModal({op:o,soloCobro:true}),true)]
-        :contexto==="docs"?[mb("📂 Abrir legajo",()=>onOpenOp(o),true)]
+        :contexto==="docs"?[mb("Va sin legajo",()=>sinLegajoEntrega(o)),mb("📂 Abrir legajo",()=>onOpenOp(o),true)]
         :[];
       const tel=dc.telefono||o.clients?.whatsapp;
       const chip=(t,c)=><span style={{fontSize:11,fontWeight:800,padding:"3px 8px",borderRadius:6,background:`${c}22`,color:c,whiteSpace:"nowrap"}}>{t}</span>;
@@ -6289,6 +6301,7 @@ function EntregasPanel({token,onOpenOp,vista}){
         {contexto!=="acobrar"&&contexto!=="docs"&&printBtn(`🏷 Etiquetas${o.labels_printed_at?" ✓":""}`,()=>imprimirEtiquetasBultos([o]),o.labels_printed_at?`Ya impresas el ${new Date(o.labels_printed_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} — volver a imprimir`:"Imprimir las etiquetas de los bultos (100×150, una por bulto)")}
         {contexto!=="acobrar"&&contexto!=="docs"&&!esCarrier&&printBtn(`📄 Remito${o.remito_printed_at?" ✓":""}`,()=>imprimirRemitos([o]),o.remito_printed_at?"Ya impreso — volver a imprimir":"Imprimir remito (media hoja A4)")}
         {contexto!=="acobrar"&&contexto!=="docs"&&conRecibo&&!esCarrier&&printBtn(`🧾 Recibo${o.recibo_printed_at?" ✓":""}`,()=>imprimirRecibos([o]),o.recibo_printed_at?"Ya impreso — volver a imprimir":"Imprimir comprobante de entrega + recibo (A4)")}
+        {contexto==="docs"&&<Btn small variant="secondary" onClick={()=>sinLegajoEntrega(o)}>Va sin legajo</Btn>}
         {contexto==="docs"&&<Btn small onClick={()=>onOpenOp(o)}>📂 Abrir legajo</Btn>}
         {contexto==="aviso"&&<>
           <Btn small onClick={()=>enviarAviso(o)}>📨 Avisar (mail + WA)</Btn>
@@ -9329,7 +9342,10 @@ function LegajoOpTab({op,setOp,opClient,token,clientPayments,setClientPayments,f
   const parcial=!ri&&op.legajo_visible==null;
   // Retenida por Aduana o liberada vía régimen general: salió del régimen courier, no hay DSI ni factura
   // del courier y no se exige nada para cerrar.
-  const faltan=(op.retenida_at||op.liberada_rg_at)?[]:Object.keys(TIPOS_LEGAJO).filter(t=>TIPOS_LEGAJO[t].obligatorio&&!doc(t));
+  const faltan=(op.retenida_at||op.liberada_rg_at||op.sin_legajo_at)?[]:Object.keys(TIPOS_LEGAJO).filter(t=>TIPOS_LEGAJO[t].obligatorio&&!doc(t));
+  // Va sin legajo (08/12/2026): a mano, para la op que no va a tener DSI ni factura del courier.
+  const faltanReal=Object.keys(TIPOS_LEGAJO).filter(t=>TIPOS_LEGAJO[t].obligatorio&&!doc(t));
+  const setSinLegajo=async(v)=>{if(v&&!await confirmDialog(`¿${op.operation_code} va sin legajo? No va a pedir DSI ni factura del courier para cerrarse.`,{confirmText:"Va sin legajo"}))return;if(!await marcarSinLegajo(token,op.id,v)){flash("No se pudo guardar");return;}setOp(p=>({...p,sin_legajo_at:v?new Date().toISOString():null}));flash(v?"Va sin legajo":"Vuelve a pedir el legajo");};
   const subir=async(tipo,file)=>{
     if(!file)return;if(sinTabla){flash("Falta correr el SQL del legajo");return;}
     setOcupado(tipo);
@@ -9378,7 +9394,7 @@ function LegajoOpTab({op,setOp,opClient,token,clientPayments,setClientPayments,f
   const facturar=()=>{window.__facturarOp=op.operation_code;window.dispatchEvent(new CustomEvent("ac_go_facturas"));};
   const obligatorios=Object.keys(TIPOS_LEGAJO).filter(t=>TIPOS_LEGAJO[t].obligatorio).length;
   return <div data-legajo-op="1">
-    <Card v2 title={<span style={{display:"inline-flex",alignItems:"center",gap:10}}>Legajo<span style={{fontSize:11,fontWeight:800,padding:"4px 10px",borderRadius:999,letterSpacing:"0.04em",...(faltan.length?{background:"rgba(251,191,36,0.1)",color:"#fbbf24",border:"1px solid rgba(251,191,36,0.35)"}:{background:"rgba(34,197,94,0.12)",color:"#4ade80",border:"1px solid rgba(34,197,94,0.35)"})}}>{op.retenida_at?"Retenida por Aduana":faltan.length?`${obligatorios-faltan.length} de ${obligatorios} obligatorios`:"✓ Completo"}</span></span>} sub={op.retenida_at?"Excluida del régimen courier: no se exige DSI ni factura del courier para cerrar":faltan.length?`Falta ${nombresFaltan(faltan)} · sin eso no se puede cerrar la operación`:"Listo para cerrar"}>
+    <Card v2 title={<span style={{display:"inline-flex",alignItems:"center",gap:10}}>Legajo<span style={{fontSize:11,fontWeight:800,padding:"4px 10px",borderRadius:999,letterSpacing:"0.04em",...(faltan.length?{background:"rgba(251,191,36,0.1)",color:"#fbbf24",border:"1px solid rgba(251,191,36,0.35)"}:{background:"rgba(34,197,94,0.12)",color:"#4ade80",border:"1px solid rgba(34,197,94,0.35)"})}}>{op.retenida_at?"Retenida por Aduana":op.sin_legajo_at?"Sin legajo":faltan.length?`${obligatorios-faltan.length} de ${obligatorios} obligatorios`:"✓ Completo"}</span>{!op.retenida_at&&!op.liberada_rg_at&&(op.sin_legajo_at||faltanReal.length>0)&&<button type="button" onClick={()=>setSinLegajo(!op.sin_legajo_at)} style={{height:28,padding:"0 12px",borderRadius:8,border:"1px solid rgba(255,255,255,0.18)",background:"rgba(255,255,255,0.05)",color:"rgba(255,255,255,0.8)",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{op.sin_legajo_at?"Volver a pedirlo":"Va sin legajo"}</button>}</span>} sub={op.retenida_at?"Excluida del régimen courier: no se exige DSI ni factura del courier para cerrar":op.sin_legajo_at?`Marcada sin legajo el ${formatDate(op.sin_legajo_at)}: no pide DSI ni factura del courier`:faltan.length?`Falta ${nombresFaltan(faltan)} · sin eso no se puede cerrar la operación`:"Listo para cerrar"}>
       {sinTabla&&<p style={{margin:"0 0 12px",padding:"9px 12px",borderRadius:10,background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.3)",fontSize:12.5,color:"#fbbf24"}}>Falta correr el SQL del legajo (migrations/2026_10_22_legajo.sql).</p>}
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:12}}>
         {docTarjeta("dsi","🛃",MARCA_DSI)}
@@ -9458,6 +9474,8 @@ async function aplicarDesaduanajeAOp(token,opId,des){
   await dq("operations",{method:"PATCH",token,filters:`?id=eq.${opId}`,body:{despacho_desaduanaje_usd:des.usdConIva}});
   return aplicarDsiAOp(token,opId,dsi);
 }
+// Va sin legajo (08/12/2026): marca o desmarca la op a mano. Devuelve true si se guardó.
+async function marcarSinLegajo(token,opId,v){const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${opId}`,body:{sin_legajo_at:v?new Date().toISOString():null}});return Array.isArray(r);}
 // Abre un documento del legajo (bucket privado): la pestaña se abre antes para que no la bloquee el navegador.
 async function abrirDocLegajo(token,path){const w=window.open("about:blank","_blank");const u=await urlFirmada(await ensureFreshToken(token),path);if(u&&w)w.location=u;else{w?.close();toast("No se pudo abrir el archivo","error");}}
 
@@ -9724,11 +9742,11 @@ function AereosEmpleado({token}){
     if(!lista.length){setVuelos([]);return;}
     const ids=lista.map(f=>f.id).join(",");
     const [fos,peds]=await Promise.all([
-      dq("flight_operations",{token,filters:`?flight_id=in.(${ids})&select=flight_id,operations(id,operation_code,channel,service_type,status,international_tracking,retenida_at,liberada_rg_at,arrived_in_argentina_at,clients(first_name,last_name,company_name,cuit,tax_condition))`}),
+      dq("flight_operations",{token,filters:`?flight_id=in.(${ids})&select=flight_id,operations(id,operation_code,channel,service_type,status,international_tracking,retenida_at,liberada_rg_at,sin_legajo_at,arrived_in_argentina_at,clients(first_name,last_name,company_name,cuit,tax_condition))`}),
       dq("dsi_pedidos",{token,filters:`?flight_id=in.(${ids})&select=flight_id,enviado_at,respuesta_at,revisado_at&order=enviado_at.desc`}).catch(()=>[]),
     ]);
     // Sin DSI: lo retenido por Aduana y lo liberado vía régimen general (12/11/2026) no se pide.
-    const opsDe={};(Array.isArray(fos)?fos:[]).forEach(x=>{if(x.operations&&llevaLegajo(x.operations)&&!x.operations.retenida_at&&!x.operations.liberada_rg_at)(opsDe[x.flight_id]=opsDe[x.flight_id]||[]).push(x.operations);});
+    const opsDe={};(Array.isArray(fos)?fos:[]).forEach(x=>{if(x.operations&&llevaLegajo(x.operations)&&!x.operations.retenida_at&&!x.operations.liberada_rg_at&&!x.operations.sin_legajo_at)(opsDe[x.flight_id]=opsDe[x.flight_id]||[]).push(x.operations);});
     // Entran los llegados a Buenos Aires y, de los que se piden por formulario (FedEx), también los que están en aduana.
     const entra=(f)=>!f.liberado_rg_at&&!(f.status!=="recibido"&&f.retenido_at)&&(f.status==="recibido"||!!f.carrier_delivered_at||(AGRUPAR_DSI.has(String(f.international_carrier||"").toLowerCase().replace(/[^a-z]/g,""))&&(opsDe[f.id]||[]).some(o=>o.status==="en_aduana"&&Date.now()-new Date(o.arrived_in_argentina_at||f.dispatched_at).getTime()<30*86400000)));
     const opIds=Object.values(opsDe).flat().map(o=>o.id);
@@ -9805,12 +9823,12 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
   const [pend,setPend]=useState([]);const [ocupado,setOcupado]=useState(null);const [drag,setDrag]=useState(null);const [pegarEn,setPegarEn]=useState(null);
   const cargar=useCallback(async()=>{
     if(!clave)return;
-    const o=await dq("operations",{token,filters:`?id=in.(${clave})&select=id,operation_code,channel,service_type,international_tracking,client_id,clients(first_name,last_name,company_name,cuit,tax_condition)&order=operation_code.asc`});
+    const o=await dq("operations",{token,filters:`?id=in.(${clave})&select=id,operation_code,channel,service_type,international_tracking,client_id,sin_legajo_at,clients(first_name,last_name,company_name,cuit,tax_condition)&order=operation_code.asc`});
     setOps(Array.isArray(o)?o:[]);
     const l=await listarLegajo(await ensureFreshToken(token),{opIds:clave.split(",")});if(l.ok||l.sinTabla)setDocs(l.docs);setSinTabla(!!l.sinTabla);
   },[clave,token]);
   useEffect(()=>{cargar();},[cargar]);
-  const opsLeg=ops.filter(llevaLegajo);
+  const opsLeg=ops.filter(o=>llevaLegajo(o)&&!o.sin_legajo_at);
   const doc=(opId,t)=>docs.find(d=>d.operation_id===opId&&d.tipo===t);
   const completo=opsLeg.every(o=>doc(o.id,"dsi")&&doc(o.id,"factura_courier"));
   const faltan=opsLeg.filter(o=>!doc(o.id,"dsi")||!doc(o.id,"factura_courier"));
@@ -11263,8 +11281,8 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
     // la DSI, que ahora solo hace falta para cerrar).
     {const ids=flightOps.map(fo=>fo.operation_id).filter(Boolean);
       if(sinFactura!==true&&ids.length&&!flight.retenido_at){const l=await listarLegajo(await ensureFreshToken(token),{opIds:ids});
-        if(l.ok){const os=await dq("operations",{token,filters:`?id=in.(${ids.join(",")})&select=id,operation_code,channel,service_type`});
-          const falt=(Array.isArray(os)?os:[]).filter(llevaLegajo).filter(o=>!l.docs.some(d=>d.operation_id===o.id&&d.tipo==="factura_courier"));
+        if(l.ok){const os=await dq("operations",{token,filters:`?id=in.(${ids.join(",")})&select=id,operation_code,channel,service_type,sin_legajo_at`});
+          const falt=(Array.isArray(os)?os:[]).filter(o=>llevaLegajo(o)&&!o.sin_legajo_at).filter(o=>!l.docs.some(d=>d.operation_id===o.id&&d.tipo==="factura_courier"));
           if(falt.length){alertDialog(`Falta la factura del courier de ${falt.map(o=>o.operation_code).join(", ")}.`);return;}}}}
     if(sinFactura!==true&&!await confirmDialog(`¿Marcar ${flight.flight_code} como recibido en Bs As?`))return;
     await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body:{status:"recibido",received_at:new Date().toISOString()}});

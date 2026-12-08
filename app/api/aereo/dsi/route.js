@@ -145,9 +145,9 @@ async function revisarUno(p) {
 // hasta que llegaba la respuesta: FL-0175, 0187 y 0189).
 async function vuelosSinDsi() {
   const desde = new Date(Date.now() - 150 * 86400000).toISOString();
-  const fl = lista(await sb(`/rest/v1/flights?status=in.(recibido,despachado)&dispatched_at=gte.${desde}&international_tracking=not.is.null&select=${CAMPOS_FORM},dispatched_at,flight_operations(operations(id,channel,service_type,status,retenida_at,liberada_rg_at,arrived_in_argentina_at))`));
+  const fl = lista(await sb(`/rest/v1/flights?status=in.(recibido,despachado)&dispatched_at=gte.${desde}&international_tracking=not.is.null&select=${CAMPOS_FORM},dispatched_at,flight_operations(operations(id,channel,service_type,status,retenida_at,liberada_rg_at,sin_legajo_at,arrived_in_argentina_at))`));
   const vuelos = fl.filter((f) => !f.liberado_rg_at && !(f.status !== "recibido" && f.retenido_at))
-    .map((f) => ({ ...f, ops: (f.flight_operations || []).map((x) => x.operations).filter((o) => o && o.channel === "aereo_blanco" && o.service_type !== "gestion_integral" && !o.retenida_at && !o.liberada_rg_at) }))
+    .map((f) => ({ ...f, ops: (f.flight_operations || []).map((x) => x.operations).filter((o) => o && o.channel === "aereo_blanco" && o.service_type !== "gestion_integral" && !o.retenida_at && !o.liberada_rg_at && !o.sin_legajo_at) }))
     .filter((f) => f.ops.length && (f.status === "recibido" || f.carrier_delivered_at || (FORMULARIOS[claveCarrier(f.international_carrier)] && f.ops.some((o) => o.status === "en_aduana" && Date.now() - new Date(o.arrived_in_argentina_at || f.dispatched_at).getTime() < 30 * 86400000))));
   if (!vuelos.length) return [];
   const opIds = vuelos.flatMap((f) => f.ops.map((o) => o.id));
