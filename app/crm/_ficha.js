@@ -66,7 +66,7 @@ export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag,
   const hechas = ops.filter((o) => o.entregada);
   const aCobrar = ops.reduce((s, o) => s + Number(o.saldo || 0), 0);
   const ultima = hechas[0]?.delivered_at || hechas[0]?.created_at || null;
-  const historial = [...hechas.map((o) => ({ k: `o${o.id}`, fecha: o.delivered_at || o.created_at, t: `${o.code || "Operación"} · ${CANAL[o.channel] || ""}`, v: admin && o.total ? usd(o.total) : "", ok: true })), ...cots.map((q) => ({ k: `q${q.id}`, href: `/admin?cotizacion=${q.id}`, fecha: q.created_at, t: `Cotización ${q.code || ""}${q.channel_name ? ` · ${q.channel_name}` : ""}`, v: admin && q.total ? usd(q.total) : "", ok: false }))].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  const historial = [...hechas.map((o) => ({ k: `o${o.id}`, fecha: o.delivered_at || o.created_at, t: `${o.code || "Operación"} · ${CANAL[o.channel] || ""}`, v: admin && o.total ? usd(o.total) : "", ok: true })), ...cots.map((q) => ({ k: `q${q.id}`, href: `/crm?p=cotizaciones&cotizacion=${q.id}`, fecha: q.created_at, t: `Cotización ${q.code || ""}${q.channel_name ? ` · ${q.channel_name}` : ""}`, v: admin && q.total ? usd(q.total) : "", ok: false }))].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
 
   return <div style={{ background: compacta ? "transparent" : K.panel, border: compacta || wa ? "none" : `1px solid ${K.line}`, borderRadius: 16, padding: compacta || wa ? 0 : 14, color: K.txt }}>
     <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -151,7 +151,7 @@ export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag,
         {cl.email && <Dato K={K} l="Mail">{cl.email}</Dato>}
         <Dato K={K} l="Cliente desde">{fechaCorta(cl.created_at)}</Dato>
         {ultima && <Dato K={K} l="Última entrega">{fechaCorta(ultima)}{diasDesde(ultima) != null ? ` · hace ${diasDesde(ultima)} días` : ""}</Dato>}
-        <a href={`/admin?client=${cl.id}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 6, fontSize: 12.5, color: K.hi, fontWeight: 700, textDecoration: "none" }}>Abrir en el admin ↗</a>
+        {!ctx.vendedor && <a href={`/admin?client=${cl.id}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 6, fontSize: 12.5, color: K.hi, fontWeight: 700, textDecoration: "none" }}>Abrir en el admin ↗</a>}
       </div> : c.client_id && !d ? <p style={{ margin: 0, fontSize: 12.5, color: K.mute }}>Cargando…</p> : <>
         <p style={{ margin: 0, fontSize: 12.5, color: K.sub }}>Todavía no es cliente.</p>
         {clientes !== null && <div style={{ marginTop: 6 }}>

@@ -219,9 +219,13 @@ const dqPage=async(t,{token,filters="",desde=0,hasta=59})=>{
 // la plata cuando entra un empleado (las ganancias y costos no son de su vista).
 let ROL_SESION="admin";
 const esEmpleado=()=>ROL_SESION==="empleado";
-// Vendedor (08/12/2026): empleado con la marca is_vendedor. En todo el panel es un empleado más (no
-// ve costos ni ganancias), salvo en la calculadora, donde ve la ganancia de lo que cotiza.
+// Vendedor (08/12/2026): empleado con la marca is_vendedor. No entra a este panel: trabaja en el CRM,
+// que le muestra la calculadora y las cotizaciones (/admin?embed=…). En la calculadora ve la ganancia
+// de lo que cotiza; el empleado común no.
 let ES_VENDEDOR=false;
+// Si el vendedor cae en /admin (link viejo, botón de la extensión de WhatsApp) va al CRM; si venía a
+// cotizar un chat o a abrir una cotización, a esa pantalla del CRM.
+const irAlCrm=()=>{let d="/crm";try{const h=window.location.hash||"";const c=new URLSearchParams(window.location.search).get("cotizacion");if(/[#&]cotizar=[0-9a-f-]{36}/i.test(h))d="/crm?p=calculadora"+h;else if(h==="#calculadora")d="/crm?p=calculadora";else if(h==="#cotizaciones")d="/crm?p=cotizaciones";else if(c&&/^[0-9a-f-]{36}$/i.test(c))d="/crm?p=cotizaciones&cotizacion="+c;}catch{}window.location.replace(d);};
 const veGananciaCalc=()=>!esEmpleado()||ES_VENDEDOR;
 // Celular (01/10/2026): los paneles se rearman para el teléfono, no se achican.
 const useEsCelu=(ancho=760)=>{const [c,setC]=useState(false);useEffect(()=>{const f=()=>setC(window.innerWidth<ancho);f();window.addEventListener("resize",f);return()=>window.removeEventListener("resize",f);},[ancho]);return c;};
@@ -24227,18 +24231,49 @@ function AvisoVersion(){
   return <button onClick={()=>window.location.reload()} style={{position:"fixed",left:"50%",bottom:22,transform:"translateX(-50%)",zIndex:3000,padding:"11px 20px",borderRadius:999,border:"1px solid rgba(232,201,155,0.6)",background:"linear-gradient(135deg,#B8956A,#E8C99B)",color:"#0F1A2D",fontSize:13.5,fontWeight:800,cursor:"pointer",boxShadow:"0 10px 30px rgba(0,0,0,0.45)",whiteSpace:"nowrap"}}>↻ Versión nueva · Recargar</button>;
 }
 
+// Una sola pantalla del panel, sin menú: la calculadora o las cotizaciones, para mostrarlas adentro
+// del CRM. Los dos componentes se bastan solos (cargan su propia configuración con el token).
+function AdminEmbed({session,que}){
+  const token=session.token;
+  const [cotizarChat,setCotizarChat]=useState(()=>{try{const m=/[#&]cotizar=([0-9a-f-]{36})/i.exec(window.location.hash||"");return m?m[1]:null;}catch{return null;}});
+  const [abrirCoti,setAbrirCoti]=useState(()=>{try{const id=new URLSearchParams(window.location.search).get("cotizacion");return id&&/^[0-9a-f-]{36}$/i.test(id)?id:null;}catch{return null;}});
+  return <div className="ac-admin-main" style={{minHeight:"100vh",fontFamily:"'Inter','Segoe UI','Helvetica Neue',Arial,sans-serif",color:"#fff"}}>
+    <style dangerouslySetInnerHTML={{__html:AC_THEME_CSS}}/>
+    <style dangerouslySetInnerHTML={{__html:`
+      html,body{background:#0A1628!important}
+      @media(max-width:900px){
+        .ac-embed-inner{padding:16px 14px 40px!important}
+        h2{font-size:22px!important}
+        table{font-size:11.5px!important;display:block!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch!important;width:100%!important;white-space:nowrap!important}
+        table td,table th{padding:10px 8px!important}
+        table thead,table tbody{display:table!important;width:100%!important;min-width:max-content!important}
+      }
+    `}}/>
+    <div className="ac-admin-main-inner ac-embed-inner" style={{maxWidth:1400,margin:"0 auto",padding:"26px 30px 48px"}}>
+      {que==="calc"?<AdminCalculator token={token} desdeChat={cotizarChat} onChatUsado={()=>setCotizarChat(null)}/>:<QuotesList token={token} abrirId={abrirCoti} onAbierta={()=>setAbrirCoti(null)}/>}
+    </div>
+  </div>;
+}
+
 export default function AdminPage(){
   const [session,setSession]=useState(null);const [restoring,setRestoring]=useState(true);
-  useAdminPush(session?.token);
   // Ver como Facu (22/10/2026): /admin?como=empleado abre el panel con la vista del empleado sin
   // cambiar de cuenta. Solo para el admin, solo en esta pestaña (sessionStorage) y sin tocar la sesión
   // guardada: el servidor sigue viendo al admin, lo que cambia es lo que muestra el panel.
   const [comoEmpleado,setComoEmpleado]=useState(false);
-  useEffect(()=>{const s=loadSession();if(s?.token&&["admin","empleado"].includes(s?.profile?.role)){
-    let como=false,comoV=false;try{const q=new URLSearchParams(window.location.search).get("como");if(q==="empleado"||q==="vendedor")sessionStorage.setItem("ac_ver_como",q);if(q==="yo")sessionStorage.removeItem("ac_ver_como");const v=sessionStorage.getItem("ac_ver_como");como=s.profile.role==="admin"&&(v==="empleado"||v==="vendedor");comoV=como&&v==="vendedor";if(q)window.history.replaceState(null,"",window.location.pathname+window.location.hash);}catch{}
-    ROL_SESION=como?"empleado":s.profile.role;ES_VENDEDOR=comoV||(s.profile.role==="empleado"&&!!s.profile.is_vendedor);setComoEmpleado(como);setSession(como?{...s,profile:{...s.profile,role:"empleado"}}:s);
+  // Calculadora y Cotizaciones dentro del CRM (08/12/2026): /admin?embed=calc|quotes muestra solo esa
+  // pantalla, sin menú ni el resto del panel. El CRM la carga en un marco con la misma sesión.
+  const [embed,setEmbed]=useState(null);
+  useAdminPush(embed?null:session?.token);
+  useEffect(()=>{
+    let emb=null;try{const e=new URLSearchParams(window.location.search).get("embed");emb=e==="calc"||e==="quotes"?e:null;}catch{}
+    setEmbed(emb);
+    const s=loadSession();if(s?.token&&["admin","empleado"].includes(s?.profile?.role)){
+    if(!emb&&s.profile.role==="empleado"&&s.profile.is_vendedor){irAlCrm();return;}
+    let como=false;try{const q=new URLSearchParams(window.location.search).get("como");if(q==="empleado")sessionStorage.setItem("ac_ver_como","empleado");if(q==="yo")sessionStorage.removeItem("ac_ver_como");como=!emb&&s.profile.role==="admin"&&sessionStorage.getItem("ac_ver_como")==="empleado";if(q)window.history.replaceState(null,"",window.location.pathname+window.location.hash);}catch{}
+    ROL_SESION=como?"empleado":s.profile.role;ES_VENDEDOR=s.profile.role==="empleado"&&!!s.profile.is_vendedor;setComoEmpleado(como);setSession(como?{...s,profile:{...s.profile,role:"empleado"}}:s);
     // La marca de vendedor se relee de la base: la sesión guardada puede ser de antes de que se la pusieran.
-    if(s.profile.role==="empleado")dq("profiles",{token:s.token,filters:`?id=eq.${s.user?.id||s.profile.id}&select=is_vendedor`}).then(r=>{const v=Array.isArray(r)&&r[0]?!!r[0].is_vendedor:null;if(v===null||v===!!s.profile.is_vendedor)return;ES_VENDEDOR=v;setSession(x=>x?{...x,profile:{...x.profile,is_vendedor:v}}:x);}).catch(()=>{});
+    if(s.profile.role==="empleado")dq("profiles",{token:s.token,filters:`?id=eq.${s.user?.id||s.profile.id}&select=is_vendedor`}).then(r=>{const v=Array.isArray(r)&&r[0]?!!r[0].is_vendedor:null;if(v===null||v===!!s.profile.is_vendedor)return;if(v&&!emb){irAlCrm();return;}ES_VENDEDOR=v;setSession(x=>x?{...x,profile:{...x.profile,is_vendedor:v}}:x);}).catch(()=>{});
     }setRestoring(false);},[]);
   // Sesión siempre fresca (24/10/2026): el token vence a la hora y muchas pantallas usaban el de la
   // entrada (el legajo quedaba vacío con "Falta correr el SQL", el mail y la DSI fallaban). Cuando se
@@ -24252,8 +24287,9 @@ export default function AdminPage(){
   const salirComoEmpleado=()=>{try{sessionStorage.removeItem("ac_ver_como");}catch{}window.location.reload();};
   const logout=()=>{clearSession();setSession(null);};
   if(restoring)return <div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:DARK_BG}}><p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p></div>;
-  if(!session)return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AdminLogin onLogin={s=>{setSession(s);}}/></>;
-  return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AvisoVersion/>{comoEmpleado&&<div style={{position:"fixed",top:10,left:"50%",transform:"translateX(-50%)",zIndex:3000,display:"flex",alignItems:"center",gap:12,padding:"8px 10px 8px 16px",borderRadius:999,background:"linear-gradient(135deg,#1d4ed8,#2563eb)",border:"1px solid rgba(147,197,253,0.6)",boxShadow:"0 10px 30px rgba(0,0,0,0.45)",color:"#fff",fontSize:12.5,fontWeight:700,whiteSpace:"nowrap"}}>👁 {ES_VENDEDOR?"Estás viendo el panel como el vendedor":"Estás viendo el panel como Facu (empleado)"}<button type="button" onClick={salirComoEmpleado} style={{height:28,padding:"0 12px",borderRadius:999,border:"none",background:"#fff",color:"#1d4ed8",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Volver a mi vista</button></div>}<AdminDashboard session={session} onLogout={logout}/></>;
+  if(!session)return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AdminLogin onLogin={s=>{if(!embed&&s?.profile?.role==="empleado"&&s.profile.is_vendedor){irAlCrm();return;}setSession(s);}}/></>;
+  if(embed)return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AdminEmbed session={session} que={embed}/></>;
+  return <><style dangerouslySetInnerHTML={{__html:AC_KEYFRAMES}}/><ToastStack/><DialogHost/><AvisoVersion/>{comoEmpleado&&<div style={{position:"fixed",top:10,left:"50%",transform:"translateX(-50%)",zIndex:3000,display:"flex",alignItems:"center",gap:12,padding:"8px 10px 8px 16px",borderRadius:999,background:"linear-gradient(135deg,#1d4ed8,#2563eb)",border:"1px solid rgba(147,197,253,0.6)",boxShadow:"0 10px 30px rgba(0,0,0,0.45)",color:"#fff",fontSize:12.5,fontWeight:700,whiteSpace:"nowrap"}}>👁 Estás viendo el panel como Facu (empleado)<button type="button" onClick={salirComoEmpleado} style={{height:28,padding:"0 12px",borderRadius:999,border:"none",background:"#fff",color:"#1d4ed8",fontSize:12,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Volver a mi vista</button></div>}<AdminDashboard session={session} onLogout={logout}/></>;
 }
 
 

@@ -11,7 +11,7 @@
 // Sesión y piezas de UI: las mismas de GI (app/gi/_base.js). Los paneles mudados usan app/crm/_compat.js.
 import { useState, useEffect, useCallback } from "react";
 import { ToastStack, DialogHost } from "../../lib/ui";
-import { C, BG, LOGO, GOLD_GRADIENT, dq, arr, ac, sesionInicial, saveSession, clearSession, usarSesionPropia, ensureFresh, useMovil, Btn, Campo, inp } from "../gi/_base";
+import { C, BG, LOGO, GOLD_GRADIENT, dq, arr, ac, sesionInicial, saveSession, clearSession, usarSesionPropia, usarSesionAdmin, cerrarSesionEquipo, ensureFresh, useMovil, Btn, Campo, inp } from "../gi/_base";
 import { setRolCrm } from "./_compat";
 import Chats from "./_chats";
 import Contactos from "./_contactos";
@@ -32,11 +32,12 @@ export default function CrmPage() {
   const [cargando, setCargando] = useState(true);
   const [err, setErr] = useState("");
   const validar = async (s) => {
-    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email,is_vendedor` });
+    const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=*` });
     const prof = arr(p)[0];
     if (!prof) return { error: "No se pudo cargar tu perfil." };
     if (!["admin", "empleado"].includes(prof.role)) return { error: "Tu cuenta no tiene acceso al CRM." };
     setRolCrm(prof.role);
+    usarSesionAdmin(prof);
     return { prof };
   };
   useEffect(() => { (async () => {
@@ -56,7 +57,7 @@ export default function CrmPage() {
   }, [sesion?.access_token]);
   if (cargando) return <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", color: C.mute, fontFamily: "'Inter','Segoe UI',sans-serif" }}>Cargando…</div>;
   if (!sesion) return <Login err0={err} onLogin={async (s) => { usarSesionPropia(); saveSession(s); const r = await validar(s); if (!r.prof) { clearSession(); setErr(r.error); return r.error; } setSesion(s); setPerfil(r.prof); return null; }} />;
-  return <><style>{CSS}</style><Shell sesion={sesion} perfil={perfil} onLogout={() => { clearSession(); setSesion(null); setPerfil(null); }} /><ToastStack /><DialogHost /></>;
+  return <><style>{CSS}</style><Shell sesion={sesion} perfil={perfil} onLogout={() => { cerrarSesionEquipo(); setSesion(null); setPerfil(null); }} /><ToastStack /><DialogHost /></>;
 }
 
 function Login({ onLogin, err0 }) {
@@ -106,7 +107,12 @@ const ICON = {
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
 const ANCHO_MENU = 172;
-const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
+const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "calculadora", "cotizaciones", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
+
+// Pantalla del panel mostrada dentro del CRM: ocupa todo el alto y tiene su propio scroll.
+function Marco({ src, titulo, movil }) {
+  return <iframe key={src} src={src} title={titulo} style={{ display: "block", width: "100%", height: movil ? "calc(100dvh - 58px)" : "100vh", border: 0, background: "#0A1628" }} />;
+}
 
 function Shell({ sesion, perfil, onLogout }) {
   const token = sesion.access_token;
@@ -120,7 +126,15 @@ function Shell({ sesion, perfil, onLogout }) {
   const movil = useMovil();
   // La página inicial: ?p= (vuelta del OAuth de LinkedIn a Content Studio), si no la última abierta.
   const [nav, setNav] = useState(() => {
-    try { const p = new URLSearchParams(window.location.search).get("p"); if (p && PAGINAS.includes(p)) return { p }; } catch {}
+    // ?p=calculadora#cotizar=<ficha> arma la cotización con ese chat; ?p=cotizaciones&cotizacion=<id> abre esa.
+    try {
+      const q = new URLSearchParams(window.location.search); const p = q.get("p");
+      if (p && PAGINAS.includes(p)) {
+        const m = /[#&]cotizar=([0-9a-f-]{36})/i.exec(window.location.hash || ""); const ct = q.get("cotizacion");
+        if (p === "calculadora" || p === "cotizaciones") { try { window.history.replaceState(null, "", "/crm"); } catch {} }
+        return { p, ...(p === "calculadora" && m ? { cotizar: m[1] } : {}), ...(p === "cotizaciones" && /^[0-9a-f-]{36}$/i.test(ct || "") ? { cotizacion: ct } : {}) };
+      }
+    } catch {}
     try { return JSON.parse(sessionStorage.getItem("crm_nav") || "null") || { p: "seguimiento" }; } catch { return { p: "seguimiento" }; }
   });
   const [menu, setMenu] = useState(false);
@@ -130,11 +144,11 @@ function Shell({ sesion, perfil, onLogout }) {
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
   const ir = useCallback((p, extra = {}) => { const n = { p, ...extra }; setNav(n); setMenu(false); try { sessionStorage.setItem("crm_nav", JSON.stringify({ p })); } catch {} window.scrollTo(0, 0); }, []);
   const verComo = (v) => { try { if (v) sessionStorage.setItem("crm_ver_como", "vendedor"); else sessionStorage.removeItem("crm_ver_como"); } catch {} setComoVendedor(v); if (v && ["conexiones", "historias"].includes(nav.p)) ir("seguimiento"); };
-  const ctx = { token, rol, admin, perfil, ir, movil, setSinLeer };
+  const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
     { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }] },
-    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora", href: `/admin${comoVendedor ? "?como=vendedor" : ""}#calculadora` }, { k: "cotizaciones", l: "Cotizaciones", href: `/admin${comoVendedor ? "?como=vendedor" : ""}#cotizaciones` }, { k: "respuestas", l: "Respuestas", badge: admin ? sinResponder : 0 }] },
+    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "respuestas", l: "Respuestas", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
     { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
@@ -144,6 +158,9 @@ function Shell({ sesion, perfil, onLogout }) {
   let cuerpo;
   if (nav.p === "contactos") cuerpo = <Contactos ctx={ctx} />;
   else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} />;
+  // Calculadora y Cotizaciones: las mismas pantallas del panel, mostradas acá adentro (sin salir del CRM).
+  else if (nav.p === "calculadora") cuerpo = <Marco movil={movil} titulo="Calculadora" src={`/admin?embed=calc${nav.cotizar ? `#cotizar=${nav.cotizar}` : ""}`} />;
+  else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel />;
   else if (nav.p === "respuestas") cuerpo = <RespuestasPanel token={token} admin={admin} onPendientes={setSinResponder} />;
@@ -181,12 +198,13 @@ function Shell({ sesion, perfil, onLogout }) {
         </div>
       </div>
       {perfil.role === "admin" && <button onClick={() => verComo(!comoVendedor)} style={{ width: "100%", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, background: comoVendedor ? "rgba(184,149,106,0.12)" : "transparent", border: `1px solid ${comoVendedor ? "rgba(184,149,106,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: 8, color: comoVendedor ? C.goldHi : "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}>{comoVendedor ? "Volver a mi vista" : "Ver como vendedor"}</button>}
-      <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>
+      {!(perfil.role === "empleado" && perfil.is_vendedor) && <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>}
       <button onClick={onLogout} style={{ width: "100%", padding: "8px 10px", fontSize: 11.5, background: "transparent", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, letterSpacing: "0.04em", fontFamily: "inherit" }}>Cerrar sesión</button>
     </div>
   </>;
 
   const chat = nav.p === "chats";
+  const ancho = chat || nav.p === "calculadora" || nav.p === "cotizaciones";
   return <div style={{ minHeight: "100vh", background: BG, color: C.txt, fontFamily: "'Inter','Segoe UI',sans-serif" }}>
     <style>{`html,body{background:#0A1628 !important;overflow-x:hidden}`}</style>
     {!movil && <aside style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: ANCHO_MENU, background: chat ? "#0a1524" : "rgba(0,0,0,0.35)", backdropFilter: "blur(12px)", borderRight: "1px solid rgba(255,255,255,0.06)", display: "flex", flexDirection: "column", zIndex: 5 }}>{barra}</aside>}
@@ -202,8 +220,8 @@ function Shell({ sesion, perfil, onLogout }) {
       <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 40 }} />
       <aside style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: 270, background: "#0b1729", borderRight: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", zIndex: 41 }}>{barra}</aside>
     </>}
-    <main style={{ marginLeft: movil ? 0 : ANCHO_MENU, padding: chat ? 0 : movil ? "16px 14px 40px" : "26px 30px 48px" }}>
-      <div style={{ maxWidth: chat ? "none" : 1240, margin: "0 auto" }}>{cuerpo}</div>
+    <main style={{ marginLeft: movil ? 0 : ANCHO_MENU, padding: ancho ? 0 : movil ? "16px 14px 40px" : "26px 30px 48px" }}>
+      <div style={{ maxWidth: ancho ? "none" : 1240, margin: "0 auto" }}>{cuerpo}</div>
     </main>
   </div>;
 }

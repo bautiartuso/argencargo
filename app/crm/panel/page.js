@@ -59,7 +59,7 @@ function armarTira({ c, d, admin }) {
   const q = (d?.cots || [])[0];
   const hechas = (d?.ops || []).filter((o) => o.entregada).length;
   if (hechas) return { txt: `${hechas} ${hechas === 1 ? "importación" : "importaciones"} · nada en curso` };
-  if (q?.code) return { items: [{ b: q.code, ok: "Cotizó", t: fechaDM(q.created_at), u: q.id ? `https://www.argencargo.com.ar/admin?cotizacion=${q.id}` : "" }] };
+  if (q?.code) return { items: [{ b: q.code, ok: "Cotizó", t: fechaDM(q.created_at), u: q.id ? `https://www.argencargo.com.ar/crm?p=cotizaciones&cotizacion=${q.id}` : "" }] };
   return { txt: "Cliente sin operaciones" };
 }
 
@@ -242,7 +242,7 @@ function Panel({ sesion, perfil, chat, turno, onSalir }) {
   const crearSuelta = async () => { setCreando(true); const f = await crearFicha({ tel: chat.tel, waNombre: chat.nombre }); setCreando(false); if (f) setEst({ v: "ficha", c: f }); };
   const noEs = () => { recordar(claveChat(chat), null); setEst({ v: "elegir" }); avisar({ tira: null, rapidas: [] }, chat.nombre); };
   const alCambiar = (p) => setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...p } } : e));
-  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; avisar({ tira: armarTira({ c: est.c, d, admin }), rapidas: armarRapidas({ c: est.c, d, admin }), acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/admin#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
+  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; avisar({ tira: armarTira({ c: est.c, d, admin }), rapidas: armarRapidas({ c: est.c, d, admin }), acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
 
   let cuerpo;
   if (est.v === "cargando") cuerpo = <Linea c={W.mute}>Cargando…</Linea>;

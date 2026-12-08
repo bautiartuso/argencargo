@@ -243,7 +243,7 @@ function SeguimientoPanelBase({ token, ir }) {
         </>}
         <div className="sg-acts" style={perdido ? { marginTop: 0 } : null}>
           {c.contact_id && c.last_msg_at && ir && <button type="button" className="sg-act" onClick={() => ir("chats", { id: c.contact_id })}>Abrir el chat</button>}
-          {c.contact_id && c.last_msg_at && !perdido && <button type="button" className="sg-act" onClick={() => window.open(`/admin#cotizar=${c.contact_id}`, "_blank", "noopener")}>Cotizar</button>}
+          {c.contact_id && c.last_msg_at && !perdido && <button type="button" className="sg-act" onClick={() => (ir ? ir("calculadora", { cotizar: c.contact_id }) : window.open(`/crm?p=calculadora#cotizar=${c.contact_id}`, "_blank", "noopener"))}>Cotizar</button>}
           {!perdido && <button type="button" className={`sg-act${a?.tipo === "volver" ? " on" : ""}`} onClick={() => alternar(c, "volver")}>Volver el…</button>}
           <button type="button" className={`sg-act${a?.tipo === "nota" ? " on" : ""}`} onClick={() => alternar(c, "nota")}>Nota</button>
           {!perdido && <button type="button" className={`sg-act r${a?.tipo === "perdido" ? " on" : ""}`} onClick={() => alternar(c, "perdido")}>Perdido</button>}

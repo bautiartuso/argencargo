@@ -90,6 +90,21 @@ export const sesionInicial = () => {
   return null;
 };
 export const usarSesionPropia = () => { _fuente = "gi"; };
+// El CRM es solo del equipo (admin/empleado): su sesión pasa a ser la de /admin (ac_admin), con el
+// perfil al día. Así la calculadora y las cotizaciones que el CRM muestra embebidas usan el mismo
+// token y hay un solo lugar que lo renueva. Se toma siempre la sesión más fresca de la fuente actual.
+export const usarSesionAdmin = (profile) => {
+  try {
+    const s = loadSession();
+    if (!s?.access_token) return;
+    const a = leer("ac_admin") || {};
+    localStorage.setItem("ac_admin", JSON.stringify({ ...(_fuente === "admin" ? a : {}), token: s.access_token, refresh_token: s.refresh_token, user: s.user || a.user, profile: profile || a.profile }));
+    if (_fuente === "gi") localStorage.removeItem("ac_gi_s");
+    _fuente = "admin";
+  } catch {}
+};
+// Cerrar sesión de verdad en el CRM: también se va la sesión compartida con /admin.
+export const cerrarSesionEquipo = () => { try { localStorage.removeItem("ac_admin"); localStorage.removeItem("ac_gi_s"); } catch {} _fuente = "gi"; };
 
 const sf = async (p, o = {}) => {
   const r = await fetch(`${SB_URL}${p}`, { ...o, headers: { apikey: SB_KEY, "Content-Type": "application/json", ...(o.headers || {}) } });
