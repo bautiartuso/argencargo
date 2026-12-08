@@ -70,7 +70,7 @@ export default function MapaRecorrido({ viaje, celu }) {
 
   const pasos = [
     { k: "salida", ico: <Salida />, titulo: origen, sub: t("mar2.mapLeftOn", { fecha: fecha(viaje.zarpo) }) },
-    { k: "nave", ico: <Nave />, titulo: viaje.textoDia || t("mar2.stageSea"), sub: c.av.enTransbordo ? t("mar2.mapWaitingTs") : t("mar2.mapEstimated"), fuerte: true },
+    { k: "nave", ico: <Nave />, titulo: viaje.textoDia || t("mar2.stageSea"), sub: t("mar2.mapEstimated"), fuerte: true },
     viaje.transbordo ? { k: "escala", ico: <Escala />, titulo: t("mar2.tsTitle", { lugar: viaje.transbordo.lugar }), sub: t("mar2.plusDays", { dias: viaje.transbordo.dias }) } : null,
     { k: "llegada", ico: <Llegada />, titulo: destino, sub: t("mar2.mapArrivesOn", { fecha: fecha(viaje.eta) }) },
   ].filter(Boolean);
