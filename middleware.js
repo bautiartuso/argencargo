@@ -20,11 +20,19 @@ const PROPIAS = new Set(["/terminos", "/privacidad", "/legal", "/catalogo", "/cu
 // Rutas con parámetro del sitio público.
 const PREFIJOS = [/^\/catalogo\//, /^\/m\//, /^\/cuenta\//];
 
+// El panel de ARGENMAQ se abre solo desde su host (08/12/2026): en el dominio de Argencargo,
+// /admin/maquinaria manda al panel de ARGENMAQ en vez de mostrarlo ahí.
+const HOSTS_ARGENCARGO = /(^|\.)argencargo\.com\.ar(:\d+)?$/i;
+const AM_URL = process.env.NEXT_PUBLIC_ARGENMAQ_URL || "https://argenmaq.vercel.app";
+
 export function middleware(req) {
   const host = req.headers.get("host") || "";
-  if (!HOSTS_ARGENMAQ.test(host)) return NextResponse.next();
-
   const { pathname } = req.nextUrl;
+  if (!HOSTS_ARGENMAQ.test(host)) {
+    if (HOSTS_ARGENCARGO.test(host) && /^\/admin\/maquinaria(\/|$)/.test(pathname)) return NextResponse.redirect(`${AM_URL}/admin`, 307);
+    return NextResponse.next();
+  }
+
   const rw = (destino) => NextResponse.rewrite(new URL(destino, req.url));
 
   if (pathname === "/") return rw("/argenmaq");

@@ -33,7 +33,7 @@ export async function GET(req) {
       const rows = await r.json();
       return Response.json({ usuarios: Array.isArray(rows) ? rows : [] });
     }
-    const r = await svc(`/rest/v1/profiles?select=id,email,role,is_gi_partner,argenmaq_role,created_at&or=(role.eq.admin,role.eq.empleado,is_gi_partner.eq.true,argenmaq_role.not.is.null)&order=created_at.asc`);
+    const r = await svc(`/rest/v1/profiles?select=id,email,role,is_vendedor,is_gi_partner,argenmaq_role,created_at&or=(role.eq.admin,role.eq.empleado,is_gi_partner.eq.true,argenmaq_role.not.is.null)&order=created_at.asc`);
     const rows = await r.json();
     return Response.json({ usuarios: Array.isArray(rows) ? rows : [] });
   } catch (e) { return Response.json({ error: e.message }, { status: 500 }); }

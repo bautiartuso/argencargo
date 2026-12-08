@@ -8042,6 +8042,65 @@ function HolidaysCard({token}){
   </Card>;
 }
 
+// Ajustes → Usuarios (08/12/2026): la gente del equipo y su rol. El vendedor es un empleado que maneja el
+// CRM y no entra al admin. Lo ve y lo toca solo el admin; las contraseñas las escribe él.
+const ROL_USUARIO={admin:"Administrador",empleado:"Empleado",vendedor:"Vendedor",socio:"Socio GI"};
+const rolUsuario=u=>u.role==="admin"?"admin":u.role==="empleado"?(u.is_vendedor?"vendedor":"empleado"):"socio";
+function UsuariosCard({session}){
+  const celu=useEsCelu();
+  const [lista,setLista]=useState(null);
+  const [edit,setEdit]=useState(null);
+  const [nuevo,setNuevo]=useState(null);
+  const [ocupado,setOcupado]=useState(false);
+  const api=async(body)=>{const r=await fetch("/api/admin/usuarios",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"No se pudo guardar");return d;};
+  const cargar=async()=>{try{const d=await api();setLista(d.usuarios||[]);}catch(e){toast(e.message,"error");setLista([]);}};
+  useEffect(()=>{cargar();},[]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hacer=async(body,ok)=>{setOcupado(true);let bien=false;try{await api(body);bien=true;if(ok)toast(ok,"success");}catch(e){toast(e.message,"error");}await cargar();setOcupado(false);return bien;};
+  const cambiarRol=(u,rol)=>{if(rol===rolUsuario(u))return;setLista(l=>l.map(x=>x.id===u.id?{...x,is_vendedor:rol==="vendedor"}:x));hacer({accion:"rol",id:u.id,rol},`${u.email} ahora es ${ROL_USUARIO[rol].toLowerCase()}`);};
+  const guardar=async()=>{const email=edit.email.trim().toLowerCase();const cambiaMail=email!==edit.emailOriginal;
+    if(!cambiaMail&&!edit.password){setEdit(null);return;}
+    if(edit.password&&edit.password.length<8){toast("La contraseña tiene que tener al menos 8 caracteres","error");return;}
+    if(await hacer({accion:"datos",id:edit.id,email:cambiaMail?email:undefined,password:edit.password||undefined},"Usuario actualizado"))setEdit(null);};
+  const quitar=async(u)=>{if(!await confirmDialog(`¿Quitarle el acceso a ${u.email}? Deja de entrar al admin y al CRM.`))return;if(await hacer({accion:"quitar",id:u.id},"Acceso quitado"))setEdit(null);};
+  const crear=async()=>{const email=nuevo.email.trim().toLowerCase();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){toast("El mail no es válido","error");return;}
+    if(nuevo.password.length<8){toast("La contraseña tiene que tener al menos 8 caracteres","error");return;}
+    if(await hacer({accion:"nuevo",email,password:nuevo.password,rol:nuevo.rol},`${email} ya puede entrar`))setNuevo(null);};
+  const ROLES=[{value:"empleado",label:"Empleado"},{value:"vendedor",label:"Vendedor"}];
+  const dos={display:"grid",gridTemplateColumns:celu?"1fr":"1fr 1fr",gap:celu?0:14};
+  return <Card v2 title="Usuarios" actions={!nuevo&&<Btn small variant="secondary" onClick={()=>{setEdit(null);setNuevo({email:"",password:"",rol:"empleado"});}}>+ Nuevo usuario</Btn>}>
+    {nuevo&&<div style={{paddingBottom:16,marginBottom:6,borderBottom:"1px solid rgba(255,255,255,0.08)"}}>
+      <div style={{display:"grid",gridTemplateColumns:celu?"1fr":"1.3fr 1fr 0.8fr",gap:celu?0:14}}>
+        <Inp label="Email" value={nuevo.email} onChange={v=>setNuevo(x=>({...x,email:v}))} placeholder="nombre@argencargo.com.ar"/>
+        <Inp label="Contraseña" value={nuevo.password} onChange={v=>setNuevo(x=>({...x,password:v}))} placeholder="Mínimo 8 caracteres"/>
+        <Sel label="Rol" value={nuevo.rol} onChange={v=>setNuevo(x=>({...x,rol:v}))} options={ROLES}/>
+      </div>
+      <div style={{display:"flex",gap:8,marginTop:4}}><Btn variant="gold" onClick={crear} disabled={ocupado}>{ocupado?"Creando…":"Crear usuario"}</Btn><Btn variant="secondary" onClick={()=>setNuevo(null)}>Cancelar</Btn></div>
+    </div>}
+    {lista===null?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>Cargando…</p>
+    :lista.map((u,i)=>{const rol=rolUsuario(u);const yo=u.id===session?.user?.id;const abierto=edit?.id===u.id;
+      return <div key={u.id} style={{borderTop:i?"1px solid rgba(255,255,255,0.07)":"none",padding:"12px 0"}}>
+        <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:celu?"wrap":"nowrap"}}>
+          <p style={{flex:celu?"1 1 100%":"1 1 0",minWidth:0,margin:0,fontSize:14.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{u.email}{yo&&<span style={{marginLeft:9,fontSize:10,fontWeight:700,letterSpacing:"0.08em",color:GOLD_LIGHT}}>VOS</span>}</p>
+          {rol==="empleado"||rol==="vendedor"
+            ?<div style={{width:celu?undefined:176,flex:celu?"1 1 0":"0 0 auto",marginBottom:-12}}><Sel value={rol} onChange={v=>cambiarRol(u,v)} options={ROLES}/></div>
+            :<p style={{width:celu?undefined:176,flex:celu?"1 1 0":"0 0 auto",margin:0,padding:"0 12px",boxSizing:"border-box",fontSize:13,fontWeight:600,color:rol==="admin"?GOLD_LIGHT:"rgba(255,255,255,0.6)"}}>{ROL_USUARIO[rol]}</p>}
+          <Btn small variant="secondary" onClick={()=>{setNuevo(null);setEdit(abierto?null:{id:u.id,email:u.email||"",emailOriginal:(u.email||"").toLowerCase(),password:""});}}>{abierto?"Cerrar":"Editar"}</Btn>
+        </div>
+        {abierto&&<div style={{marginTop:14}}>
+          <div style={dos}>
+            <Inp label="Email" value={edit.email} onChange={v=>setEdit(x=>({...x,email:v}))}/>
+            <Inp label="Contraseña nueva" value={edit.password} onChange={v=>setEdit(x=>({...x,password:v}))} placeholder="Mínimo 8 caracteres"/>
+          </div>
+          <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginTop:4}}>
+            <Btn variant="gold" onClick={guardar} disabled={ocupado}>{ocupado?"Guardando…":"Guardar"}</Btn>
+            {(rol==="empleado"||rol==="vendedor")&&<div style={{marginLeft:"auto"}}><Btn variant="danger" onClick={()=>quitar(u)} disabled={ocupado}>Quitar acceso</Btn></div>}
+          </div>
+        </div>}
+      </div>;})}
+  </Card>;
+}
+
 function AdminSettings({token,session,btnTema,onLogout}){
   const [curPw,setCurPw]=useState("");const [newPw,setNewPw]=useState("");const [confPw,setConfPw]=useState("");const [msg,setMsg]=useState("");const [err,setErr]=useState("");const [lo,setLo]=useState(false);
   // Retención de fotos
@@ -8068,6 +8127,7 @@ function AdminSettings({token,session,btnTema,onLogout}){
   const [sec,setSec]=useState("cuenta");
   const SECS=[
     {k:"cuenta",l:"Cuenta",d:["M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2","M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"]},
+    ...(session?.profile?.role==="admin"?[{k:"usuarios",l:"Usuarios",d:["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2","M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z","M22 21v-2a4 4 0 0 0-3-3.87","M16 3.13a4 4 0 0 1 0 7.75"]}]:[]),
     {k:"feriados",l:"Feriados",d:["M3 5h18v16H3z","M3 10h18","M8 3v4","M16 3v4"]},
     {k:"tarjetas",l:"Tarjetas",d:["M3 7h18v12H3z","M3 11h18","M7 15h3"]},
     {k:"fotos",l:"Fotos de bultos",d:["M4 7h3l2-3h6l2 3h3v13H4z","M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"]},
@@ -8083,7 +8143,7 @@ function AdminSettings({token,session,btnTema,onLogout}){
     <div style={{minWidth:0}}>
       {sec==="cuenta"&&<>
         <Card v2 title="Tu cuenta">
-          <div style={{display:"grid",gridTemplateColumns:celu?"1fr":"1fr 1fr",gap:16}}>{dato("Email",session.user.email)}{dato("Rol","Administrador",GOLD_LIGHT)}</div>
+          <div style={{display:"grid",gridTemplateColumns:celu?"1fr":"1fr 1fr",gap:16}}>{dato("Email",session.user.email)}{dato("Rol",session?.profile?.role==="admin"?"Administrador":"Empleado",GOLD_LIGHT)}</div>
           <div style={{display:"flex",gap:10,marginTop:18,maxWidth:420,flexWrap:"wrap"}}>
             <div style={{flex:"1 1 180px"}}>{btnTema}</div>
             {onLogout&&<button onClick={onLogout} style={{flex:"1 1 180px",padding:"8px 10px",fontSize:11.5,background:"transparent",border:"1px solid rgba(255,255,255,0.08)",borderRadius:8,color:"rgba(255,255,255,0.5)",cursor:"pointer",fontWeight:600,letterSpacing:"0.04em"}}>Cerrar sesión</button>}
@@ -8100,6 +8160,7 @@ function AdminSettings({token,session,btnTema,onLogout}){
           </div>
         </Card>
       </>}
+      {sec==="usuarios"&&session?.profile?.role==="admin"&&<UsuariosCard session={session}/>}
       {sec==="feriados"&&<HolidaysCard token={token}/>}
       {sec==="tarjetas"&&<CreditCardsCard token={token}/>}
       {sec==="actividad"&&<AuditLogCard token={token}/>}
