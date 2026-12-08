@@ -18,6 +18,7 @@ import Contactos from "./_contactos";
 import Campanas from "./_campanas";
 import Conexiones from "./_conexiones";
 import { SeguimientoPanel } from "./_seguimiento";
+import { ObjetivosPanel } from "./_objetivos";
 import { StudioPanel, HistoriasPanel, BlogPanel } from "./_marketing";
 
 const CSS = `@keyframes giShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
@@ -97,12 +98,13 @@ const ICON = {
   conexiones: ["M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"],
   calculadora: ["M9 2h6", "M3 6h18", "M9 12h.01", "M15 12h.01", "M9 16h.01", "M15 16h.01", "M5 6v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6"],
   cotizaciones: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  objetivos: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"],
   fuera: ["M7 17L17 7", "M9 7h8v8"],
 };
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
 const ANCHO_MENU = 172;
-const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "studio", "historias", "blog", "conexiones"];
+const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "objetivos", "studio", "historias", "blog", "conexiones"];
 
 function Shell({ sesion, perfil, onLogout }) {
   const token = sesion.access_token;
@@ -122,6 +124,8 @@ function Shell({ sesion, perfil, onLogout }) {
   const SECCIONES = [
     { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }] },
     { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora", href: "/admin#calculadora" }, { k: "cotizaciones", l: "Cotizaciones", href: "/admin#cotizaciones" }] },
+    // Objetivos muestra ganancias y costos: lo ve el admin (y el vendedor cuando tenga su usuario), no el empleado.
+    admin ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
     { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
@@ -130,6 +134,7 @@ function Shell({ sesion, perfil, onLogout }) {
   if (nav.p === "contactos") cuerpo = <Contactos ctx={ctx} />;
   else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
+  else if (nav.p === "objetivos" && admin) cuerpo = <ObjetivosPanel />;
   else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;
   else if (nav.p === "historias" && admin) cuerpo = <HistoriasPanel token={token} />;
   else if (nav.p === "blog") cuerpo = <BlogPanel token={token} />;
