@@ -19712,6 +19712,13 @@ function AdminDashboard({session,onLogout}){
     setCotizarChat(m[1]);setSelOp(null);setNewOp(false);setSelClient(null);setPage("calc");
     try{window.history.replaceState({},"","/admin");}catch{}
   },[]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Atajos desde el menú del CRM (08/12/2026): /admin#calculadora y /admin#cotizaciones abren esa página.
+  useEffect(()=>{
+    const m=/^#(calculadora|cotizaciones)$/.exec(window.location.hash||"");
+    if(!m)return;
+    setSelOp(null);setNewOp(false);setSelClient(null);setPage(m[1]==="calculadora"?"calc":"quotes");
+    try{window.history.replaceState({},"","/admin");}catch{}
+  },[]); // eslint-disable-line react-hooks/exhaustive-deps
   // Link desde la ficha del CRM o la tira de WhatsApp Web (/admin?cotizacion=<id>): abre esa cotización.
   useEffect(()=>{
     let id=null;try{id=new URLSearchParams(window.location.search).get("cotizacion");}catch{}

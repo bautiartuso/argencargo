@@ -28,5 +28,5 @@ export async function POST(req) {
   if (!p) return Response.json({ error: "Persona inexistente" }, { status: 404 });
   const r = await analizarPersona(p);
   if (r.error) return Response.json({ error: r.error }, { status: 500 });
-  return Response.json({ ok: true, analisis: { temperatura: r.temperatura, lectura: r.lectura, siguiente: r.siguiente, mensaje: r.mensaje, quien: r.quien, analizado_at: r.analizado_at } });
+  return Response.json({ ok: true, analisis: { temperatura: r.temperatura, lectura: r.lectura, siguiente: r.siguiente, mensaje: r.mensaje, quien: r.quien, analizado_at: r.analizado_at, extra: r.extra } });
 }

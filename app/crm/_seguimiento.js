@@ -1,276 +1,340 @@
 "use client";
-// Seguimiento comercial del CRM. Rehecho el 23/11/2026 sobre crm_personas(): una fila por cliente o
-// por lead de WhatsApp, con lo que importó, lo que cotizó, el chat y el análisis de la IA en la misma
-// fila. Las reglas (a quién conviene escribir, descansos, prioridad, quién lo lleva) están en
-// lib/crm-seguimiento.js y las comparte Contactos.
-//  - Es una lista de trabajo (26/11/2026): cada solapa muestra solo a quién toca escribirle hoy, por
-//    prioridad; al mandar el WhatsApp o registrar, la fila se va. Los que descansan (se habló hace
-//    poco, ya se les escribió, tienen fecha) se ven aparte, con un enlace al pie.
-//  - El mensaje sugerido es el que escribió la IA con el análisis; si todavía no lo tiene, el armado
-//    en lib/crm-mensaje.js. Los dos con la voz de Bauti (26/11/2026), distinto según la solapa.
-import { useState, useRef, useEffect, useMemo } from "react";
+// Seguimiento del vendedor (v4, 08/12/2026). Una sola cola de trabajo: "Para hoy" junta a quién hay
+// que escribirle hoy y por qué, y las solapas muestran cada motivo entero (sin contestar, quedamos en
+// algo, cotizaciones abiertas, nuevos, recompra, dormidos, perdidos). Las reglas —qué motivo le toca
+// a cada persona, cuánto descansa entre un mensaje y otro, qué entra en "Para hoy"— están en
+// lib/crm-seguimiento.js (motivo / armarCola), sobre las filas de crm_personas().
+//  - Se tilda solo: al escribirle (desde acá o desde el celular) la persona sale de la cola, porque
+//    los descansos se miden contra el último mensaje del chat y el último contacto registrado.
+//  - El mensaje es el que escribió la IA con el análisis; si no hay uno que sirva para ese motivo, el
+//    armado con la voz de Bauti (lib/crm-mensaje.js). Se puede corregir antes de mandarlo.
+//  - "Sin contestar" abre el chat del CRM con el borrador; el resto abre WhatsApp con el texto puesto.
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { apodoDe } from "../../lib/apodos";
-import { toast, alertDialog, SkeletonTable, EmptyState } from "../../lib/ui";
+import { toast } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import { hoyAR } from "../../lib/fecha-ar";
-import { mensajeBase } from "../../lib/crm-mensaje";
-import { GOLD_LIGHT, GOLD_GRADIENT, dq, dqPage, useEsCelu } from "./_compat";
-import { api } from "./_comun";
-import { n, dias, diasTxt, fechaDM, fmtUsd, waNum, canalTxt, enCurso, importaciones, ultimaImp, esLead, nombreDe, enriquecer, TEMP } from "../../lib/crm-seguimiento";
+import { mensajeBase, mensajeCola } from "../../lib/crm-mensaje";
+import { dq, dqPage, useEsCelu } from "./_compat";
+import { api, fmtTel, VISTA } from "./_comun";
+import { C, GOLD_GRADIENT, MONO } from "../gi/_base";
+import { n, dias, diasTxt, fechaDM, fmtUsd, waNum, importaciones, esLead, nombreDe, enCurso, armarCola, SOLAPAS, COLOR_SOLAPA, MOTIVOS_PERDIDA } from "../../lib/crm-seguimiento";
 
-const POR_PAG = 40;
-const SEGS = [
-  { k: "importaron", l: "Importaron y no volvieron", c: "#8CC8F5" },
-  { k: "cotizaron", l: "Cotizaron y no importaron", c: "#E8D098" },
-  { k: "nunca", l: "Nunca cotizaron", c: "#c4b5fd" },
-  { k: "leads", l: "Escribieron y no se registraron", c: "#6ee7b7" },
-  { k: "no_contactar", l: "No contactar", c: "#f87171" },
-];
+const TANDA = 40;
+// Solo las columnas que usa la cola (la fila entera pesa el doble y se baja cada vez que se abre).
+const COLUMNAS = "clave,id,contact_id,client_code,first_name,last_name,company_name,whatsapp,phone,wa_name,tax_condition,created_at,marketing_opt_out,last_followup_at,followup_status,followup_next_at,stage,source,campaign_name,last_in_at,last_out_at,last_msg_at,last_direction,last_preview,unread,ops_activas,ops_cerradas,ultima_op_code,ultima_op_fecha,ultima_op_cierre,cadencia_dias,facturado_usd,quotes_total,ultima_quote_fecha,ultima_quote_total,ultima_quote_canal,bultos_sin_op,claims_pendientes,mar_total,mar_activos,mar_ultima_fecha,contactos,ultimo_contacto_at,ultimo_outcome,ultimo_note,intentos_sin_respuesta,salidas_sin_resp,no_contactar_at,no_contactar_nota,temperatura,lectura,siguiente,mensaje,quien_manual,analizado_at,analisis_error,es_mybox,extra,uq";
 const ESTADO = { enviado: "contactado", sin_respuesta: "contactado", respondio: "respondio", va_a_importar: "va_a_importar", mas_adelante: "mas_adelante", no_interesado: "no_interesado", no_contactar: "no_contactar", reactivar: "sin_contacto" };
-const OUTCOMES = [["respondio", "Respondió", "#4ade80"], ["sin_respuesta", "Sin respuesta", "#fbbf24"], ["va_a_importar", "Va a importar", "#8CC8F5"], ["mas_adelante", "Más adelante", "#c4b5fd"], ["no_interesado", "No le interesa", "rgba(255,255,255,0.6)"]];
-const OUT_LBL = { respondio: "Respondió", sin_respuesta: "Sin respuesta", va_a_importar: "Va a importar", mas_adelante: "Más adelante", no_interesado: "No le interesa", no_contactar: "No contactar", enviado: "Mensaje enviado", nota: "Nota" };
-const COND = { responsable_inscripto: "RI", monotributo: "Mono", monotributista: "Mono", consumidor_final: "CF", ninguna: "CF" };
-const SEM_COLOR = { si: "#4ade80", espera: "#fbbf24", no: "#f87171" };
-const SEM_ORD = { si: 0, espera: 1, no: 2 };
-const generico = (s) => !s || /^(consolidado|varios|mercader[ií]a|productos varios|-+|\.+)$/i.test(String(s).trim());
-const minus = (s) => String(s || "").trim().split(/\s+/).map((w) => (/^[A-ZÁÉÍÓÚÑ0-9]{2,}$/.test(w) ? w : w.toLowerCase())).join(" ");
+const OUT_LBL = { respondio: "Respondió", sin_respuesta: "Sin respuesta", va_a_importar: "Va a importar", mas_adelante: "Más adelante", no_interesado: "Perdido", no_contactar: "No contactar", enviado: "Mensaje enviado", nota: "Nota" };
+const COND = { responsable_inscripto: "Responsable inscripto", monotributo: "Monotributo", monotributista: "Monotributo", consumidor_final: "Consumidor final", ninguna: "Consumidor final" };
+const alDia = (c) => !!c.analizado_at && (!c.last_msg_at || new Date(c.analizado_at) >= new Date(c.last_msg_at));
+const pilaDe = (c) => apodoDe(c.first_name || c.wa_name || "");
+const diaMes = (ts) => { const d = new Date(ts); return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`; };
 
-const pill = (txt, color, extra = {}) => <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", padding: "2px 7px", borderRadius: 999, color, background: `${color}1f`, border: `1px solid ${color}55`, whiteSpace: "nowrap", ...extra }}>{txt}</span>;
-const btn = (txt, on, { color = "rgba(255,255,255,0.75)", bg = "rgba(255,255,255,0.04)", border = "rgba(255,255,255,0.12)", strong, title, disabled } = {}) => <button type="button" title={title} onClick={on} disabled={disabled} style={{ height: 34, padding: "0 12px", fontSize: 12, fontWeight: 700, borderRadius: 9, border: `1px solid ${border}`, background: bg, color, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.6 : 1, fontFamily: "inherit", whiteSpace: "nowrap", ...(strong ? { boxShadow: "0 6px 16px rgba(37,211,102,0.25)" } : {}) }}>{txt}</button>;
-const titulo = (t) => <p style={{ margin: "0 0 8px", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "rgba(255,255,255,0.45)" }}>{t}</p>;
-const caja = { padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,0.025)", border: "1px solid rgba(255,255,255,0.06)" };
+// El WhatsApp para esta persona según por qué está en la cola.
+function mensajeDe(c) {
+  const m = c.m;
+  if (m.tab === "sin_contestar") return alDia(c) && c.mensaje ? c.mensaje : "";
+  // El análisis nuevo (con extra) ya sabe de la entrega y de la cotización enviada; el anterior no.
+  if (c.mensaje && alDia(c) && (c.extra || (!m.posEntrega && m.tab !== "cotizaciones"))) return c.mensaje;
+  const pila = pilaDe(c); const vuelta = n(c.contactos); const producto = c.extra?.producto || "";
+  const presentarse = !c.last_msg_at && importaciones(c) === 0;
+  if (m.posEntrega) return mensajeCola({ clave: c.clave, tipo: "entrega", pila, vuelta });
+  if (m.tab === "cotizaciones") return mensajeCola({ clave: c.clave, tipo: c.uq?.enviada ? "coti_enviada" : "coti_portal", pila, producto, presentarse, vuelta });
+  if (m.tab === "nuevos") return mensajeCola({ clave: c.clave, tipo: c.last_msg_at ? "nuevo_chat" : "nuevo", pila, producto, presentarse, vuelta });
+  if (c.mensaje) return c.mensaje;
+  const grupo = esLead(c) ? "lead" : importaciones(c) > 0 ? "importo" : n(c.quotes_total) > 0 ? "cotizo" : "nunca";
+  return mensajeBase({ clave: c.clave, grupo, pila, presentarse, producto, vuelta });
+}
 
-function SeguimientoPanelBase({ token, flash, ir, admin }) {
+// Lo que se sabe de la persona, en etiquetas: primero lo que dicen los datos, después lo que leyó la IA.
+function etiquetasDe(c) {
+  const x = c.extra || {}; const imps = importaciones(c); const sabe = [];
+  if (imps > 0) sabe.push(`${imps} importaci${imps === 1 ? "ón" : "ones"}`);
+  if (esLead(c)) sabe.push("Sin registrar"); else if (COND[c.tax_condition]) sabe.push(COND[c.tax_condition]);
+  if (c.source === "ad") sabe.push("Llegó por anuncio");
+  const ya = sabe.join(" ").toLowerCase();
+  for (const t of Array.isArray(x.sabe) ? x.sabe : []) { if (!ya.includes(String(t).toLowerCase().slice(0, 9))) sabe.push(t); }
+  const falta = (Array.isArray(x.falta) ? x.falta : []).map((t) => `Falta: ${t}`);
+  const freno = x.objecion && x.objecion !== "ninguna" ? [`Lo frena: ${x.objecion === "otro" ? "otra cosa" : x.objecion}`] : [];
+  return { sabe, falta, freno };
+}
+
+const CSS = `
+.sg-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:20px 0 16px}
+.sg-tab{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:999px;border:1px solid ${C.line};background:transparent;color:${C.sub};font-weight:700;font-size:12.5px;line-height:1;font-family:inherit;white-space:nowrap;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.sg-tab i{width:7px;height:7px;border-radius:50%;background:var(--c);opacity:.75}
+.sg-tab b{font-weight:800;color:${C.mute};font-variant-numeric:tabular-nums}
+.sg-tab:hover{border-color:${C.lineHi};color:${C.txt}}
+.sg-tab.on{border-color:${C.goldHi};background:rgba(232,208,152,.12);color:${C.goldHi}}.sg-tab.on b{color:${C.goldHi}}.sg-tab.on i{opacity:1}
+.sg-head,.sg-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(200px,1.45fr) minmax(210px,1.6fr) 104px 116px;gap:16px;align-items:center;padding-left:16px;padding-right:12px}
+.sg-head{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.mute};padding-bottom:8px}
+.sg-row{position:relative;padding-top:12px;padding-bottom:12px;border-top:1px solid rgba(255,255,255,.06);cursor:pointer;transition:background .15s}
+.sg-row::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:3px;background:var(--c)}
+.sg-row:hover{background:rgba(255,255,255,.025)}
+.sg-row.on{background:rgba(201,164,106,.06);border-radius:14px;border-top-color:transparent;cursor:default}
+.sg-row.on + .sg-row{border-top-color:transparent}
+.sg-row.zz{opacity:.62}.sg-row.zz:hover,.sg-row.zz.on{opacity:1}
+.sg-n{font-weight:700;font-size:13.5px;color:${C.txt};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-s{margin-top:3px;font:500 11px/1.3 ${MONO};color:${C.mute};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sg-m{font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--c)}
+.sg-d{margin-top:3px;font-size:12.5px;line-height:1.42;color:${C.txt}}
+.sg-q{font-size:12.5px;line-height:1.42;color:rgba(238,242,248,.8)}
+.sg-q small{display:block;margin-top:3px;font-size:11px;color:${C.mute}}
+.sg-p{text-align:right;font:700 12.5px/1.2 ${MONO};color:#86efac;white-space:nowrap}
+.sg-p small{display:block;margin-top:3px;font:600 10.5px/1.2 Inter,sans-serif;color:${C.mute}}
+.sg-btn{height:36px;border-radius:10px;border:none;background:${GOLD_GRADIENT};color:#0A1628;font-weight:800;font-size:12.5px;line-height:1;font-family:inherit;cursor:pointer;transition:filter .15s,transform .1s}
+.sg-btn:hover{filter:brightness(1.07)}.sg-btn:active{transform:scale(.98)}
+.sg-btn.g{background:transparent;border:1px solid ${C.lineHi};color:${C.txt};font-weight:700}
+.sg-btn.g:hover{filter:none;border-color:${C.goldHi};color:${C.goldHi}}
+.sg-zz{text-align:center;font-size:11.5px;font-weight:600;color:${C.mute}}
+.sg-det{grid-column:1/-1;display:grid;grid-template-columns:1.25fr 1fr;gap:26px;margin-top:12px;padding:16px 4px 6px 0;border-top:1px dashed rgba(255,255,255,.1);cursor:default}
+.sg-lb{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 7px;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:${C.mute}}
+.sg-lk{background:none;border:none;padding:0;font-weight:700;font-size:11.5px;line-height:1;font-family:inherit;letter-spacing:0;text-transform:none;color:${C.goldHi};cursor:pointer}
+.sg-lk:disabled{color:${C.mute};cursor:default}
+.sg-msg{display:block;width:100%;box-sizing:border-box;min-height:84px;padding:12px 14px;border-radius:12px;border:1px solid ${C.lineHi};background:rgba(0,0,0,.28);color:${C.txt};font-weight:400;font-size:13.5px;line-height:1.55;font-family:inherit;resize:vertical;outline:none}
+.sg-msg:focus{border-color:rgba(232,208,152,.55)}
+.sg-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.sg-act{height:34px;padding:0 13px;border-radius:10px;border:1px solid ${C.lineHi};background:transparent;color:${C.txt};font-weight:700;font-size:12px;line-height:1;font-family:inherit;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s}
+.sg-act:hover{border-color:${C.goldHi};color:${C.goldHi}}
+.sg-act.on{border-color:${C.goldHi};color:${C.goldHi};background:rgba(232,208,152,.1)}
+.sg-act.r{color:#fca5a5;border-color:rgba(248,113,113,.35)}.sg-act.r:hover,.sg-act.r.on{border-color:#f87171;color:#fecaca;background:rgba(248,113,113,.08)}
+.sg-act.s{border-color:transparent;color:${C.mute};padding:0 6px}.sg-act.s:hover{color:#fca5a5;border-color:transparent}
+.sg-form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:12px;border-radius:12px;background:rgba(0,0,0,.2);border:1px solid ${C.line}}
+.sg-in{flex:1 1 200px;height:36px;box-sizing:border-box;padding:0 12px;border-radius:9px;border:1px solid ${C.line};background:rgba(0,0,0,.22);color:${C.txt};font-weight:400;font-size:13px;line-height:1;font-family:inherit;outline:none}
+.sg-in:focus{border-color:rgba(232,208,152,.5)}
+.sg-chips{display:flex;gap:6px;flex-wrap:wrap}
+.sg-chip{padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;border:1px solid rgba(134,239,172,.35);color:#86efac}
+.sg-chip.f{border-color:rgba(251,191,36,.5);color:#fbbf24;background:rgba(251,191,36,.07)}
+.sg-chip.x{border-color:rgba(248,113,113,.4);color:#fca5a5}
+.sg-chip.n{border-color:${C.line};color:${C.sub}}
+.sg-chat{font-size:12px;line-height:1.55;color:${C.sub}}.sg-chat b{color:rgba(238,242,248,.88);font-weight:600}
+.sg-txt{margin:0;font-size:12.5px;line-height:1.55;color:${C.sub}}
+.sg-mas{display:block;margin:16px auto 0;height:36px;padding:0 18px;border-radius:10px;border:1px solid ${C.line};background:transparent;color:${C.sub};font-weight:700;font-size:12.5px;line-height:1;font-family:inherit;cursor:pointer}
+.sg-mas:hover{border-color:${C.lineHi};color:${C.txt}}
+.sg-sep{display:flex;align-items:center;gap:12px;margin:22px 0 4px;padding:0 4px;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:${C.mute}}
+.sg-sep::after{content:"";flex:1;height:1px;background:${C.line}}
+.sg-bus{height:36px;width:220px;box-sizing:border-box;padding:0 12px 0 34px;border-radius:10px;border:1px solid ${C.line};background:rgba(0,0,0,.22) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%238b98ad' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M21 21l-4.3-4.3'/%3E%3C/svg%3E") 11px center no-repeat;color:${C.txt};font-weight:400;font-size:13px;line-height:1;font-family:inherit;outline:none}
+.sg-bus:focus{border-color:rgba(232,208,152,.5)}
+@media (max-width:759px){
+  .sg-tabs{flex-wrap:nowrap;overflow-x:auto;margin:16px -14px 12px;padding:0 14px 4px;scrollbar-width:none}.sg-tabs::-webkit-scrollbar{display:none}
+  .sg-head{display:none}
+  .sg-row{display:block;padding:14px 4px 14px 16px}
+  .sg-row.on{padding-right:12px}
+  .sg-n{white-space:normal}.sg-m{margin-top:10px}
+  .sg-q{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.05)}
+  .sg-p{position:absolute;right:6px;top:14px;font-size:12px}.sg-row.on .sg-p{right:12px}
+  .sg-c1{padding-right:96px}
+  .sg-btn{display:block;width:100%;height:42px;margin-top:12px;font-size:13.5px}
+  .sg-zz{margin-top:10px;text-align:left}
+  .sg-det{display:block;margin-top:14px;padding:14px 0 2px}
+  .sg-det > div + div{margin-top:18px}
+  .sg-act{height:38px}
+  .sg-bus{width:100%}
+}`;
+
+function SeguimientoPanelBase({ token, ir }) {
   const celu = useEsCelu();
   const [rows, setRows] = useState([]); const [lo, setLo] = useState(true); const [err, setErr] = useState("");
-  const [seg, setSeg] = useState("importaron"); const [verEsperan, setVerEsperan] = useState(false); const [pag, setPag] = useState(0);
-  const [abierto, setAbierto] = useState(null); const [hist, setHist] = useState({});
-  const [reg, setReg] = useState(null); // {clave,outcome,note,next}
-  const [confNc, setConfNc] = useState(null);
+  const [tab, setTab] = useState("hoy"); const [q, setQ] = useState(""); const [ver, setVer] = useState(TANDA); const [verZz, setVerZz] = useState(false);
+  const [abierto, setAbierto] = useState(null);
+  const [borr, setBorr] = useState({}); // el mensaje corregido a mano, por persona
+  const [chat, setChat] = useState({}); const [hist, setHist] = useState({});
+  const [acc, setAcc] = useState(null); // {clave, tipo: volver | nota | perdido | nc, note, next}
   const [analizando, setAnalizando] = useState(null);
-  const ctxRef = useRef({});
-  useEffect(() => { setPag(0); }, [seg, verEsperan]);
-  useEffect(() => { setVerEsperan(false); }, [seg]);
+  useEffect(() => { setVer(TANDA); setVerZz(false); setAbierto(null); setAcc(null); }, [tab]);
+  useEffect(() => { setVer(TANDA); }, [q]);
 
-  const cargar = async () => {
+  const cargar = useCallback(async () => {
     setLo(true); setErr("");
     let todo = []; let desde = 0;
-    while (true) { const r = await dqPage("rpc/crm_personas", { token, filters: "?select=*", desde, hasta: desde + 999 }); if (r.error) { setErr("No pudimos cargar el seguimiento."); break; } todo = todo.concat(r.rows); if (r.rows.length < 1000) break; desde += 1000; }
+    while (true) { const r = await dqPage("rpc/crm_personas", { token, filters: `?select=${COLUMNAS}`, desde, hasta: desde + 999 }); if (r.error) { setErr("No pudimos cargar el seguimiento."); break; } todo = todo.concat(r.rows); if (r.rows.length < 1000) break; desde += 1000; }
     setRows(todo); setLo(false);
-  };
-  useEffect(() => { cargar(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [token]);
+  useEffect(() => { cargar(); }, [cargar]);
 
   const hoy = hoyAR();
-  const enriquecidas = useMemo(() => rows.map((c) => enriquecer(c, hoy)), [rows, hoy]);
-  // El número de cada solapa: a cuántos toca escribirles hoy.
-  const cuenta = (k) => enriquecidas.filter((c) => c.seg === k && (k === "no_contactar" || c.sem.k === "si")).length;
-  const delGrupo = useMemo(() => enriquecidas.filter((c) => c.seg === seg), [enriquecidas, seg]);
-  const partido = seg !== "no_contactar";
-  const nEsperan = partido ? delGrupo.filter((c) => c.sem.k !== "si").length : 0;
-  const lista = useMemo(() => {
-    if (!partido) return [...delGrupo].sort((a, b) => new Date(b.no_contactar_at || b.ultimo_contacto_at || 0) - new Date(a.no_contactar_at || a.ultimo_contacto_at || 0));
-    return delGrupo.filter((c) => (verEsperan ? c.sem.k !== "si" : c.sem.k === "si")).sort((a, b) => SEM_ORD[a.sem.k] - SEM_ORD[b.sem.k] || b.prio - a.prio || n(b.facturado_usd) - n(a.facturado_usd) || new Date(b.ultima_quote_fecha || b.last_msg_at || b.created_at || 0) - new Date(a.ultima_quote_fecha || a.last_msg_at || a.created_at || 0));
-  }, [delGrupo, verEsperan, partido]);
-  const paginas = Math.max(1, Math.ceil(lista.length / POR_PAG)); const visibles = lista.slice(pag * POR_PAG, pag * POR_PAG + POR_PAG);
+  const { por, cuenta, hechos } = useMemo(() => armarCola(rows, hoy), [rows, hoy]);
+  const busca = q.trim().toLowerCase();
+  const filtrar = (l) => (busca ? l.filter((c) => `${nombreDe(c)} ${c.company_name || ""} ${c.client_code || ""} ${c.phone || ""} ${c.whatsapp || ""}`.toLowerCase().includes(busca)) : l);
+  const todos = filtrar(por[tab] || []);
+  const partido = tab !== "hoy" && tab !== "perdidos";
+  const tocan = partido ? todos.filter((c) => c.m.toca) : todos;
+  const descansan = partido ? todos.filter((c) => !c.m.toca) : [];
   const parchar = (clave, patch) => setRows((p) => p.map((x) => (x.clave === clave ? { ...x, ...(typeof patch === "function" ? patch(x) : patch) } : x)));
 
-  // ── Mensaje: el de la IA; si no hay análisis (el que nunca cotizó no se analiza), el armado con la
-  // voz de Bauti (lib/crm-mensaje.js) ──
-  const contextoDe = async (c) => {
-    if (ctxRef.current[c.clave]) return ctxRef.current[c.clave];
-    const ctx = { opDesc: "", quoteDesc: "" };
-    try {
-      const [o, q] = await Promise.all([
-        c.id && importaciones(c) > 0 ? dq("operations", { token, filters: `?client_id=eq.${c.id}&status=eq.operacion_cerrada&select=description&order=closed_at.desc.nullslast&limit=1` }) : Promise.resolve([]),
-        c.ultima_quote_num ? dq("quotes", { token, filters: `?quote_number=eq.${c.ultima_quote_num}&select=products&limit=1` }) : Promise.resolve([]),
-      ]);
-      const d = Array.isArray(o) && o[0]?.description; if (!generico(d)) ctx.opDesc = String(d).trim().slice(0, 80);
-      const prods = Array.isArray(q) && Array.isArray(q[0]?.products) ? q[0].products.map((p) => String(p.description || "").trim()).filter((x) => x && !generico(x)) : [];
-      if (prods.length) ctx.quoteDesc = prods.length === 1 ? minus(prods[0]) : `${minus(prods[0])} y ${minus(prods[1])}${prods.length > 2 ? " (entre otras cosas)" : ""}`;
-    } catch (e) { console.error("contexto seguimiento", e); }
-    ctxRef.current[c.clave] = ctx; return ctx;
-  };
-  const mensajeDe = async (c) => {
-    if (c.mensaje) return c.mensaje;
-    const pila = apodoDe(c.first_name || c.wa_name || "");
-    const grupo = esLead(c) ? "lead" : importaciones(c) > 0 ? "importo" : n(c.quotes_total) > 0 ? "cotizo" : "nunca";
-    const ctx = grupo === "cotizo" ? await contextoDe(c) : {};
-    const producto = String(ctx.quoteDesc || "").replace(/\s*\(entre otras cosas\)/, "").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    return mensajeBase({ clave: c.clave, grupo, pila, presentarse: !c.last_msg_at && grupo !== "importo", producto, vuelta: n(c.contactos) });
-  };
-
-  // ── Registrar un contacto (cliente o lead) ──
-  const registrar = async (c, outcome, { note = "", next = null, channel = "nota" } = {}) => {
+  // ── Registrar un contacto (cliente o lead). Mueve sola a la persona de solapa. ──
+  const registrar = async (c, outcome, { note = "", next = null, channel = "nota", motivo = null } = {}) => {
     const now = new Date().toISOString();
     const reactiva = outcome === "reactivar";
-    const r = await dq("client_followups", { method: "POST", token, body: { client_id: c.id || null, contact_id: c.id ? null : c.contact_id, channel, outcome: reactiva ? "nota" : outcome, note: reactiva ? (note || "Vuelve a seguimiento") : (note || null), next_at: next || null } });
+    const r = await dq("client_followups", { method: "POST", token, body: { client_id: c.id || null, contact_id: c.id ? null : c.contact_id, channel, outcome: reactiva ? "nota" : outcome, note: reactiva ? (note || "Vuelve a seguimiento") : (note || null), next_at: next || null, motivo } });
     if (r && !Array.isArray(r) && r.code) { toast(`No se pudo guardar: ${r.message || r.code}`, "error"); return false; }
-    const estado = ESTADO[outcome] || c.followup_status || "sin_contacto";
-    const local = { followup_status: estado, followup_next_at: next || null };
+    // Una nota suelta no cambia el estado ni la fecha agendada.
+    const soloNota = outcome === "nota";
+    const estado = soloNota ? c.followup_status : ESTADO[outcome] || c.followup_status || "sin_contacto";
+    const proximo = soloNota ? c.followup_next_at || null : next || null;
+    const local = { followup_status: estado, followup_next_at: proximo };
     if (c.id) {
-      const patch = { followup_status: estado, followup_next_at: next || null };
+      const patch = { followup_status: estado, followup_next_at: proximo };
       if (channel !== "nota") { patch.last_followup_at = now; local.last_followup_at = now; }
       if (reactiva) { patch.marketing_opt_out = false; local.marketing_opt_out = false; }
       await dq("clients", { method: "PATCH", token, filters: `?id=eq.${c.id}`, body: patch });
     }
     if (c.contact_id) {
-      const patch = { next_contact_at: next || null, updated_at: now };
+      const patch = { next_contact_at: proximo, updated_at: now };
       if (!c.id) patch.followup_status = estado;
+      if (motivo) patch.lost_reason = motivo;
       if (reactiva && c.stage === "perdido") { patch.stage = "hablando"; patch.stage_manual = false; local.stage = "hablando"; }
       await dq("crm_contacts", { method: "PATCH", token, filters: `?id=eq.${c.contact_id}`, body: patch });
     }
     parchar(c.clave, (x) => ({ ...local, contactos: n(x.contactos) + 1, ultimo_contacto_at: now, ultimo_outcome: reactiva ? "nota" : outcome, ultimo_note: note || x.ultimo_note,
       ...(outcome === "enviado" || outcome === "sin_respuesta" ? { intentos_sin_respuesta: n(x.intentos_sin_respuesta) + 1 } : ["respondio", "va_a_importar", "mas_adelante", "no_interesado"].includes(outcome) ? { intentos_sin_respuesta: 0 } : {}),
-      ...(outcome === "no_contactar" ? { no_contactar_at: now, no_contactar_nota: note || null, ia_apto: false } : reactiva ? { no_contactar_at: null, no_contactar_nota: null } : { ia_apto: false }) }));
+      ...(outcome === "no_contactar" ? { no_contactar_at: now, no_contactar_nota: note || null } : reactiva ? { no_contactar_at: null, no_contactar_nota: null } : {}) }));
     setHist((h) => (h[c.clave] ? { ...h, [c.clave]: [{ id: "tmp" + now, created_at: now, channel, outcome: reactiva ? "nota" : outcome, note: reactiva ? (note || "Vuelve a seguimiento") : note, next_at: next }, ...h[c.clave]] } : h));
     return true;
   };
-  const abrirWA = async (c) => {
-    const num = waNum(c); if (!num) { alertDialog("Esta persona no tiene WhatsApp cargado."); return; }
-    const texto = await mensajeDe(c);
-    window.open(`https://wa.me/${num}?text=${encodeURIComponent(texto)}`, "_blank");
-    await registrar(c, "enviado", { channel: "whatsapp" });
-    flash(`WhatsApp abierto · ${c.client_code || nombreDe(c)}. Cuando te conteste, registralo acá.`);
-  };
-  const noContactar = async (c) => { setConfNc(null); const ok = await registrar(c, "no_contactar", { note: "" }); if (ok) toast(`${nombreDe(c)}: no se le escribe más. Lo ves en la solapa No contactar.`, "success"); };
-  const reactivar = async (c) => { const ok = await registrar(c, "reactivar", {}); if (ok) toast(`${nombreDe(c)} vuelve al seguimiento`, "success"); };
-  const cargarHist = async (c) => { if (hist[c.clave]) return; const f = [c.id ? `client_id.eq.${c.id}` : null, c.contact_id ? `contact_id.eq.${c.contact_id}` : null].filter(Boolean).join(","); const r = await dq("client_followups", { token, filters: `?or=(${f})&select=*&order=created_at.desc&limit=30` }); setHist((h) => ({ ...h, [c.clave]: Array.isArray(r) ? r : [] })); };
-  const toggle = (c) => { const nx = abierto === c.clave ? null : c.clave; setAbierto(nx); if (nx) cargarHist(c); };
-  const guardarReg = async (c) => {
-    if (!reg || reg.clave !== c.clave || !reg.outcome) { toast("Elegí qué pasó", "warn"); return; }
-    if (reg.outcome === "mas_adelante" && !reg.next) { toast("Poné la fecha para volver a escribirle", "warn"); return; }
-    const ok = await registrar(c, reg.outcome, { note: reg.note, next: reg.next || null, channel: reg.outcome === "respondio" || reg.outcome === "sin_respuesta" ? "whatsapp" : "nota" });
-    if (ok) { setReg(null); toast("Registrado", "success"); }
-  };
 
+  const textoDe = (c) => (borr[c.clave] ?? mensajeDe(c)).trim();
+  const escribir = async (c) => {
+    const t = textoDe(c);
+    // Lo que hay que contestar se contesta en el chat, con la conversación a la vista.
+    if (c.m.contestar && c.contact_id && ir) { ir("chats", { id: c.contact_id, borrador: t }); return; }
+    const num = waNum(c); if (!num) { toast("No tiene WhatsApp cargado", "warn"); return; }
+    window.open(`https://wa.me/${num}${t ? `?text=${encodeURIComponent(t)}` : ""}`, "_blank", "noopener");
+    setAbierto(null); setAcc(null);
+    await registrar(c, "enviado", { channel: "whatsapp" });
+  };
+  const copiar = async (c) => { try { await navigator.clipboard.writeText(textoDe(c)); toast("Copiado"); } catch {} };
+  const guardarAcc = async (c, extra = {}) => {
+    const a = { ...acc, ...extra }; let ok = false;
+    if (a.tipo === "volver") { if (!a.next) { toast("Elegí la fecha", "warn"); return; } ok = await registrar(c, "mas_adelante", { note: a.note, next: a.next }); if (ok) toast(`Vuelve el ${fechaDM(a.next)}`, "success"); }
+    else if (a.tipo === "nota") { if (!String(a.note || "").trim()) { toast("Escribí la nota", "warn"); return; } ok = await registrar(c, "nota", { note: a.note }); if (ok) toast("Nota guardada", "success"); }
+    else if (a.tipo === "perdido") { ok = await registrar(c, "no_interesado", { note: `Perdido · ${a.motivo}`, motivo: a.motivo }); if (ok) toast(`${nombreDe(c) || "Persona"}: perdido por ${String(a.motivo).toLowerCase()}`, "success"); }
+    else if (a.tipo === "nc") { ok = await registrar(c, "no_contactar", {}); if (ok) toast(`${nombreDe(c) || "Persona"}: no se le escribe más`, "success"); }
+    if (ok) { setAcc(null); if (a.tipo !== "nota") setAbierto(null); }
+  };
+  const reactivar = async (c) => { const ok = await registrar(c, "reactivar", {}); if (ok) toast(`${nombreDe(c) || "Persona"} vuelve al seguimiento`, "success"); };
+
+  const abrir = async (c) => {
+    if (abierto === c.clave) return;
+    setAbierto(c.clave); setAcc(null);
+    if (!hist[c.clave]) { const f = [c.id ? `client_id.eq.${c.id}` : null, c.contact_id ? `contact_id.eq.${c.contact_id}` : null].filter(Boolean).join(","); dq("client_followups", { token, filters: `?or=(${f})&select=id,created_at,channel,outcome,note,next_at&order=created_at.desc&limit=6` }).then((r) => setHist((h) => ({ ...h, [c.clave]: Array.isArray(r) ? r : [] }))); }
+    if (c.contact_id && c.last_msg_at && !chat[c.clave]) dq("crm_messages", { token, filters: `?contact_id=eq.${c.contact_id}&deleted=is.false&type=neq.reaction&select=direction,type,text,ts&order=ts.desc&limit=4` }).then((r) => setChat((h) => ({ ...h, [c.clave]: Array.isArray(r) ? r.reverse() : [] })));
+  };
   const analizar = async (c) => {
     setAnalizando(c.clave);
     const r = await api("/api/cron/crm-analisis", { clave: c.clave });
     setAnalizando(null);
     if (!r.ok) { toast(r.error || "No se pudo analizar", "error"); return; }
+    setBorr((b) => { const x = { ...b }; delete x[c.clave]; return x; });
     parchar(c.clave, (x) => ({ ...r.analisis, analisis_error: null, quien_ef: x.quien_manual || r.analisis.quien }));
   };
+  const alternar = (c, tipo) => setAcc((a) => (a && a.clave === c.clave && a.tipo === tipo ? null : { clave: c.clave, tipo, note: "", next: "" }));
 
-  const fila = (c) => {
-    const dc = dias(c.ultimo_contacto_at || c.last_followup_at); const open = abierto === c.clave; const r = reg && reg.clave === c.clave ? reg : null;
-    const nc = c.seg === "no_contactar"; const imps = importaciones(c); const T = TEMP[c.temp];
-    const col = SEM_COLOR[c.sem.k];
-    const principal = c.lectura || c.sem.t;
-    const chat = c.last_msg_at ? `Último chat ${diasTxt(dias(c.last_msg_at))}${c.last_direction === "in" ? " · escribió él" : ""}` : "";
-    const contacto = (c.ultimo_contacto_at || c.last_followup_at) ? `Último contacto ${diasTxt(dc)}${c.ultimo_outcome ? ` · ${OUT_LBL[c.ultimo_outcome] || c.ultimo_outcome}` : ""}${n(c.intentos_sin_respuesta) > 0 ? ` · ${c.intentos_sin_respuesta} sin respuesta` : ""}${c.ultimo_note ? ` · “${String(c.ultimo_note).slice(0, 80)}”` : ""}` : "";
-    const pie = nc ? "" : [c.lectura ? c.sem.t : "", chat, contacto, c.followup_next_at ? `próximo ${fechaDM(c.followup_next_at)}` : ""].filter(Boolean).join(" · ");
-    return <div key={c.clave} style={{ borderRadius: 14, border: `1px solid ${nc ? "rgba(248,113,113,0.35)" : open ? "rgba(184,149,106,0.4)" : "rgba(255,255,255,0.08)"}`, background: nc ? "linear-gradient(180deg,rgba(60,16,22,0.55),rgba(8,16,32,0.9))" : "linear-gradient(180deg,rgba(13,24,45,0.9),rgba(8,16,32,0.9))" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, padding: celu ? "12px 12px" : "12px 16px", flexWrap: "wrap" }}>
-        <span title={c.sem.k === "si" ? "Conviene escribirle" : c.sem.k === "espera" ? "Mejor esperar" : "No escribirle"} style={{ width: 10, height: 10, borderRadius: "50%", background: col, boxShadow: `0 0 0 4px ${col}22`, flexShrink: 0 }} />
-        <div style={{ flex: "1 1 240px", minWidth: 0, cursor: "pointer" }} onClick={() => toggle(c)}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <span style={{ fontSize: 14, fontWeight: 800, color: "#fff" }}>{nombreDe(c) || c.phone}</span>
-            {c.company_name && nombreDe(c) !== c.company_name && <span style={{ fontSize: 12, color: "rgba(255,255,255,0.5)" }}>{c.company_name}</span>}
-            {c.client_code && <span style={{ fontFamily: "'JetBrains Mono',monospace", fontSize: 11, fontWeight: 700, color: GOLD_LIGHT }}>{c.client_code}</span>}
-            {nc && pill("🚫 No contactar", "#f87171")}
-            {!nc && T && pill(T.l, T.c)}
-            {esLead(c) && c.source === "ad" && pill("Anuncio", "#6ee7b7")}
-            {COND[c.tax_condition] && pill(COND[c.tax_condition], "rgba(255,255,255,0.5)")}
-            {imps > 0 && pill(`${admin && n(c.facturado_usd) > 0 ? `USD ${fmtUsd(c.facturado_usd)} · ` : ""}${imps} importaci${imps !== 1 ? "ones" : "ón"}`, "#8CC8F5")}
-            {n(c.mar_total) > 0 && pill("marítimo", "#60a5fa")}
-            {c.unread > 0 && pill(`${c.unread} sin leer`, "#ef4444")}
-          </div>
-          <p style={{ margin: "4px 0 0", fontSize: 12.5, color: nc ? "#fca5a5" : c.sem.k === "si" ? "#fff" : "rgba(255,255,255,0.7)", lineHeight: 1.45 }}>{principal}</p>
-          {!nc && c.siguiente && <p style={{ margin: "3px 0 0", fontSize: 12.5, color: GOLD_LIGHT, lineHeight: 1.4 }}>→ {c.siguiente}</p>}
-          {pie && <p style={{ margin: "3px 0 0", fontSize: 11.5, color: "rgba(255,255,255,0.42)", lineHeight: 1.4 }}>{pie}</p>}
+  const detalle = (c) => {
+    const a = acc && acc.clave === c.clave ? acc : null;
+    const { sabe, falta, freno } = etiquetasDe(c);
+    const msgs = chat[c.clave]; const h = hist[c.clave]; const pila = pilaDe(c) || "Cliente";
+    const perdido = c.m.tab === "perdidos"; const curso = enCurso(c);
+    return <div className="sg-det" onClick={(e) => e.stopPropagation()}>
+      <div>
+        {!perdido && <>
+          <div className="sg-lb"><span>{c.m.contestar ? "Respuesta sugerida" : "Mensaje listo"}</span>{textoDe(c) && <button type="button" className="sg-lk" onClick={() => copiar(c)}>Copiar</button>}</div>
+          <textarea className="sg-msg" data-enter-libre="1" value={borr[c.clave] ?? mensajeDe(c)} onChange={(e) => setBorr((b) => ({ ...b, [c.clave]: e.target.value }))} placeholder={c.m.contestar ? "Abrí el chat para contestarle" : "Escribí el mensaje"} />
+        </>}
+        <div className="sg-acts" style={perdido ? { marginTop: 0 } : null}>
+          {c.contact_id && c.last_msg_at && ir && <button type="button" className="sg-act" onClick={() => ir("chats", { id: c.contact_id })}>Abrir el chat</button>}
+          {c.contact_id && c.last_msg_at && !perdido && <button type="button" className="sg-act" onClick={() => window.open(`/admin#cotizar=${c.contact_id}`, "_blank", "noopener")}>Cotizar</button>}
+          {!perdido && <button type="button" className={`sg-act${a?.tipo === "volver" ? " on" : ""}`} onClick={() => alternar(c, "volver")}>Volver el…</button>}
+          <button type="button" className={`sg-act${a?.tipo === "nota" ? " on" : ""}`} onClick={() => alternar(c, "nota")}>Nota</button>
+          {!perdido && <button type="button" className={`sg-act r${a?.tipo === "perdido" ? " on" : ""}`} onClick={() => alternar(c, "perdido")}>Perdido</button>}
+          {!c.m.nc && <button type="button" className="sg-act s" onClick={() => alternar(c, "nc")}>No contactar</button>}
         </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginLeft: celu ? 22 : 0 }}>
-          {nc ? btn("↩ Volver a contactar", () => reactivar(c), { color: "#fff", bg: "rgba(255,255,255,0.08)", border: "rgba(255,255,255,0.2)" })
-            : <>
-              {btn("Mensaje", async () => alertDialog(await mensajeDe(c), { title: `Mensaje para ${apodoDe(c.first_name || c.wa_name || "") || nombreDe(c)}` }), { title: "Ver el WhatsApp que se le mandaría" })}
-              {btn(r ? "✕" : "Registrar", () => setReg(r ? null : { clave: c.clave, outcome: "", note: "", next: "" }), { color: r ? "rgba(255,255,255,0.6)" : GOLD_LIGHT, border: r ? "rgba(255,255,255,0.12)" : "rgba(184,149,106,0.45)", bg: r ? "transparent" : "rgba(184,149,106,0.1)" })}
-              {btn("WhatsApp", () => abrirWA(c), { color: "#fff", bg: "linear-gradient(135deg,#25D366,#128C7E)", border: "transparent", strong: c.sem.k === "si" })}
-              {confNc === c.clave
-                ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>{btn("Sí, no contactar más", () => noContactar(c), { color: "#fff", bg: "linear-gradient(135deg,#ef4444,#b91c1c)", border: "transparent" })}{btn("Cancelar", () => setConfNc(null), { color: "rgba(255,255,255,0.6)" })}</span>
-                : btn("🚫", () => setConfNc(c.clave), { color: "#f87171", bg: "rgba(248,113,113,0.08)", border: "rgba(248,113,113,0.45)", title: "No contactar más" })}
-            </>}
-          {btn(open ? "▲" : "▼", () => toggle(c), { color: "rgba(255,255,255,0.45)" })}
+        {a?.tipo === "volver" && <div className="sg-form">
+          <div style={{ flex: "0 0 170px" }}><DatePicker value={a.next || ""} onChange={(v) => setAcc((p) => ({ ...p, next: v }))} placeholder="Fecha" small /></div>
+          <input className="sg-in" value={a.note} onChange={(e) => setAcc((p) => ({ ...p, note: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") guardarAcc(c); }} placeholder="En qué quedaron" />
+          <button type="button" className="sg-btn" style={{ padding: "0 16px" }} onClick={() => guardarAcc(c)}>Guardar</button>
+        </div>}
+        {a?.tipo === "nota" && <div className="sg-form">
+          <input className="sg-in" autoFocus value={a.note} onChange={(e) => setAcc((p) => ({ ...p, note: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter") guardarAcc(c); }} placeholder="Nota" />
+          <button type="button" className="sg-btn" style={{ padding: "0 16px" }} onClick={() => guardarAcc(c)}>Guardar</button>
+        </div>}
+        {a?.tipo === "perdido" && <div className="sg-form">{MOTIVOS_PERDIDA.map((mo) => <button key={mo} type="button" className="sg-act r" onClick={() => guardarAcc(c, { motivo: mo })}>{mo}</button>)}</div>}
+        {a?.tipo === "nc" && <div className="sg-form"><span style={{ flex: 1, fontSize: 12.5, color: C.sub }}>No se le escribe nunca más.</span><button type="button" className="sg-act r" onClick={() => guardarAcc(c)}>Confirmar</button><button type="button" className="sg-act" onClick={() => setAcc(null)}>Cancelar</button></div>}
+        {h && h.length > 0 && <div style={{ marginTop: 18 }}>
+          <div className="sg-lb"><span>Contactos anteriores</span></div>
+          <div className="sg-chat">{h.slice(0, 4).map((f) => <div key={f.id}><b>{diaMes(f.created_at)}</b> · {OUT_LBL[f.outcome] || f.outcome || ""}{f.note && !/^Perdido · /.test(f.note) ? ` · ${f.note}` : f.note ? ` · ${f.note.replace("Perdido · ", "")}` : ""}{f.next_at ? ` · volver el ${fechaDM(f.next_at)}` : ""}</div>)}</div>
+        </div>}
+      </div>
+      <div>
+        <div className="sg-lb"><span>Lo que se sabe</span></div>
+        <div className="sg-chips">
+          {sabe.map((t, i) => <span key={`s${i}`} className={`sg-chip${t === "Sin registrar" ? " n" : ""}`}>{t}</span>)}
+          {falta.map((t, i) => <span key={`f${i}`} className="sg-chip f">{t}</span>)}
+          {freno.map((t, i) => <span key={`x${i}`} className="sg-chip x">{t}</span>)}
+          {curso.length > 0 && <span className="sg-chip n">En curso: {curso.join(" · ")}</span>}
+        </div>
+        {c.contact_id && c.last_msg_at && <div style={{ marginTop: 16 }}>
+          <div className="sg-lb"><span>Último del chat</span></div>
+          <div className="sg-chat">{!msgs ? "Cargando…" : msgs.length === 0 ? "Sin mensajes guardados." : msgs.map((m, i) => <div key={i}><b>{m.direction === "out" ? "Vos" : pila}, {diaMes(m.ts)}:</b> {String(m.text || VISTA[m.type] || "").slice(0, 220)}</div>)}</div>
+        </div>}
+        <div style={{ marginTop: 16 }}>
+          <div className="sg-lb"><span>Análisis{c.analizado_at && c.lectura ? ` · ${diasTxt(dias(c.analizado_at))}` : ""}</span><button type="button" className="sg-lk" disabled={analizando === c.clave} onClick={() => analizar(c)}>{analizando === c.clave ? "Analizando…" : c.lectura ? "Analizar de nuevo" : "Analizar"}</button></div>
+          <p className="sg-txt">{c.lectura || (c.analisis_error ? "No se pudo analizar." : "Todavía sin análisis.")}</p>
         </div>
       </div>
-      {r && <div style={{ padding: "0 16px 14px", marginLeft: celu ? 0 : 22 }}>
-        <div style={{ padding: "12px 14px", borderRadius: 12, background: "rgba(255,255,255,0.03)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>{OUTCOMES.map(([k, l, color]) => <button key={k} type="button" onClick={() => setReg((p) => ({ ...p, outcome: k }))} style={{ height: 32, padding: "0 12px", borderRadius: 999, fontSize: 12, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", border: `1px solid ${r.outcome === k ? color : "rgba(255,255,255,0.12)"}`, background: r.outcome === k ? `${color}22` : "transparent", color: r.outcome === k ? color : "rgba(255,255,255,0.7)" }}>{l}</button>)}</div>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "flex-start" }}>
-            <input value={r.note} onChange={(e) => setReg((p) => ({ ...p, note: e.target.value }))} placeholder="Nota (qué te dijo, qué quedó pendiente)…" style={{ flex: "1 1 240px", height: 36, padding: "0 12px", fontSize: 13, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 9, background: "rgba(0,0,0,0.22)", color: "#fff", outline: "none", fontFamily: "inherit", boxSizing: "border-box" }} />
-            <div style={{ flex: "0 0 170px" }}><DatePicker value={r.next || ""} onChange={(v) => setReg((p) => ({ ...p, next: v }))} placeholder="Volver a escribir el…" small /></div>
-            {btn("Guardar", () => guardarReg(c), { color: "#0A1628", bg: GOLD_GRADIENT, border: "transparent" })}
-          </div>
-        </div>
-      </div>}
-      {open && <div style={{ padding: "0 16px 14px", marginLeft: celu ? 0 : 22, display: "grid", gridTemplateColumns: celu ? "1fr" : "1fr 1fr", gap: 10 }}>
-        {!nc && <div style={{ ...caja, gridColumn: celu ? "auto" : "1 / -1" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
-            <p style={{ margin: 0, fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", textTransform: "uppercase", color: "rgba(255,255,255,0.45)" }}>Análisis{c.analizado_at && c.lectura ? ` · ${diasTxt(dias(c.analizado_at))}` : ""}</p>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {c.contact_id && c.last_msg_at && ir && btn("Abrir el chat", () => ir("chats", { id: c.contact_id }))}
-              {btn(analizando === c.clave ? "Analizando…" : c.lectura ? "Analizar de nuevo" : "Analizar", () => analizar(c), { disabled: analizando === c.clave })}
-            </div>
-          </div>
-          {c.lectura ? <>
-            <p style={{ margin: 0, fontSize: 13, color: "rgba(255,255,255,0.88)", lineHeight: 1.55 }}>{c.lectura}</p>
-            {c.siguiente && <p style={{ margin: "5px 0 0", fontSize: 12.5, color: GOLD_LIGHT, lineHeight: 1.45 }}>→ {c.siguiente}</p>}
-            {c.mensaje && <p style={{ margin: "9px 0 0", padding: "9px 12px", borderRadius: 10, background: "rgba(37,211,102,0.07)", border: "1px solid rgba(37,211,102,0.2)", fontSize: 12.5, color: "rgba(255,255,255,0.85)", lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{c.mensaje}</p>}
-          </> : <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.4)" }}>{c.analisis_error ? "No se pudo analizar." : "Todavía sin análisis."}</p>}
-          {c.summary && <p style={{ margin: "9px 0 0", fontSize: 12.5, color: "rgba(255,255,255,0.6)", lineHeight: 1.5 }}><b style={{ color: "rgba(255,255,255,0.75)" }}>Qué hablaron:</b> {c.summary}{c.pending ? ` · ${c.pending}` : ""}</p>}
-        </div>}
-        <div style={caja}>
-          {titulo("Quién es")}
-          <p style={{ margin: 0, fontSize: 12.5, color: "rgba(255,255,255,0.8)", lineHeight: 1.6 }}>
-            {c.whatsapp || c.phone || "sin WhatsApp"}{c.email ? ` · ${c.email}` : ""}<br />
-            {esLead(c) ? <>Escribió por primera vez {diasTxt(dias(c.created_at))} · no está registrado</> : <>Registrado {diasTxt(dias(c.created_at))}{c.tax_condition ? ` · ${COND[c.tax_condition] || c.tax_condition}` : ""}</>}<br />
-            {!esLead(c) && <>{imps > 0 ? <>{imps} importaci{imps === 1 ? "ón" : "ones"}{n(c.ops_cerradas) > 0 && c.ultima_op_code ? ` · última ${c.ultima_op_code}` : ""}{ultimaImp(c) ? ` entregada ${diasTxt(dias(ultimaImp(c)))}` : ""}{admin && n(c.facturado_usd) > 0 ? ` · facturó USD ${fmtUsd(c.facturado_usd)}` : ""}{n(c.cadencia_dias) >= 7 && imps >= 2 ? ` · cada ~${Math.round(c.cadencia_dias)} días` : ""}</> : "Nunca importó"}<br />
-              {n(c.quotes_total) > 0 ? <>{c.quotes_total} cotizaci{n(c.quotes_total) === 1 ? "ón" : "ones"} · última {c.ultima_quote_num} {diasTxt(dias(c.ultima_quote_fecha))} {canalTxt(c.ultima_quote_canal)} por USD {fmtUsd(c.ultima_quote_total)}</> : "Nunca cotizó"}<br /></>}
-            {c.last_msg_at ? <>Último chat {diasTxt(dias(c.last_msg_at))}{c.last_preview ? ` · “${String(c.last_preview).slice(0, 70)}”` : ""}</> : "Sin chat guardado"}
-            {enCurso(c).length > 0 && <><br /><b style={{ color: "#fbbf24" }}>En curso: {enCurso(c).join(" · ")}</b></>}
-          </p>
-        </div>
-        <div style={caja}>
-          {titulo(`Contactos${hist[c.clave] ? ` · ${hist[c.clave].length}` : ""}`)}
-          {!hist[c.clave] ? <p style={{ margin: 0, fontSize: 12, color: "rgba(255,255,255,0.4)" }}>Cargando…</p>
-            : hist[c.clave].length === 0 ? <p style={{ margin: 0, fontSize: 12, color: "rgba(255,255,255,0.4)" }}>{c.last_followup_at ? `Contactado ${diasTxt(dias(c.last_followup_at))} (antes del historial).` : "Nunca se lo contactó."}</p>
-              : <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>{hist[c.clave].slice(0, 8).map((h) => <div key={h.id} style={{ fontSize: 12, color: "rgba(255,255,255,0.75)", lineHeight: 1.45 }}><span style={{ color: "rgba(255,255,255,0.4)", fontVariantNumeric: "tabular-nums" }}>{new Date(h.created_at).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "2-digit" })}</span> · {h.channel === "whatsapp" ? "WhatsApp" : h.channel === "email" ? "Email" : h.channel === "llamada" ? "Llamada" : "Nota"} · <b style={{ color: h.outcome === "no_contactar" ? "#f87171" : "inherit" }}>{OUT_LBL[h.outcome] || h.outcome || ""}</b>{h.note ? ` · ${h.note}` : ""}{h.next_at ? ` · volver el ${fechaDM(h.next_at)}` : ""}</div>)}</div>}
-        </div>
-      </div>}
     </div>;
   };
 
+  const fila = (c) => {
+    const m = c.m; const open = abierto === c.clave; const color = COLOR_SOLAPA[m.tab];
+    const tel = waNum(c) ? fmtTel(waNum(c)) : "sin WhatsApp";
+    const boton = m.tab === "perdidos" ? <button type="button" className="sg-btn g" onClick={(e) => { e.stopPropagation(); reactivar(c); }}>Reactivar</button>
+      : m.toca ? <button type="button" className="sg-btn" onClick={(e) => { e.stopPropagation(); escribir(c); }}>{m.contestar ? "Contestar" : "Escribir"}</button>
+        : <div className="sg-zz">{m.vuelve && m.vuelve > hoy ? `vuelve el ${fechaDM(m.vuelve)}` : "descansa"}</div>;
+    return <div key={c.clave} className={`sg-row${open ? " on" : ""}${!m.toca && m.tab !== "perdidos" ? " zz" : ""}`} style={{ "--c": color }} onClick={() => (open ? setAbierto(null) : abrir(c))}>
+      <div className="sg-c1"><div className="sg-n">{nombreDe(c) || tel}{c.unread > 0 && <span style={{ display: "inline-block", width: 7, height: 7, marginLeft: 7, borderRadius: "50%", background: "#ef4444", verticalAlign: "middle" }} />}</div><div className="sg-s">{c.client_code || "sin registrar"} · {tel}</div></div>
+      <div><div className="sg-m">{m.etiqueta}</div>{m.detalle && <div className="sg-d">{m.detalle}</div>}</div>
+      <div className="sg-q">{m.hacer}{m.sub && <small>{m.sub}</small>}</div>
+      <div className="sg-p">{m.monto > 0 ? <>USD {fmtUsd(m.monto)}<small>{m.montoTxt}</small></> : celu ? null : <span style={{ color: C.mute, fontWeight: 500 }}>—</span>}</div>
+      {boton}
+      {open && detalle(c)}
+    </div>;
+  };
 
+  const total = hechos + cuenta.hoy; const avance = total > 0 ? Math.round((hechos / total) * 100) : 0;
+  const esperan = cuenta.sin_contestar;
   return <div>
-    <div style={{ display: "grid", gridTemplateColumns: celu ? "1fr 1fr" : "repeat(5,minmax(0,1fr))", gap: 4, padding: 5, marginBottom: 12, borderRadius: 18, background: "rgba(0,0,0,0.28)", border: "1px solid rgba(255,255,255,0.07)" }}>
-      {SEGS.map((o, i) => { const on = seg === o.k; const nn = cuenta(o.k); return <button key={o.k} type="button" onClick={() => setSeg(o.k)} style={{ gridColumn: celu && i === SEGS.length - 1 ? "1 / -1" : "auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 5, padding: celu ? "10px 4px" : "11px 8px", borderRadius: 14, border: "none", background: on ? `linear-gradient(180deg,${o.c}33,${o.c}14)` : "transparent", boxShadow: on ? `inset 0 0 0 1.5px ${o.c}88, 0 6px 22px ${o.c}26` : "none", color: on ? "#fff" : "rgba(255,255,255,0.55)", cursor: "pointer", fontFamily: "inherit", transition: "all 160ms" }}>
-        <span style={{ fontSize: celu ? 12 : 12.5, fontWeight: 800, letterSpacing: "-0.01em", textAlign: "center", lineHeight: 1.25 }}>{o.l}</span>
-        <span style={{ minWidth: 24, height: 20, padding: "0 7px", borderRadius: 999, display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, fontWeight: 800, fontVariantNumeric: "tabular-nums", background: on ? o.c : "rgba(255,255,255,0.08)", color: on ? "#0A1628" : "rgba(255,255,255,0.6)" }}>{lo ? "…" : nn}</span>
-      </button>; })}
+    <style>{CSS}</style>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 14, flexWrap: "wrap" }}>
+      <div style={{ flex: "1 1 300px", minWidth: 0 }}>
+        <h1 style={{ margin: 0, fontSize: celu ? 20 : 22, fontWeight: 800, color: C.txt, letterSpacing: "-0.01em" }}>Seguimiento</h1>
+        <p style={{ margin: "7px 0 11px", fontSize: 13.5, color: C.sub, lineHeight: 1.5 }}>
+          {lo ? "Cargando…" : <>Hoy tenés <b style={{ color: C.txt }}>{cuenta.hoy} para escribir</b> · ya hiciste <b style={{ color: C.txt }}>{hechos}</b>{esperan > 0 && <> · <b style={{ color: "#fca5a5" }}>{esperan}</b> {esperan === 1 ? "espera" : "esperan"} respuesta tuya</>}</>}
+        </p>
+        <div style={{ height: 6, maxWidth: 520, borderRadius: 6, background: "rgba(255,255,255,0.08)", overflow: "hidden" }}><div style={{ height: "100%", width: `${avance}%`, borderRadius: 6, background: "linear-gradient(90deg,#C9A46A,#E8D098)", transition: "width .4s ease" }} /></div>
+      </div>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", width: celu ? "100%" : "auto" }}>
+        <input className="sg-bus" data-enter-libre="1" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" />
+        <button type="button" className="sg-act" title="Actualizar" onClick={cargar} disabled={lo} style={{ height: 36, flexShrink: 0 }}>Actualizar</button>
+      </div>
     </div>
-    {partido && !lo && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", margin: "0 2px 12px", fontSize: 12.5, color: "rgba(255,255,255,0.55)" }}>
-      <span>{verEsperan ? `${lista.length} en espera` : `${lista.length} para escribir hoy`}</span>
-      {(verEsperan || nEsperan > 0) && <button type="button" onClick={() => setVerEsperan((v) => !v)} style={{ background: "transparent", border: "none", padding: 0, color: GOLD_LIGHT, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{verEsperan ? "← Volver a los de hoy" : `Ver los ${nEsperan} en espera`}</button>}
-    </div>}
+
+    <div className="sg-tabs">{SOLAPAS.map((s) => <button key={s.k} type="button" className={`sg-tab${tab === s.k ? " on" : ""}`} style={{ "--c": s.c }} onClick={() => setTab(s.k)}>{s.k !== "hoy" && <i />}{s.l}{!lo && cuenta[s.k] > 0 && <b>{cuenta[s.k]}</b>}</button>)}</div>
     {err && <div style={{ padding: "12px 16px", marginBottom: 14, borderRadius: 10, background: "rgba(248,113,113,0.1)", border: "1px solid rgba(248,113,113,0.3)", color: "#f87171", fontSize: 13 }}>{err}</div>}
 
-    {lo ? <SkeletonTable rows={8} cols={3} /> : visibles.length === 0
-      ? <EmptyState icon="users" title="Nada por acá" description={partido && !verEsperan ? "No queda nadie para escribir hoy en este grupo." : "No hay nadie en este grupo."} />
-      : <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>{visibles.map(fila)}</div>}
-
-    {paginas > 1 && <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 12, marginTop: 18 }}>
-      {btn("← Anterior", () => { setPag((p) => Math.max(0, p - 1)); window.scrollTo(0, 0); }, { color: pag > 0 ? "rgba(255,255,255,0.75)" : "rgba(255,255,255,0.25)" })}
-      <span style={{ fontSize: 12, color: "rgba(255,255,255,0.45)", fontVariantNumeric: "tabular-nums" }}>Página {pag + 1} de {paginas} · {lista.length} personas</span>
-      {btn("Siguiente →", () => { setPag((p) => Math.min(paginas - 1, p + 1)); window.scrollTo(0, 0); }, { color: pag < paginas - 1 ? "rgba(255,255,255,0.75)" : "rgba(255,255,255,0.25)" })}
-    </div>}
+    {lo ? <div style={{ padding: "50px 0", textAlign: "center", color: C.mute, fontSize: 13 }}>Cargando…</div> : <>
+      {tocan.length > 0 && <div className="sg-head"><span>Quién</span><span>{tab === "perdidos" ? "Por qué" : "Por qué hoy"}</span><span>Qué hacer</span><span style={{ textAlign: "right" }}>En juego</span><span /></div>}
+      {tocan.slice(0, ver).map(fila)}
+      {tocan.length === 0 && <div style={{ padding: "46px 0 30px", textAlign: "center", color: C.sub, fontSize: 13.5 }}>{busca ? "Nadie con ese nombre en esta solapa." : tab === "hoy" ? "Listo por hoy: no queda nadie para escribir." : tab === "perdidos" ? "Nadie marcado como perdido." : "Nadie para escribir hoy por este motivo."}</div>}
+      {tocan.length > ver && <button type="button" className="sg-mas" onClick={() => setVer((v) => v + TANDA)}>Ver {Math.min(TANDA, tocan.length - ver)} más · quedan {tocan.length - ver}</button>}
+      {descansan.length > 0 && <>
+        <div className="sg-sep"><button type="button" className="sg-lk" onClick={() => setVerZz((v) => !v)}>{verZz ? "Ocultar" : "Ver"} los {descansan.length} que descansan</button></div>
+        {verZz && descansan.slice(0, 200).map(fila)}
+      </>}
+    </>}
   </div>;
 }
 
-// Capa de afuera: arma el flash (texto verde arriba + toast).
-export function SeguimientoPanel({ token, rol, ir }) {
-  const [msg, setMsg] = useState("");
-  const flash = (m) => { setMsg(m); setTimeout(() => setMsg(""), 2500); const v = /^[❌✕]|falló|error/i.test(m) ? "error" : /^⚠/.test(m) ? "warn" : "success"; toast(m.replace(/^[✓✉️❌⚠️✕★📧⭐]\s*/u, ""), v); };
-  return <>
-    {msg && <p style={{ fontSize: 12, color: "#22c55e", fontWeight: 600, marginBottom: 12 }}>{msg}</p>}
-    <SeguimientoPanelBase token={token} flash={flash} ir={ir} admin={rol === "admin"} />
-  </>;
+export function SeguimientoPanel({ token, ir }) {
+  return <SeguimientoPanelBase token={token} ir={ir} />;
 }

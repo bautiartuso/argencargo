@@ -25,7 +25,7 @@ const Ico = ({ d, s = 20, c = "currentColor", fill }) => <svg width={s} height={
 const Tilde = ({ doble, leido }) => <svg width="17" height="11" viewBox="0 0 18 11" fill="none" stroke={leido ? W.azul : "rgba(255,255,255,0.55)"} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M1 6l3.2 3.4L11 1.6" />{doble && <path d="M7.4 9.2l.4.4L16.6 1.6" />}</svg>;
 const botonRedondo = { width: 36, height: 36, borderRadius: "50%", border: "none", background: "transparent", color: W.sub, cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 };
 
-export default function Chats({ ctx, inicial }) {
+export default function Chats({ ctx, inicial, borrador }) {
   const { token, movil } = ctx;
   const ancho = useAncho();
   const [lista, setLista] = useState(null);
@@ -140,7 +140,7 @@ export default function Chats({ ctx, inicial }) {
     </div>
   </div>;
 
-  const Hilo = sel && <Conversacion key={sel.id} ctx={ctx} c={sel} msgs={msgs} envio={envio} setEnvio={setEnvio} alto={alto} movil={movil} fichaAbierta={movil ? fichaMovil : fichaAbierta} onVolver={() => setSel(null)} onFicha={() => (movil ? setFichaMovil(true) : alternarFicha())} onEnviado={() => { cargarMsgs(sel); cargarLista(); }} />;
+  const Hilo = sel && <Conversacion key={sel.id} ctx={ctx} c={sel} borrador={sel.id === inicial ? borrador : ""} msgs={msgs} envio={envio} setEnvio={setEnvio} alto={alto} movil={movil} fichaAbierta={movil ? fichaMovil : fichaAbierta} onVolver={() => setSel(null)} onFicha={() => (movil ? setFichaMovil(true) : alternarFicha())} onEnviado={() => { cargarMsgs(sel); cargarLista(); }} />;
   const FichaBox = sel && <div className="crm-scroll" style={{ height: alto, overflowY: "auto", background: W.bg, borderLeft: movil ? "none" : `1px solid ${W.line}`, boxSizing: "border-box" }}>
     <div style={{ display: "flex", alignItems: "center", gap: 6, height: 60, padding: "0 10px", boxSizing: "border-box" }}>
       <button onClick={() => (movil ? setFichaMovil(false) : alternarFicha())} title="Cerrar" style={botonRedondo}><Ico d={["M6 6l12 12", "M18 6L6 18"]} /></button>
@@ -170,8 +170,9 @@ function useAncho() {
 }
 
 // ── Hilo + redacción ──
-function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta, onVolver, onFicha, onEnviado }) {
-  const [texto, setTexto] = useState("");
+// borrador: la respuesta sugerida con la que se llega desde Seguimiento (08/12/2026).
+function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta, onVolver, onFicha, onEnviado, borrador }) {
+  const [texto, setTexto] = useState(borrador || "");
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [plantillas, setPlantillas] = useState(false);

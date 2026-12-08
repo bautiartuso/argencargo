@@ -77,6 +77,7 @@ export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag,
           {!sinTag && TAG_FISCAL[cl?.tax_condition] && <span style={{ flexShrink: 0, fontSize: 10, fontWeight: 800, letterSpacing: "0.05em", textTransform: "uppercase", padding: "2px 8px", borderRadius: 999, whiteSpace: "nowrap", color: TAG_FISCAL[cl.tax_condition][1], background: `${TAG_FISCAL[cl.tax_condition][1]}1f`, border: `1px solid ${TAG_FISCAL[cl.tax_condition][1]}55` }}>{TAG_FISCAL[cl.tax_condition][0]}</span>}
         </div>
         <p style={{ margin: "2px 0 0", fontSize: wa ? 13.5 : 11.5, color: K.sub, fontFamily: wa ? "inherit" : MONO }}>{fmtTel(c.phone)}{c.name && c.wa_name && c.wa_name !== c.name ? ` · ~${c.wa_name}` : ""}</p>
+        {Number(d?.mybox) > 0 && <p style={{ margin: "6px 0 0", fontSize: 11.5, fontWeight: 700, color: "#60a5fa" }}>Cliente de MyBox · {d.mybox} operaci{Number(d.mybox) === 1 ? "ón" : "ones"} allá</p>}
       </div>
     </div>
 

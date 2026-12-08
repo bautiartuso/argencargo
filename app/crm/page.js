@@ -2,10 +2,12 @@
 // Panel CRM (30/10/2026). Sección aparte del admin, como GI: entran admin y empleados. Regla del
 // reparto: lo que sirve para conseguir y mantener clientes vive acá; lo que mueve la carga y la plata
 // queda en el admin. Secciones:
-//   WhatsApp  → Chats (el número comercial en coexistencia: sigue en el celu, acá se espeja) · Contactos
-//   Comercial → Seguimiento (mudado del admin) · Campañas (Meta Ads: qué anuncio trae importadores)
-//   Marketing → Content Studio · Historias de reseña · Blog (mudados del admin, código tal cual)
-//   Ajustes   → Conexiones (lo último: WhatsApp, Meta Ads, Claude)
+// Desde el 08/12/2026 es el panel del vendedor: lo primero es vender.
+//   Comercial    → Seguimiento (la cola del día) · Chats (el número comercial en coexistencia: sigue
+//                  en el celu, acá se espeja) · Contactos · Campañas (Meta Ads: qué anuncio trae importadores)
+//   Herramientas → Calculadora · Cotizaciones (abren esa página del admin en otra pestaña)
+//   Marketing    → Content Studio · Historias de reseña · Blog (mudados del admin, código tal cual)
+//   Ajustes      → Conexiones (WhatsApp, Meta Ads, Claude)
 // Sesión y piezas de UI: las mismas de GI (app/gi/_base.js). Los paneles mudados usan app/crm/_compat.js.
 import { useState, useEffect, useCallback } from "react";
 import { ToastStack, DialogHost } from "../../lib/ui";
@@ -93,6 +95,9 @@ const ICON = {
   historias: ["M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8-4.3-4.1 5.9-.9z"],
   blog: ["M4 4h16v16H4z", "M8 8h8", "M8 12h8", "M8 16h5"],
   conexiones: ["M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"],
+  calculadora: ["M9 2h6", "M3 6h18", "M9 12h.01", "M15 12h.01", "M9 16h.01", "M15 16h.01", "M5 6v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6"],
+  cotizaciones: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  fuera: ["M7 17L17 7", "M9 7h8v8"],
 };
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
@@ -107,7 +112,7 @@ function Shell({ sesion, perfil, onLogout }) {
   // La página inicial: ?p= (vuelta del OAuth de LinkedIn a Content Studio), si no la última abierta.
   const [nav, setNav] = useState(() => {
     try { const p = new URLSearchParams(window.location.search).get("p"); if (p && PAGINAS.includes(p)) return { p }; } catch {}
-    try { return JSON.parse(sessionStorage.getItem("crm_nav") || "null") || { p: "chats" }; } catch { return { p: "chats" }; }
+    try { return JSON.parse(sessionStorage.getItem("crm_nav") || "null") || { p: "seguimiento" }; } catch { return { p: "seguimiento" }; }
   });
   const [menu, setMenu] = useState(false);
   const [sinLeer, setSinLeer] = useState(0);
@@ -115,21 +120,21 @@ function Shell({ sesion, perfil, onLogout }) {
   const ctx = { token, rol, admin, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
-    { s: "WhatsApp", items: [{ k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }] },
-    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "campanas", l: "Campañas" }] },
+    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }] },
+    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora", href: "/admin#calculadora" }, { k: "cotizaciones", l: "Cotizaciones", href: "/admin#cotizaciones" }] },
     { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
 
   let cuerpo;
   if (nav.p === "contactos") cuerpo = <Contactos ctx={ctx} />;
-  else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} rol={rol} ir={ir} />;
+  else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;
   else if (nav.p === "historias" && admin) cuerpo = <HistoriasPanel token={token} />;
   else if (nav.p === "blog") cuerpo = <BlogPanel token={token} />;
   else if (nav.p === "conexiones" && admin) cuerpo = <Conexiones />;
-  else cuerpo = <Chats ctx={ctx} inicial={nav.id || null} />;
+  else cuerpo = <Chats ctx={ctx} inicial={nav.id || null} borrador={nav.borrador || ""} />;
 
   const iniciales = (perfil.email || "AC").slice(0, 2).toUpperCase();
   const barra = <>
@@ -141,11 +146,12 @@ function Shell({ sesion, perfil, onLogout }) {
     <nav style={{ flex: 1, padding: "6px 8px 12px", overflowY: "auto" }}>
       {SECCIONES.map((sec) => <div key={sec.s} style={{ marginTop: 16 }}>
         <p style={{ fontSize: 10, fontWeight: 700, color: "rgba(255,255,255,0.32)", margin: "0 0 6px", padding: "0 10px", textTransform: "uppercase", letterSpacing: "0.14em" }}>{sec.s}</p>
-        {sec.items.map((it) => { const on = nav.p === it.k; return <button key={it.k} onClick={() => ir(it.k)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", marginBottom: 1, borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: on ? 700 : 500, background: on ? "linear-gradient(90deg, rgba(184,149,106,0.12), rgba(184,149,106,0.02))" : "transparent", color: on ? "#fff" : "rgba(255,255,255,0.55)", fontFamily: "inherit", textAlign: "left", position: "relative" }}>
+        {sec.items.map((it) => { const on = nav.p === it.k; return <button key={it.k} onClick={() => (it.href ? window.open(it.href, "_blank", "noopener") : ir(it.k))} style={{ width: "100%", display: "flex", alignItems: "center", gap: 9, padding: "8px 10px", marginBottom: 1, borderRadius: 8, border: "none", cursor: "pointer", fontSize: 13, fontWeight: on ? 700 : 500, background: on ? "linear-gradient(90deg, rgba(184,149,106,0.12), rgba(184,149,106,0.02))" : "transparent", color: on ? "#fff" : "rgba(255,255,255,0.55)", fontFamily: "inherit", textAlign: "left", position: "relative" }}>
           {on && <span style={{ position: "absolute", left: -8, top: 7, bottom: 7, width: 3, borderRadius: "0 3px 3px 0", background: GOLD_GRADIENT }} />}
           <Ico k={it.k} c={on ? C.goldHi : "rgba(255,255,255,0.45)"} s={17} />
           <span style={{ flex: 1 }}>{it.l}</span>
           {it.badge > 0 && <span style={{ fontSize: 10, fontWeight: 800, padding: "1px 7px", borderRadius: 999, background: "#ef4444", color: "#fff" }}>{it.badge}</span>}
+          {it.href && <Ico k="fuera" c="rgba(255,255,255,0.28)" s={13} />}
         </button>; })}
       </div>)}
     </nav>

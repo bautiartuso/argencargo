@@ -16,7 +16,7 @@ async function rpcTodos(fn, token) {
   const out = [];
   for (let desde = 0; ; desde += 1000) { const r = await dq(fn, { token, method: "POST", body: {}, filters: `?offset=${desde}&limit=1000` }); if (!Array.isArray(r)) return out; out.push(...r); if (r.length < 1000) return out; }
 }
-const TIPOS = [["todos", "Todos"], ["leads", "Leads"], ["clientes", "Clientes"], ["chat", "Con chat"], ["agendados", "Con fecha"]];
+const TIPOS = [["todos", "Todos"], ["leads", "Leads"], ["clientes", "Clientes"], ["chat", "Con chat"], ["agendados", "Con fecha"], ["mybox", "MyBox"]];
 const TEMPS = ["caliente", "tibio", "frio"];
 // Etapa para mostrar: la de la ficha; un cliente sin ficha, por lo que hizo.
 const etapaDe = (c) => c.stage || (importaciones(c) > 0 ? "importo" : n(c.quotes_total) > 0 ? "cotizo" : "nuevo");
@@ -39,6 +39,7 @@ export default function Contactos({ ctx }) {
     if (tipo === "clientes" && esLead(c)) return false;
     if (tipo === "chat" && !c.last_msg_at) return false;
     if (tipo === "agendados" && !c.followup_next_at) return false;
+    if (tipo === "mybox" && !c.es_mybox) return false;
     if (temp && c.temp !== temp) return false;
     if (q) { const s = q.toLowerCase(); if (!`${nombreDe(c)} ${c.wa_name || ""} ${c.client_code || ""} ${c.company_name || ""} ${c.email || ""} ${c.phone || ""}`.toLowerCase().includes(s)) return false; }
     return true;
@@ -82,11 +83,12 @@ export default function Contactos({ ctx }) {
           {!movil && <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 10, padding: "4px 10px", fontSize: 10.5, fontWeight: 800, color: C.mute, textTransform: "uppercase", letterSpacing: "0.08em" }}><span>Contacto</span><span>Temp.</span><span>Etapa</span><span>En qué está</span><span>Cot · Imp</span><span>Último</span></div>}
           {filtrada.slice(0, 300).map((c) => {
             const on = sel && sel.clave === c.clave; const T = TEMP[c.temp]; const toque = ultimoToque(c);
-            const lectura = c.lectura || c.sem.t;
+            // A un cliente de MyBox no se le vende Argencargo: eso va primero, antes que cualquier lectura.
+            const lectura = c.es_mybox ? c.sem.t : c.lectura || c.sem.t;
             const ultimo = c.followup_next_at ? `📅 ${fechaCorta(c.followup_next_at)}` : toque ? hace(toque) : "—";
             return <button key={c.clave} onClick={() => abrir(c)} style={{ display: movil ? "flex" : "grid", gridTemplateColumns: COLS, gap: 10, alignItems: "center", padding: "9px 10px", borderRadius: 12, border: "none", background: on ? "rgba(184,149,106,0.1)" : "rgba(255,255,255,0.02)", cursor: "pointer", textAlign: "left", fontFamily: "inherit", color: C.txt, minWidth: 0 }}>
               <div style={{ minWidth: 0, flex: 1 }}>
-                <p style={{ margin: 0, fontSize: 13.5, fontWeight: c.unread ? 800 : 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nombreDe(c) || fmtTel(c.phone)}{c.unread > 0 && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 800, padding: "1px 6px", borderRadius: 999, background: "#ef4444", color: "#fff" }}>{c.unread}</span>}</p>
+                <p style={{ margin: 0, fontSize: 13.5, fontWeight: c.unread ? 800 : 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nombreDe(c) || fmtTel(c.phone)}{c.es_mybox && <span style={{ marginLeft: 6, fontSize: 9.5, fontWeight: 800, letterSpacing: "0.06em", padding: "1px 6px", borderRadius: 999, border: `1px solid ${C.blue}66`, color: C.blue }}>MYBOX</span>}{c.unread > 0 && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 800, padding: "1px 6px", borderRadius: 999, background: "#ef4444", color: "#fff" }}>{c.unread}</span>}</p>
                 <p style={{ margin: 0, fontSize: 11, color: C.mute, fontFamily: MONO, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.client_code ? `${c.client_code} · ` : ""}{c.phone ? fmtTel(c.phone) : "sin WhatsApp"}</p>
                 {movil && <p style={{ margin: "3px 0 0", fontSize: 12, color: C.sub, lineHeight: 1.4, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{lectura}</p>}
               </div>
