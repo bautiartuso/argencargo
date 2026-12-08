@@ -18618,6 +18618,12 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   const [linkGenerado,setLinkGenerado]=useState(null);const [generandoLink,setGenerandoLink]=useState(false);
   // Que canales van al link publico. Arranca con los que ya son mostrables al cliente.
   const [canalesLink,setCanalesLink]=useState([]);
+  // Mercadería con intervención de ANMAT, INAL o SENASA no puede ir por Aéreo Courier Comercial: el
+  // canal queda bloqueado (08/12/2026; antes era solo un aviso). El vendedor no sabe comercio exterior,
+  // así que la calculadora no lo deja ofrecerlo. Solo el admin puede habilitarlo igual, cotización por
+  // cotización.
+  const [liberado,setLiberado]=useState(false);
+
   const [clientName,setClientName]=useState(""); // texto en el input; coincide con cliente del sistema o se carga a mano
   const [showClientList,setShowClientList]=useState(false);
   const [clientOverrides,setClientOverrides]=useState([]); // tarifas custom del cliente del sistema seleccionado
@@ -18683,7 +18689,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     setProducts([{description:"",unit_price:"",quantity:"1",ncm:null,classifying:false,package_ids:[]}]);
     proxPkId.current=1;setPkgs([{id:0,qty:"1",length:"",width:"",height:"",weight:""}]);
     setRateOverride({});setCostOverride({});setDesembolsoOverride({});setOwOverride({});setCerts({inal:{on:false,n:"1"},seg:{on:false,n:"1"}});setRecPctOv({});
-    setResults(null);setLinkGenerado(null);setCanalesLink([]);setAutoCalc(false);firmaCalc.current=null;
+    setResults(null);setLinkGenerado(null);setCanalesLink([]);setLiberado(false);setAutoCalc(false);firmaCalc.current=null;
     try{localStorage.removeItem(CALC_BORRADOR);}catch{}
   };
   // Desglose por canal: mismo math que calc.js, expone los componentes (derechos, tasa estadística, IVA,
@@ -18760,6 +18766,8 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   const conPrecio=products.map((p,i)=>({p,i})).filter(({p})=>toN(p.unit_price)>0);
   const totCBM=pkgs.reduce((s,p)=>{const q=Number(p.qty||1),{l,w,h}=pkDims(p);return s+(l&&w&&h?((l*w*h)/1000000)*q:0);},0);
   const overweight=pkgs.some(p=>toN(p.weight)>45);
+  const ORG_FRENA=["ANMAT","INAL","SENASA"];
+  const frenan=[...new Set(products.filter(p=>toN(p.unit_price)>0&&p.ncm?.intervention?.required).flatMap(p=>(p.ncm.intervention.types||[]).filter(t=>ORG_FRENA.includes(t))))];
   const classifyOne=async(i)=>{
     const p=products[i];if(!p.description?.trim())return;
     setProducts(arr=>arr.map((x,j)=>j===i?{...x,classifying:true}:x));
@@ -18822,6 +18830,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
       if(ch.key==="aereo_a_china"){
         if(hasBrand)reasons.push("aéreo A no permite mercadería con marca registrada");
         if(overweight)reasons.push("hay bultos > 45 kg (Courier comercial no acepta)");
+        if(frenan.length)return {...ch,notVisibleToClient:reasons.length>0?reasons.join(" · "):null,bloqueo:`lleva ${frenan.join(" y ")}`};
       }
       if(ch.key==="maritimo_a_china"){
         if(hasBrand)reasons.push("LCL/FCL no acepta mercadería con marca registrada");
@@ -18839,8 +18848,9 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     setResults({channels:all,totalFob,totCBM,taxCond,origin,clientName,hasBrand,hasBattery});
     setLinkGenerado(null); // el link anterior quedó viejo: los números cambiaron
     // Al recalcular solo se respeta lo que el admin ya eligió mostrar en el link.
-    const def=all.filter(c=>!c.notVisibleToClient).map(c=>c.key);
-    setCanalesLink(prevSel=>{if(!auto)return def;const kept=prevSel.filter(k=>all.some(c=>c.key===k));return kept.length?kept:def;});
+    const libre=(c)=>!c.bloqueo||liberado;
+    const def=all.filter(c=>!c.notVisibleToClient&&libre(c)).map(c=>c.key);
+    setCanalesLink(prevSel=>{if(!auto)return def;const kept=prevSel.filter(k=>all.some(c=>c.key===k&&libre(c)));return kept.length?kept:def;});
     setAutoCalc(true);
   };
   const unclassified=!hasBrand?products.filter(p=>toN(p.unit_price)>0&&!p.ncm):[];
@@ -19024,7 +19034,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     const itemsLink=products.filter(p=>toN(p.unit_price)>0).map(p=>({description:(p.description||"").trim(),unit_price_usd:toN(p.unit_price),quantity:Number(p.quantity||1),ncm_code:p.ncm?.ncm_code||null,package_ids:Array.isArray(p.package_ids)&&p.package_ids.length?p.package_ids:null}));
     const pksLink=pkgs.map(pkCalc);
     try{
-      const alts=results.channels.filter(c=>canalesLink.includes(c.key)).map(c=>{
+      const alts=results.channels.filter(c=>canalesLink.includes(c.key)&&(!c.bloqueo||liberado)).map(c=>{
         const bd=c.bd||{};
         const ovStr=desembolsoOverride[c.key];
         const desEff=(ovStr!=null&&String(ovStr).trim()!=="")?toN(ovStr):(bd.desembolsoAuto||0);
@@ -19184,6 +19194,10 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
 .qc-res{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:12px;margin-bottom:12px}
 .qc-card{display:grid;grid-row:span 4;grid-template-rows:subgrid;row-gap:12px;padding:16px;border-radius:14px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);min-width:0}
 .qc-card.warn{border-color:rgba(251,191,36,0.28)}
+.qc-card.bloq{border-color:rgba(248,113,113,0.45)}
+.qc-card.off .qc-cwarn.bloq{opacity:1}
+.qc-cwarn.bloq{color:#fca5a5;background:rgba(248,113,113,0.12);border-color:rgba(248,113,113,0.4);cursor:default}
+.qc-libera{margin-left:8px;padding:1px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:transparent;color:rgba(255,255,255,0.7);font-size:10.5px;font-weight:700;font-family:inherit;cursor:pointer}
 .qc-ctitle{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
 .qc-cn{font-size:14.5px;font-weight:700;color:${IC};margin:0}
 .qc-ci{font-size:11.5px;color:rgba(255,255,255,0.4);margin:2px 0 0}
@@ -19406,14 +19420,15 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
           const qty=Number(ch.fleteAmt||0);
           const qtyTxt=isAer?`${fmt(qty)} kg`:`${qty.toFixed(2)} m³`;
           const L=(lb,v,extra)=><div className="qc-l"><span>{lb}{extra}</span><b>USD {fmt(v)}</b></div>;
-          const on=canalesLink.includes(ch.key);
-          return <div key={ch.key} className={"qc-card"+(ch.notVisibleToClient?" warn":"")+(on?"":" off")}>
+          const trabado=!!ch.bloqueo&&!liberado;
+          const on=canalesLink.includes(ch.key)&&!trabado;
+          return <div key={ch.key} className={"qc-card"+(ch.bloqueo?" bloq":ch.notVisibleToClient?" warn":"")+(on?"":" off")}>
             <div>
               {/* Título con el interruptor "va en el link" a la derecha; el aviso del canal va acá
                   como chip (abajo desalineaba las tarjetas). */}
               <div className="qc-ctitle">
-                <div style={{minWidth:0}}><p className="qc-cn">{ch.name}</p><p className="qc-ci">{ch.info}{ch.notVisibleToClient&&<span className="qc-cwarn" title={ch.notVisibleToClient}>⚠ {/CBM/.test(ch.notVisibleToClient)?"poco volumen":"no se ofrece"}</span>}</p></div>
-                <button type="button" role="switch" aria-checked={on} title={on?"Se muestra en el link del cliente":"No se muestra en el link del cliente"} className={"qc-sw"+(on?" on":"")} onClick={()=>setCanalesLink(p=>on?p.filter(k=>k!==ch.key):[...p,ch.key])}><i/></button>
+                <div style={{minWidth:0}}><p className="qc-cn">{ch.name}</p><p className="qc-ci">{ch.info}{ch.bloqueo?<span className="qc-cwarn bloq">⛔ {trabado?"No se puede":"Habilitado igual"}: {ch.bloqueo}</span>:ch.notVisibleToClient&&<span className="qc-cwarn" title={ch.notVisibleToClient}>⚠ {/CBM/.test(ch.notVisibleToClient)?"poco volumen":"no se ofrece"}</span>}{trabado&&ROL_SESION==="admin"&&<button type="button" className="qc-libera" onClick={()=>{setLiberado(true);setCanalesLink(p=>p.includes(ch.key)?p:[...p,ch.key]);}}>Habilitar igual</button>}</p></div>
+                {!trabado&&<button type="button" role="switch" aria-checked={on} title={on?"Se muestra en el link del cliente":"No se muestra en el link del cliente"} className={"qc-sw"+(on?" on":"")} onClick={()=>setCanalesLink(p=>on?p.filter(k=>k!==ch.key):[...p,ch.key])}><i/></button>}
               </div>
             </div>
             <div className="qc-lines">
