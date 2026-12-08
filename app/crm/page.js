@@ -16,6 +16,7 @@ import { setRolCrm } from "./_compat";
 import Chats from "./_chats";
 import Contactos from "./_contactos";
 import Campanas from "./_campanas";
+import Mails from "./_mails";
 import Conexiones from "./_conexiones";
 import { SeguimientoPanel } from "./_seguimiento";
 import { ObjetivosPanel } from "./_objetivos";
@@ -94,6 +95,7 @@ const ICON = {
   contactos: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 7a4 4 0 1 0 0 .01", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
   seguimiento: ["M8 2v4", "M16 2v4", "M3 10h18", "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M9 16l2 2 4-4"],
   campanas: ["M3 11l18-5v12L3 14v-3z", "M11.6 16.8a3 3 0 1 1-5.8-1.6"],
+  mails: ["M3 6h18v12H3z", "M3 7l9 6 9-6"],
   studio: ["M4 4h16v12H4z", "M8 20h8", "M12 16v4", "M8 8l3 3 2-2 3 3"],
   historias: ["M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8-4.3-4.1 5.9-.9z"],
   blog: ["M4 4h16v16H4z", "M8 8h8", "M8 12h8", "M8 16h5"],
@@ -147,7 +149,7 @@ function Shell({ sesion, perfil, onLogout }) {
   const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
-    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }] },
+    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
     { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "respuestas", l: "Respuestas", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
@@ -162,6 +164,7 @@ function Shell({ sesion, perfil, onLogout }) {
   else if (nav.p === "calculadora") cuerpo = <Marco movil={movil} titulo="Calculadora" src={`/admin?embed=calc${nav.cotizar ? `#cotizar=${nav.cotizar}` : ""}`} />;
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
+  else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel />;
   else if (nav.p === "respuestas") cuerpo = <RespuestasPanel token={token} admin={admin} onPendientes={setSinResponder} />;
   else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;

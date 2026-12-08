@@ -4,6 +4,15 @@
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
 
+// Baja de un toque desde el botón del propio correo (Gmail manda un POST a la dirección del encabezado
+// List-Unsubscribe). 08/12/2026.
+export async function POST(req) {
+  const cid = new URL(req.url).searchParams.get("cid");
+  if (!cid || !/^[0-9a-f-]{36}$/i.test(cid) || !SB_SERVICE) return new Response("", { status: 400 });
+  const r = await fetch(`${SB_URL}/rest/v1/clients?id=eq.${cid}`, { method: "PATCH", headers: { apikey: SB_SERVICE, Authorization: `Bearer ${SB_SERVICE}`, "Content-Type": "application/json", Prefer: "return=minimal" }, body: JSON.stringify({ marketing_opt_out: true }) });
+  return new Response("", { status: r.ok ? 200 : 500 });
+}
+
 export async function GET(req) {
   const url = new URL(req.url);
   const cid = url.searchParams.get("cid");

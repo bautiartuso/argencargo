@@ -105,6 +105,10 @@
       "schedule": "20 4 * * *"
     },
     {
+      "path": "/api/cron/crm-mails",
+      "schedule": "30 13,14,15 * * 1-5"
+    },
+    {
       "path": "/api/cron/crm-resumen",
       "schedule": "*/30 * * * *"
     },
