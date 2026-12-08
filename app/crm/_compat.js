@@ -7,7 +7,7 @@ import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import DatePicker from "../components/DatePicker";
 import { isoAR } from "../../lib/fecha-ar";
-import { ensureFresh } from "../gi/_base";
+import { ensureFresh, renovarSesion } from "../gi/_base";
 
 const SB_URL="https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5oZnNsdml4aGxiaXlmbWVkbWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4MzM5NjEsImV4cCI6MjA5MTQwOTk2MX0.5TDSTpaPBHDGc2ML5u-UT3ct8_a4rwy6SSEQkbJy3cY";
@@ -29,17 +29,8 @@ const clearSession=()=>{try{localStorage.removeItem("ac_admin");}catch(e){}};
 // JWT exp (ms). 0 si falla.
 const jwtExp=(t)=>{try{return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp*1000;}catch{return 0;}};
 // Refresh token (una llamada compartida entre requests concurrentes)
-let _refreshingPromise=null;
-const refreshToken=async()=>{
-  if(_refreshingPromise)return _refreshingPromise;
-  _refreshingPromise=(async()=>{
-    const s=loadSession();if(!s?.refresh_token)return null;
-    const r=await ac("token?grant_type=refresh_token",{refresh_token:s.refresh_token});
-    if(r?.access_token){const ns={...s,token:r.access_token,refresh_token:r.refresh_token||s.refresh_token,user:r.user||s.user};saveSession(ns);if(typeof window!=="undefined")window.dispatchEvent(new CustomEvent("ac_token",{detail:ns.token}));return ns.token;}
-    clearSession();if(typeof window!=="undefined")window.location.reload();return null;
-  })();
-  try{return await _refreshingPromise;}finally{_refreshingPromise=null;}
-};
+// 08/12/2026: la sesión del CRM es propia (ac_crm_s); la renueva app/gi/_base.js, no esta copia del admin.
+const refreshToken=async()=>renovarSesion();
 // Si el token que recibe dq está por vencer (<60s) o ya venció, renuévalo proactivamente (o tomá el fresco de localStorage si otro request ya lo renovó).
 // En el CRM la sesión puede ser la del admin (ac_admin) o la propia (ac_gi_s): la renueva
 // ensureFresh de app/gi/_base.js, que conoce las dos. (La versión del admin solo miraba ac_admin.)

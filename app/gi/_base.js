@@ -5,6 +5,8 @@ import { comprimirImagen } from "../../lib/img";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
 // Si todas las sesiones guardadas vencieron, se renueva la del panel antes de llamar.
 instalarAuthFetch(["ac_admin","ac_gi_s"],{refrescar:(t)=>ensureFresh(t)});
+// En el CRM las llamadas a /api llevan solo la sesión del CRM (nunca la del admin, que puede ser de otro usuario).
+if (typeof window !== "undefined") window.__acSesClaves = () => (window.location.pathname.startsWith("/crm") ? ["ac_crm_s"] : null);
 
 export const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 export const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5oZnNsdml4aGxiaXlmbWVkbWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4MzM5NjEsImV4cCI6MjA5MTQwOTk2MX0.5TDSTpaPBHDGc2ML5u-UT3ct8_a4rwy6SSEQkbJy3cY";
@@ -61,9 +63,14 @@ export const GOLD_GRADIENT = "linear-gradient(135deg, #B8956A 0%, #E8D098 50%, #
 export const MONO = "'JetBrains Mono','SF Mono',ui-monospace,monospace";
 
 // ── Sesión ──
-// El panel tiene su propia sesión (ac_gi_s). Si el admin/empleado ya está logueado en /admin, se
-// usa ESA misma sesión (se lee y se guarda en ac_admin): compartir el refresh token entre dos lugares
-// haría que uno invalide al otro.
+// Cada panel guarda la suya: /gi en ac_gi_s y el CRM en ac_crm_s.
+// · /gi: si el admin/empleado ya está logueado en /admin y no hay sesión propia, se usa ESA misma (se
+//   lee y se guarda en ac_admin): compartir el refresh token entre dos lugares haría que uno invalide al otro.
+// · CRM (08/12/2026, pedido de Bautista): independiente del admin. Entrar o salir con un usuario en uno
+//   no toca al otro, así el admin puede estar abierto con una cuenta y el CRM con la del vendedor. La
+//   calculadora y las cotizaciones que el CRM muestra embebidas (/admin?embed=…) leen esta misma sesión.
+const esCrm = () => typeof window !== "undefined" && window.location.pathname.startsWith("/crm");
+const clave = () => (esCrm() ? "ac_crm_s" : "ac_gi_s");
 let _fuente = "gi";
 const leer = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch { return null; } };
 export const loadSession = () => {
@@ -71,40 +78,44 @@ export const loadSession = () => {
     const a = leer("ac_admin");
     return a?.token ? { access_token: a.token, refresh_token: a.refresh_token, user: a.user } : null;
   }
-  return leer("ac_gi_s");
+  return leer(clave());
 };
 export const saveSession = (d) => {
   try {
     if (_fuente === "admin") {
       const a = leer("ac_admin") || {};
       localStorage.setItem("ac_admin", JSON.stringify({ ...a, token: d.access_token, refresh_token: d.refresh_token, user: d.user || a.user }));
-    } else localStorage.setItem("ac_gi_s", JSON.stringify(d));
+    } else {
+      // El perfil guardado (lo usa la calculadora embebida) se conserva mientras sea el mismo usuario.
+      const prev = leer(clave());
+      const mismo = prev?.profile && prev?.user?.id && prev.user.id === (d.user?.id || prev.user.id);
+      localStorage.setItem(clave(), JSON.stringify(mismo ? { profile: prev.profile, ...d } : d));
+    }
   } catch {}
 };
-export const clearSession = () => { try { if (_fuente === "gi") localStorage.removeItem("ac_gi_s"); } catch {} _fuente = "gi"; };
+export const clearSession = () => { try { if (_fuente === "gi") localStorage.removeItem(clave()); } catch {} _fuente = "gi"; };
 export const sesionInicial = () => {
-  const g = leer("ac_gi_s");
+  const g = leer(clave());
   if (g?.access_token) { _fuente = "gi"; return g; }
   const a = leer("ac_admin");
+  if (esCrm()) {
+    // El CRM no toma la sesión del admin. Única excepción, de mudanza: una sesión de vendedor que quedó
+    // guardada como del admin (el vendedor no entra al admin) pasa a ser la del CRM.
+    if (a?.token && a?.user?.id && a.profile?.role === "empleado" && a.profile?.is_vendedor) {
+      const s = { access_token: a.token, refresh_token: a.refresh_token, user: a.user, profile: a.profile };
+      try { localStorage.setItem("ac_crm_s", JSON.stringify(s)); localStorage.removeItem("ac_admin"); } catch {}
+      _fuente = "gi"; return s;
+    }
+    return null;
+  }
   if (a?.token && a?.user?.id) { _fuente = "admin"; return loadSession(); }
   return null;
 };
 export const usarSesionPropia = () => { _fuente = "gi"; };
-// El CRM es solo del equipo (admin/empleado): su sesión pasa a ser la de /admin (ac_admin), con el
-// perfil al día. Así la calculadora y las cotizaciones que el CRM muestra embebidas usan el mismo
-// token y hay un solo lugar que lo renueva. Se toma siempre la sesión más fresca de la fuente actual.
-export const usarSesionAdmin = (profile) => {
-  try {
-    const s = loadSession();
-    if (!s?.access_token) return;
-    const a = leer("ac_admin") || {};
-    localStorage.setItem("ac_admin", JSON.stringify({ ...(_fuente === "admin" ? a : {}), token: s.access_token, refresh_token: s.refresh_token, user: s.user || a.user, profile: profile || a.profile }));
-    if (_fuente === "gi") localStorage.removeItem("ac_gi_s");
-    _fuente = "admin";
-  } catch {}
+// El perfil al día junto a la sesión del CRM: la calculadora embebida lo lee de ahí (rol, vendedor).
+export const guardarPerfilSesion = (profile) => {
+  try { if (_fuente !== "gi" || !profile) return; const s = leer(clave()); if (s?.access_token) localStorage.setItem(clave(), JSON.stringify({ ...s, profile })); } catch {}
 };
-// Cerrar sesión de verdad en el CRM: también se va la sesión compartida con /admin.
-export const cerrarSesionEquipo = () => { try { localStorage.removeItem("ac_admin"); localStorage.removeItem("ac_gi_s"); } catch {} _fuente = "gi"; };
 
 const sf = async (p, o = {}) => {
   const r = await fetch(`${SB_URL}${p}`, { ...o, headers: { apikey: SB_KEY, "Content-Type": "application/json", ...(o.headers || {}) } });
@@ -113,6 +124,7 @@ const sf = async (p, o = {}) => {
 export const ac = async (e, b) => (await sf(`/auth/v1/${e}`, { method: "POST", body: JSON.stringify(b) })).body;
 const jwtExp = (t) => { try { return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { return 0; } };
 let _refresh = null;
+export const renovarSesion = () => refreshToken();
 const refreshToken = async () => {
   if (_refresh) return _refresh;
   _refresh = (async () => {

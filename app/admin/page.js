@@ -38,7 +38,12 @@ const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
 const carrierKey=(c)=>{const x=String(c||"").toLowerCase().replace(/[^a-z]/g,"");return x.includes("fedex")?"fedex":x.includes("dhl")?"dhl":x.includes("ups")?"ups":null;};
 import { comprimirImagen } from "../../lib/img";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
-instalarAuthFetch(["ac_admin"],{refrescar:(t)=>ensureFreshToken(t)});
+// Calculadora y Cotizaciones embebidas en el CRM (/admin?embed=calc|quotes): la sesión es la del CRM
+// (ac_crm_s), no la del admin (08/12/2026: los dos paneles son independientes; cada uno con su usuario).
+const EMBED_CRM=typeof window!=="undefined"&&/[?&]embed=(calc|quotes)(&|#|$)/.test(window.location.search);
+const SES_KEY=EMBED_CRM?"ac_crm_s":"ac_admin";
+if(EMBED_CRM)window.__acSesClaves=()=>["ac_crm_s"];
+instalarAuthFetch([SES_KEY],{refrescar:(t)=>ensureFreshToken(t)});
 
 // Cuenta para transferencias en pesos. Un solo lugar: antes estaba escrita a mano adentro del
 // mensaje de WhatsApp y quedo con los datos viejos sin que nadie lo viera.
@@ -137,9 +142,10 @@ input[type="checkbox"]:checked::after{content:"";position:absolute;left:4px;top:
 input[type="checkbox"]:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(184,149,106,0.25)}`;
 const sf=async(p,o={})=>{const r=await fetch(`${SB_URL}${p}`,{...o,headers:{apikey:SB_KEY,"Content-Type":"application/json",...(o.headers||{})}});const txt=await r.text();try{return JSON.parse(txt);}catch{return null;}};
 const ac=async(e,b)=>sf(`/auth/v1/${e}`,{method:"POST",body:JSON.stringify(b)});
-const saveSession=(d)=>{try{localStorage.setItem("ac_admin",JSON.stringify(d));}catch(e){}};
-const loadSession=()=>{try{const d=localStorage.getItem("ac_admin");return d?JSON.parse(d):null;}catch(e){return null;}};
-const clearSession=()=>{try{localStorage.removeItem("ac_admin");}catch(e){}};
+// La sesión del CRM se guarda con otra forma (access_token en vez de token): embebido se traduce al leer y al guardar.
+const saveSession=(d)=>{try{localStorage.setItem(SES_KEY,JSON.stringify(EMBED_CRM?{access_token:d.token,refresh_token:d.refresh_token,user:d.user,profile:d.profile}:d));}catch(e){}};
+const loadSession=()=>{try{const d=JSON.parse(localStorage.getItem(SES_KEY)||"null");if(!d)return null;if(!EMBED_CRM)return d;return d.access_token?{token:d.access_token,refresh_token:d.refresh_token,user:d.user,profile:d.profile}:null;}catch(e){return null;}};
+const clearSession=()=>{try{localStorage.removeItem(SES_KEY);}catch(e){}};
 // JWT exp (ms). 0 si falla.
 const jwtExp=(t)=>{try{return JSON.parse(atob(t.split(".")[1].replace(/-/g,"+").replace(/_/g,"/"))).exp*1000;}catch{return 0;}};
 // Refresh token (una llamada compartida entre requests concurrentes)
@@ -225,7 +231,8 @@ const esEmpleado=()=>ROL_SESION==="empleado";
 let ES_VENDEDOR=false;
 // Si el vendedor cae en /admin (link viejo, botón de la extensión de WhatsApp) va al CRM; si venía a
 // cotizar un chat o a abrir una cotización, a esa pantalla del CRM.
-const irAlCrm=()=>{let d="/crm";try{const h=window.location.hash||"";const c=new URLSearchParams(window.location.search).get("cotizacion");if(/[#&]cotizar=[0-9a-f-]{36}/i.test(h))d="/crm?p=calculadora"+h;else if(h==="#calculadora")d="/crm?p=calculadora";else if(h==="#cotizaciones")d="/crm?p=cotizaciones";else if(c&&/^[0-9a-f-]{36}$/i.test(c))d="/crm?p=cotizaciones&cotizacion="+c;}catch{}window.location.replace(d);};
+// Su sesión no sirve en el admin: pasa a ser la del CRM (si el CRM no tiene una) y el admin queda sin sesión.
+const irAlCrm=()=>{try{const a=JSON.parse(localStorage.getItem("ac_admin")||"null");if(a?.token){if(!JSON.parse(localStorage.getItem("ac_crm_s")||"null")?.access_token)localStorage.setItem("ac_crm_s",JSON.stringify({access_token:a.token,refresh_token:a.refresh_token,user:a.user,profile:a.profile}));localStorage.removeItem("ac_admin");}}catch{}let d="/crm";try{const h=window.location.hash||"";const c=new URLSearchParams(window.location.search).get("cotizacion");if(/[#&]cotizar=[0-9a-f-]{36}/i.test(h))d="/crm?p=calculadora"+h;else if(h==="#calculadora")d="/crm?p=calculadora";else if(h==="#cotizaciones")d="/crm?p=cotizaciones";else if(c&&/^[0-9a-f-]{36}$/i.test(c))d="/crm?p=cotizaciones&cotizacion="+c;}catch{}window.location.replace(d);};
 const veGananciaCalc=()=>!esEmpleado()||ES_VENDEDOR;
 // Celular (01/10/2026): los paneles se rearman para el teléfono, no se achican.
 const useEsCelu=(ancho=760)=>{const [c,setC]=useState(false);useEffect(()=>{const f=()=>setC(window.innerWidth<ancho);f();window.addEventListener("resize",f);return()=>window.removeEventListener("resize",f);},[ancho]);return c;};

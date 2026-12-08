@@ -11,7 +11,7 @@
 // Sesión y piezas de UI: las mismas de GI (app/gi/_base.js). Los paneles mudados usan app/crm/_compat.js.
 import { useState, useEffect, useCallback } from "react";
 import { ToastStack, DialogHost } from "../../lib/ui";
-import { C, BG, LOGO, GOLD_GRADIENT, dq, arr, ac, sesionInicial, saveSession, clearSession, usarSesionPropia, usarSesionAdmin, cerrarSesionEquipo, ensureFresh, useMovil, Btn, Campo, inp } from "../gi/_base";
+import { C, BG, LOGO, GOLD_GRADIENT, dq, arr, ac, sesionInicial, saveSession, clearSession, usarSesionPropia, guardarPerfilSesion, ensureFresh, useMovil, Btn, Campo, inp } from "../gi/_base";
 import { setRolCrm } from "./_compat";
 import Chats from "./_chats";
 import Contactos from "./_contactos";
@@ -37,7 +37,7 @@ export default function CrmPage() {
     if (!prof) return { error: "No se pudo cargar tu perfil." };
     if (!["admin", "empleado"].includes(prof.role)) return { error: "Tu cuenta no tiene acceso al CRM." };
     setRolCrm(prof.role);
-    usarSesionAdmin(prof);
+    guardarPerfilSesion(prof);
     return { prof };
   };
   useEffect(() => { (async () => {
@@ -57,7 +57,7 @@ export default function CrmPage() {
   }, [sesion?.access_token]);
   if (cargando) return <div style={{ minHeight: "100vh", background: C.bg, display: "flex", alignItems: "center", justifyContent: "center", color: C.mute, fontFamily: "'Inter','Segoe UI',sans-serif" }}>Cargando…</div>;
   if (!sesion) return <Login err0={err} onLogin={async (s) => { usarSesionPropia(); saveSession(s); const r = await validar(s); if (!r.prof) { clearSession(); setErr(r.error); return r.error; } setSesion(s); setPerfil(r.prof); return null; }} />;
-  return <><style>{CSS}</style><Shell sesion={sesion} perfil={perfil} onLogout={() => { cerrarSesionEquipo(); setSesion(null); setPerfil(null); }} /><ToastStack /><DialogHost /></>;
+  return <><style>{CSS}</style><Shell sesion={sesion} perfil={perfil} onLogout={() => { clearSession(); setSesion(null); setPerfil(null); }} /><ToastStack /><DialogHost /></>;
 }
 
 function Login({ onLogin, err0 }) {

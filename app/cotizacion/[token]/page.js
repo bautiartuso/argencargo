@@ -16,11 +16,13 @@ const authCall = async (path, body) => {
   const r = await fetch(`${SB_URL}/auth/v1/${path}`, { method: "POST", headers: { apikey: SB_KEY, "Content-Type": "application/json" }, body: JSON.stringify(body) });
   return r.json().catch(() => ({}));
 };
-// Sin sesión de cliente, se prueba la del panel GI o la del admin: el staff la ve como vista previa.
+// Sin sesión de cliente, se prueba la del CRM, la del panel GI o la del admin: el staff la ve como vista previa.
 const tokenStaff = () => {
   try {
-    const g = JSON.parse(localStorage.getItem("ac_gi_s") || "null")?.access_token;
-    if (g && jwtExp(g) > Date.now() + 30000) return g;
+    for (const k of ["ac_crm_s", "ac_gi_s"]) {
+      const g = JSON.parse(localStorage.getItem(k) || "null")?.access_token;
+      if (g && jwtExp(g) > Date.now() + 30000) return g;
+    }
     const a = JSON.parse(localStorage.getItem("ac_admin") || "null")?.token;
     if (a && jwtExp(a) > Date.now() + 30000) return a;
   } catch {}
