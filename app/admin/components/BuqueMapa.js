@@ -84,7 +84,7 @@ export default function BuqueMapa({ contenedor, buque, imo, color = "#60a5fa", o
             </div>
             <div>
               <label style={lbl}>IMO o link del buque</label>
-              <input data-enter-libre autoFocus value={dato} onChange={(e) => setDato(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardar(); }} placeholder="9968865" style={{ ...inp, borderColor: dato && !leido ? "rgba(248,113,113,0.6)" : leido ? "rgba(74,222,128,0.55)" : "rgba(255,255,255,0.16)" }} />
+              <input data-enter-libre autoFocus value={dato} onChange={(e) => setDato(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") guardar(); }} placeholder="7 dígitos o el link de VesselFinder / MarineTraffic" style={{ ...inp, borderColor: dato && !leido ? "rgba(248,113,113,0.6)" : leido ? "rgba(74,222,128,0.55)" : "rgba(255,255,255,0.16)" }} />
               {leido && <div style={{ fontSize: 12, color: "#4ade80", marginTop: 6, fontWeight: 700 }}>IMO {leido}</div>}
             </div>
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
