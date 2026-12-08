@@ -14,7 +14,7 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
   const [abiertas,setAbiertas]=useState(()=>new Set());
   const [foto,setFoto]=useState(null); // {fotos:[{u,k}],i}
   const [copiado,setCopiado]=useState(null);
-  const [buque,setBuque]=useState(null); // {nombre,imo,color}: buque que se mira en el mapa
+  const [buque,setBuque]=useState(null); // {nombre,imo,color,viaje}: lo que se mira en el mapa
   // Flechas del teclado y Escape en el visor de fotos (22/10/2026).
   useEffect(()=>{
     if(!foto)return;
@@ -114,6 +114,9 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
       const titulo=descs.length>1?descs.join(" · "):(descs[0]||t("mar2.seaCargo"));
       // Naviera (21/10/2026): logo real y la tarjeta con el color de la naviera.
       const nav=!dep?navieraDe(g.naviera):null;const nc=nav?.c||null;
+      // Recorrido en el mapa (08/12/2026): cualquier carga que ya zarpó de China y tiene fecha de
+      // llegada, tenga o no cargado el buque. Desde Estados Unidos la ruta es otra: no se dibuja.
+      const viaje=!dep&&!usa&&g.zarpo&&g.eta_puerto&&g.eta_puerto>g.zarpo?{puerto:g.puerto_salida||null,zarpo:g.zarpo,eta:g.eta_puerto,transbordo:g.transbordo||null}:null;
       const logoNav=(h)=>!nav?null:nav.sq?<img src={nav.logo} alt={nav.n} style={{width:h,height:h,borderRadius:h*0.24,objectFit:"cover",display:"block",flexShrink:0}}/>:<span style={{width:h*2.1,height:h,borderRadius:h*0.24,background:"#fff",display:"inline-flex",alignItems:"center",justifyContent:"center",padding:`0 ${Math.round(h*0.18)}px`,boxSizing:"border-box",flexShrink:0}}><img src={nav.logo} alt={nav.n} style={{maxWidth:"100%",maxHeight:h*0.62,objectFit:"contain",display:"block"}}/></span>;
       return <div key={g.id} className="mc-card" style={{borderRadius:20,border:`1px solid ${nc?nc+"8c":"rgba(255,255,255,0.12)"}`,borderTop:nc?`4px solid ${nc}`:undefined,background:nc?`linear-gradient(160deg,${nc}55 0%,${nc}1f 38%,${nc}08 70%,rgba(255,255,255,0.02) 100%)`:"linear-gradient(160deg,rgba(255,255,255,0.055),rgba(255,255,255,0.015))",boxShadow:"0 14px 34px rgba(0,0,0,0.3)",overflow:"hidden"}}>
         {/* Encabezado */}
@@ -139,7 +142,7 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
           <div style={{margin:"0 20px 14px",padding:"13px 16px",borderRadius:14,background:"rgba(232,208,152,0.07)",border:"1px solid rgba(232,208,152,0.28)"}}>
             <p style={{margin:0,fontSize:14,fontWeight:800,color:TX}}>{msg?msg[0]:r.aduana?t("mar2.stageCustoms"):r.navegacion||t("mar2.stageSea")}</p>
             {r.siguiente&&<p style={{margin:"4px 0 0",fontSize:13,color:SUB,lineHeight:1.5}}><span style={{color:ORO,fontWeight:800}}>{t("mar2.nextStep")}:</span> {r.siguiente}</p>}
-            {g.buque&&!dep&&!g.en_puerto&&<button type="button" onClick={()=>setBuque({nombre:g.buque.nombre||t("mar2.vessel"),imo:g.buque.imo,color:nc?nc+"8c":null})} style={{marginTop:11,minHeight:42,padding:"0 16px",borderRadius:12,border:"1px solid rgba(232,208,152,0.55)",background:"rgba(232,208,152,0.12)",color:ORO,fontSize:14,fontWeight:800,fontFamily:"inherit",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:8}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>{t("mar2.shipMapBtn")}</button>}
+            {!dep&&!g.en_puerto&&(g.buque||viaje)&&<button type="button" onClick={()=>setBuque({nombre:g.buque?.nombre||nav?.n||t("mar2.stageSea"),imo:g.buque?.imo||null,color:nc?nc+"8c":null,viaje:viaje?{...viaje,textoDia:r.navegacion}:null})} style={{marginTop:11,minHeight:42,padding:"0 16px",borderRadius:12,border:"1px solid rgba(232,208,152,0.55)",background:"rgba(232,208,152,0.12)",color:ORO,fontSize:14,fontWeight:800,fontFamily:"inherit",cursor:"pointer",display:"inline-flex",alignItems:"center",gap:8}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11Z"/><circle cx="12" cy="10" r="2.5"/></svg>{t("mar2.shipMapBtn")}</button>}
           </div>
         </>;})()}
 
@@ -210,7 +213,7 @@ export default function MaritimeCargoCards({cargo,cargando=false}){
         </div>
       </div>;})}
 
-    {buque&&<BuqueEnVivo nombre={buque.nombre} imo={buque.imo} color={buque.color} textoCargando={t("mar2.shipMapLoading")} textoCerrar={t("common.close")} onClose={()=>setBuque(null)}/>}
+    {buque&&<BuqueEnVivo nombre={buque.nombre} imo={buque.imo} color={buque.color} viaje={buque.viaje} onClose={()=>setBuque(null)}/>}
     {foto&&<div onClick={()=>setFoto(null)} style={{position:"fixed",inset:0,zIndex:1200,background:"rgba(5,10,20,0.92)",display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
       <img src={foto.fotos[foto.i].u} alt="" onClick={e=>e.stopPropagation()} style={{maxWidth:"100%",maxHeight:"82vh",borderRadius:14}}/>
       <button onClick={()=>setFoto(null)} aria-label="✕" style={{position:"absolute",top:16,right:16,width:40,height:40,borderRadius:999,border:"none",background:"rgba(255,255,255,0.14)",color:"#fff",fontSize:18,cursor:"pointer"}}>✕</button>

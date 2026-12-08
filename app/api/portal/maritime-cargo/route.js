@@ -14,6 +14,7 @@
 // la tarjeta aparecía varios segundos después que el resto del portal.
 
 import { imoValido, nombreBuque } from "../../../../lib/buque";
+import { puertoDe } from "../../../../lib/ruta-maritima";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
@@ -32,6 +33,12 @@ const addDays = (d, n) => {
 };
 const r2 = (v) => Math.round(v * 100) / 100;
 const r4 = (v) => Math.round(v * 10000) / 10000;
+// Puerto donde zarpó, según los eventos de la naviera: el de salida o, si no hay, el primero con lugar.
+const puertoSalida = (eventos) => {
+  const ev = Array.isArray(eventos) ? eventos.filter((e) => e && !e.estimada && e.lugar) : [];
+  const salida = ev.find((e) => e.tipo === "salida") || ev[0];
+  return salida ? puertoDe(salida.lugar) : null;
+};
 const esTrackingReal = (t) => !!t && !/^SEA[A-Z]*$/i.test(String(t).trim());
 
 // Tarifa marítimo integral: no depende del cliente, se recuerda 5 minutos en la función (21/10/2026).
@@ -130,6 +137,9 @@ export async function GET(req) {
         naviera: c ? (c.shipping_line || null) : null,
         // Buque (08/12/2026): nombre e IMO para el mapa de posición del portal, mientras navega.
         buque: c && !c.port_arrived_at && imoValido(c.vessel_imo) ? { nombre: nombreBuque(c.tracking_vessel) || null, imo: c.vessel_imo } : null,
+        // Puerto de salida (08/12/2026): clave del puerto donde la naviera marcó el zarpe ("ningbo",
+        // "shanghai"…), para dibujar el recorrido en el mapa. Null = no se sabe: sale "de China".
+        puerto_salida: c ? puertoSalida(c.tracking_events) : null,
         entrega_estimada: addDays(c?.port_arrived_at || eta, 14),
         transbordo: tb > 0 ? { dias: tb, lugar: c.transbordo_lugar || "Brasil" } : null,
         cargas: [], bultos: 0, cbm: 0, _fob: 0, _ships: [],
