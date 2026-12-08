@@ -23,6 +23,8 @@ import { n, dias, diasTxt, fechaDM, fmtUsd, waNum, importaciones, esLead, nombre
 const TANDA = 40;
 // Solo las columnas que usa la cola (la fila entera pesa el doble y se baja cada vez que se abre).
 const COLUMNAS = "clave,id,contact_id,client_code,first_name,last_name,company_name,whatsapp,phone,wa_name,tax_condition,created_at,marketing_opt_out,last_followup_at,followup_status,followup_next_at,stage,source,campaign_name,last_in_at,last_out_at,last_msg_at,last_direction,last_preview,unread,ops_activas,ops_cerradas,ultima_op_code,ultima_op_fecha,ultima_op_cierre,cadencia_dias,facturado_usd,quotes_total,ultima_quote_fecha,ultima_quote_total,ultima_quote_canal,bultos_sin_op,claims_pendientes,mar_total,mar_activos,mar_ultima_fecha,contactos,ultimo_contacto_at,ultimo_outcome,ultimo_note,intentos_sin_respuesta,salidas_sin_resp,no_contactar_at,no_contactar_nota,temperatura,lectura,siguiente,mensaje,quien_manual,analizado_at,analisis_error,es_mybox,extra,uq";
+// Servicio de una cotización → canal de operación, para buscarle el margen.
+const canalOp = (k) => { const x = String(k || "").toLowerCase(); if (/mar/.test(x)) return /maritimo_a|blanco|lcl|fcl/.test(x) ? "maritimo_blanco" : "maritimo_negro"; if (/a[eé]r|courier/.test(x)) return "aereo_blanco"; return "todos"; };
 const ESTADO = { enviado: "contactado", sin_respuesta: "contactado", respondio: "respondio", va_a_importar: "va_a_importar", mas_adelante: "mas_adelante", no_interesado: "no_interesado", no_contactar: "no_contactar", reactivar: "sin_contacto" };
 const OUT_LBL = { respondio: "Respondió", sin_respuesta: "Sin respuesta", va_a_importar: "Va a importar", mas_adelante: "Más adelante", no_interesado: "Perdido", no_contactar: "No contactar", enviado: "Mensaje enviado", nota: "Nota" };
 const COND = { responsable_inscripto: "Responsable inscripto", monotributo: "Monotributo", monotributista: "Monotributo", consumidor_final: "Consumidor final", ninguna: "Consumidor final" };
@@ -151,6 +153,20 @@ function SeguimientoPanelBase({ token, ir }) {
     setRows(todo); setLo(false);
   }, [token]);
   useEffect(() => { cargar(); }, [cargar]);
+  // "En juego" en ganancia (admin y vendedor): margen por servicio y ganancia promedio por cliente.
+  // Al empleado común la ruta le dice que no y sigue viendo el total.
+  const [mg, setMg] = useState(null);
+  useEffect(() => { api("/api/crm/margenes").then((r) => { if (r && r.canales) setMg(r); }).catch(() => {}); }, []);
+  const enJuego = (c) => {
+    const m = c.m;
+    if (!(m.monto > 0)) return null;
+    if (!mg) return { v: m.monto, t: m.montoTxt };
+    if (m.montoTxt === "por importación" && mg.clientes?.[c.id] > 0) return { v: mg.clientes[c.id], t: "ganancia por importación", total: m.monto };
+    const k = m.montoTxt === "cotización" ? canalOp(c.uq?.canal || c.ultima_quote_canal) : "todos";
+    const margen = (mg.canales?.[k]?.n >= 5 ? mg.canales[k] : mg.canales?.todos)?.margen;
+    if (!(margen > 0)) return { v: m.monto, t: m.montoTxt };
+    return { v: m.monto * margen, t: "ganancia estimada", est: true, total: m.monto };
+  };
 
   const hoy = hoyAR();
   const { por, cuenta, hechos } = useMemo(() => armarCola(rows, hoy), [rows, hoy]);
@@ -295,7 +311,7 @@ function SeguimientoPanelBase({ token, ir }) {
       <div className="sg-c1"><div className="sg-n">{nombreDe(c) || tel}{c.unread > 0 && <span style={{ display: "inline-block", width: 7, height: 7, marginLeft: 7, borderRadius: "50%", background: "#ef4444", verticalAlign: "middle" }} />}</div><div className="sg-s">{c.client_code || "sin registrar"} · {tel}</div></div>
       <div><div className="sg-m">{m.etiqueta}</div>{m.detalle && <div className="sg-d">{m.detalle}</div>}</div>
       <div className="sg-q">{m.hacer}{m.sub && <small>{m.sub}</small>}</div>
-      <div className="sg-p">{m.monto > 0 ? <>USD {fmtUsd(m.monto)}<small>{m.montoTxt}</small></> : celu ? null : <span style={{ color: C.mute, fontWeight: 500 }}>—</span>}</div>
+      <div className="sg-p">{(() => { const e = enJuego(c); return e ? <span title={e.total ? `${m.montoTxt === "cotización" ? "Cotización" : "Facturado por importación"}: USD ${fmtUsd(e.total)}` : undefined}>{e.est ? "≈ " : ""}USD {fmtUsd(Math.round(e.v))}<small>{e.t}</small></span> : celu ? null : <span style={{ color: C.mute, fontWeight: 500 }}>—</span>; })()}</div>
       {boton}
       {open && detalle(c)}
     </div>;
