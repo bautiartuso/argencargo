@@ -5,12 +5,12 @@
 // llegan en la misma respuesta (están guardados en la base). Solo entran operaciones cerradas y
 // cobradas del todo.
 // 09/12/2026: «Por cobrar» (lo que ya llegó o cerró y falta cobrar, con acceso al chat del cliente) y
-// «Dio pérdida»: cada operación con pérdida con su porqué, cuánto le resta a la comisión del mes y, para
-// el admin, la nota y el interruptor para que no descuente.
+// «Dio pérdida»: cada operación con pérdida con su porqué, cuánto baja el limpio y la comisión del mes
+// y, para el admin, la nota con el motivo. La pérdida cuenta siempre: sale del limpio, no de la comisión.
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useEsCelu } from "./_compat";
 import { api } from "./_comun";
-import { C, MONO, Interruptor, inp } from "../gi/_base";
+import { C, MONO, inp } from "../gi/_base";
 import { toast } from "../../lib/ui";
 import { comisionDe } from "../../lib/comision";
 
@@ -101,7 +101,6 @@ button.ob-pc{cursor:pointer}button.ob-pc:hover{background:rgba(255,255,255,.03)}
 .ob-pq p{margin:3px 0 0}.ob-pq .n{color:${C.txt}}
 .ob-lk{padding:0;border:none;background:none;font-family:inherit;font-size:12px;font-weight:700;color:${C.goldHi};cursor:pointer}
 .ob-ed{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
-.ob-ed label{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:${C.sub};white-space:nowrap}
 .ob-ed button.g{height:36px;padding:0 16px;border-radius:10px;border:none;background:linear-gradient(135deg,#B8956A,#E8D098,#B8956A);color:#0A1628;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer}
 .ob-ed button.g:disabled{opacity:.5;cursor:default}
 @media (max-width:759px){
@@ -171,7 +170,7 @@ export function ObjetivosPanel({ ir }) {
   const [sel, setSel] = useState(null);
   const [todas, setTodas] = useState(false);
   const [todasPc, setTodasPc] = useState(false);
-  const [ed, setEd] = useState(null); // pérdida en edición (solo admin): { id, nota, cuenta }
+  const [ed, setEd] = useState(null); // pérdida en edición (solo admin): { id, nota }
   const [guardando, setGuardando] = useState(false);
 
   // mantener: después de guardar una nota se vuelve a pedir la cuenta sin cambiar el mes que se mira.
@@ -224,27 +223,26 @@ export function ObjetivosPanel({ ir }) {
   const maxServ = Math.max(1, ...porServicio.map((x) => x.g));
   const hoyTxt = dm(data.hoy);
 
-  // Por qué dio pérdida una operación: lo que dicen sus números, cuánto le saca a la comisión del mes,
-  // la nota del dueño y (solo el admin) el interruptor para que no descuente.
+  // Por qué dio pérdida una operación: lo que dicen sus números, la nota del dueño y cuánto baja el
+  // limpio del mes (y con eso, la comisión).
   const porQue = (o) => {
-    const baja = o.cuenta === false ? 0 : comisionDe(m.limpio - o.ganancia, escalones).comision - m.comision;
+    const baja = comisionDe(m.limpio - o.ganancia, escalones).comision - m.comision;
     return <div className="ob-pq">
       <p>{o.perdida.motivo}.</p>
       <p><span>Cobrado {num(o.cobrado)}{o.perdida.partes.map((x) => ` · ${x.l} ${num(x.v)}`).join("")}</span></p>
       {o.perdida.nota && ed?.id !== o.id && <p className="n">{o.perdida.nota}</p>}
-      <p>{o.cuenta === false ? "No descuenta de la comisión." : baja >= 1 ? <>Le resta <b>USD {num(baja)}</b> a la comisión de {nombreMes(m.mes)}.</> : "No cambia la comisión del mes."}</p>
+      <p>Baja el limpio de {nombreMes(m.mes)} en <b>USD {num(Math.abs(o.ganancia))}</b>{baja >= 1 ? <> · <b>USD {num(baja)}</b> menos de comisión</> : null}.</p>
       {data.esAdmin && (ed?.id === o.id
         ? <div className="ob-ed">
           <input style={{ ...inp, flex: "1 1 260px", width: "auto", padding: "8px 11px", fontSize: 13 }} value={ed.nota} maxLength={300} placeholder="Motivo" data-enter-libre="1" onChange={(e) => setEd({ ...ed, nota: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") guardarPerdida(); }} />
-          <label><Interruptor on={ed.cuenta} onChange={(v) => setEd({ ...ed, cuenta: v })} label="Descuenta de la comisión" />Descuenta de la comisión</label>
           <button type="button" className="g" onClick={guardarPerdida} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</button>
           <button type="button" className="ob-lk" style={{ color: C.sub }} onClick={() => setEd(null)}>Cancelar</button>
         </div>
-        : <p><button type="button" className="ob-lk" onClick={() => setEd({ id: o.id, nota: o.perdida.nota || "", cuenta: o.cuenta !== false })}>Editar</button></p>)}
+        : <p><button type="button" className="ob-lk" onClick={() => setEd({ id: o.id, nota: o.perdida.nota || "" })}>{o.perdida.nota ? "Editar" : "Anotar el motivo"}</button></p>)}
     </div>;
   };
   const perdidas = m.ops.filter((o) => o.perdida);
-  const colorGan = (o) => (o.cuenta === false ? C.mute : o.ganancia < 0 ? ROJO : VERDE);
+  const colorGan = (o) => (o.ganancia < 0 ? ROJO : VERDE);
   const pc = data.porCobrar || [];
   const pcTotal = pc.reduce((s, x) => s + x.saldo, 0);
   const pcDe = (e) => pc.filter((x) => x.estado === e);
@@ -330,7 +328,6 @@ export function ObjetivosPanel({ ir }) {
     <div className="ob-dos">
       <div>
         <div className="ob-r"><span>Ganancia de {m.nOps === 1 ? "la operación cerrada y cobrada" : `las ${m.nOps} operaciones cerradas y cobradas`}</span><span style={{ color: m.ganancia < 0 ? ROJO : VERDE }}>{signo(m.ganancia)}</span></div>
-        {m.noCuenta < -0.5 && <div className="ob-r" style={{ color: C.mute }}><span>Pérdidas que no descuentan (no están en la cuenta)</span><span style={{ color: C.mute }}>{signo(m.noCuenta)}</span></div>}
         <div className="ob-r"><span>Gastos del mes{m.enCurso ? ` · cargados al ${hoyTxt}` : ""}</span><span>− {num(m.gastos)}</span></div>
         <div className="ob-r t"><span>Limpio del mes</span><span style={m.limpio < 0 ? { color: ROJO } : null}>{signo(m.limpio)}</span></div>
         <div className="ob-r f"><span>{m.limpio > 0 ? `Tu ${pctTxt(c.pct)}` : "Tu comisión"}</span><span>USD {num(m.comision)}</span></div>

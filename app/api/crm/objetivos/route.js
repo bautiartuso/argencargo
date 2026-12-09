@@ -6,8 +6,8 @@
 // ganancias ni costos. Al vendedor la cuenta le corre desde su mes de arranque (vendedor_desde):
 // los meses anteriores le llegan en cero.
 // 09/12/2026: suma `porCobrar` (lo que ya llegó o cerró y falta cobrar, con la ficha del CRM de cada
-// cliente para abrirle el chat) y, en cada operación con pérdida, el porqué. POST { id, nota, cuenta }
-// (solo admin): la nota del dueño sobre esa pérdida y si descuenta o no de la comisión.
+// cliente para abrirle el chat) y, en cada operación con pérdida, el porqué. POST { id, nota } (solo
+// admin): la nota del dueño sobre esa pérdida. La pérdida cuenta siempre (resta del limpio del mes).
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { leerBase, armarObjetivos, resumenAnio, aniosCon } from "../../../../lib/objetivos";
 
@@ -30,7 +30,7 @@ export async function POST(req) {
     const armado = armarObjetivos(await leerBase());
     const op = Object.values(armado.meses).flatMap((m) => m.ops).find((x) => x.id === id);
     if (!op || !op.perdida) return Response.json({ error: "Esa operación no dio pérdida" }, { status: 400 });
-    const r = await sb("/comision_ops?on_conflict=operation_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ operation_id: id, nota: String(b.nota || "").replace(/\s+/g, " ").trim().slice(0, 300) || null, cuenta: b.cuenta !== false, updated_at: new Date().toISOString(), updated_by: u.id }) });
+    const r = await sb("/comision_ops?on_conflict=operation_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ operation_id: id, nota: String(b.nota || "").replace(/\s+/g, " ").trim().slice(0, 300) || null, updated_at: new Date().toISOString(), updated_by: u.id }) });
     if (!r.ok) return Response.json({ error: "No se pudo guardar" }, { status: 500 });
     return Response.json({ ok: true });
   } catch (e) { return Response.json({ error: "No se pudo guardar" }, { status: 500 }); }
