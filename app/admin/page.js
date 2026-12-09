@@ -932,6 +932,9 @@ function NewOperation({token,clients,onBack,onCreated,initial}){
 // ────────────────────────────────────────────────────────────────────
 // El cliente no ve el nombre del courier (28/10/2026).
 const sinUps=(t)=>t?String(t).replace(/\b(by|de|a|al|por|en|con|to|at)\s+UPS\b/gi,"").replace(/\bUPS\b/g,"").replace(/\s{2,}/g," ").trim()||null:t;
+// Estados al instante (09/12/2026): los movimientos de UPS se pegan a mano y el estado de la op lo
+// recalcula una tarea cada 15 minutos; después de pegar se recalcula en el momento.
+const recalcularEstados=async(token)=>{try{const tk=await ensureFreshToken(token);const r=await fetch("/api/tracking/estados",{method:"POST",headers:{Authorization:`Bearer ${tk}`}});return r.ok;}catch{return false;}};
 function parseUpsTracking(text){
   if(!text||typeof text!=="string")return [];
   const lines=text.split(/\r?\n/).map(s=>s.trim());
@@ -1701,12 +1704,19 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     if(upsParsed.length===0)return;
     setUpsImporting(true);
     const toInsert=upsParsed.filter(p=>!upsExistingIds.has(p.external_id)).map(p=>({operation_id:op.id,title:sinUps(p.title),description:sinUps(p.description),location:sinUps(p.location),occurred_at:p.occurred_at,is_visible_to_client:true,source:"ups_manual",carrier:"UPS",external_id:p.external_id,created_by:null}));
-    if(toInsert.length>0)await dq("tracking_events",{method:"POST",token,body:toInsert,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}});
+    // Solo se refrescan el estado y sus fechas: lo que esté sin guardar en el editor no se pisa.
+    let nuevo=null;
+    if(toInsert.length>0){
+      await dq("tracking_events",{method:"POST",token,body:toInsert,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}});
+      await recalcularEstados(token);
+      const f=await dq("operations",{token,filters:`?id=eq.${op.id}&select=status,arrived_in_argentina_at,delivered_at`});
+      if(Array.isArray(f)&&f[0]){if(f[0].status!==op.status)nuevo=f[0].status;setOp(p=>({...p,...f[0]}));}
+    }
     await reloadEvents();
     setUpsImporting(false);
     setUpsPasteOpen(false);
     setUpsPasteText("");
-    flash(`${toInsert.length} eventos importados desde UPS`);
+    flash(`${toInsert.length} eventos importados desde UPS${nuevo?` · pasó a ${SM[nuevo]?.l||nuevo}`:""}`);
   };
 
   const isCanalB=op.channel?.includes("negro");
@@ -10085,6 +10095,7 @@ function CarrierPickupBlock({flight,token,onReload}){
     const r=pegFilas.length?await dq("tracking_events",{method:"POST",token,body:pegFilas,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}}):null;
     if(r&&r.message){setPegGuardando(false);toast("No se pudieron guardar los movimientos: "+r.message,"error");return;}
     if(pegRecoleccion){await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}&carrier_pickup_at=is.null`,body:{carrier_pickup_at:pegRecoleccion+"T12:00:00-03",carrier_pickup_source:"manual_ups"}});setLocalPickup(pegRecoleccion);}
+    if(pegFilas.length)await recalcularEstados(token);
     setPegGuardando(false);
     const partes=[];if(pegNuevos)partes.push(`${pegNuevos} movimiento${pegNuevos!==1?"s":""} en ${pegar.ops.length} operación${pegar.ops.length!==1?"es":""}`);if(pegRecoleccion)partes.push(`recolección el ${pegRecoleccion.split("-").reverse().join("/")}`);
     toast(partes.join(" · "),"success");
@@ -14196,7 +14207,9 @@ function AgentsPanel({token}){
             if(f.status==="preparando"&&!f.invoice_presented_at)warns.push({t:"FACT",c:"#fbbf24",title:"Factura sin cerrar — el agente todavía no puede despachar"});
             {const al=esEmpleado()?null:alertaTarifa(f);if(al)warns.push({t:"TARIFA",c:"#f43f5e",title:al.tipo==="courier"?`Despachó por ${f.international_carrier||"otro courier"} y se había pedido ${nombrePedido(parsePedido(f.requested_carrier))}`:`Cobró ${usd(f.cost_per_kg_usd)}/kg y su tarifa cargada es ${usd(al.c.esperada)}/kg: ${al.dif>0?"+":"−"}${usd(Math.abs(al.total))} en el vuelo`});}
             if(f.dispatched_at&&!Number(f.total_cost_usd))warns.push({t:"COSTO",c:"#f87171",title:f.agent_id?"Despachado sin costo del agente cargado":"Vuelo directo sin el costo del courier cargado"});
-            if(f.status==="recibido"&&ops.some(fo=>Number(fo.operations?.budget_taxes||0)>0&&!Number(fo.operations?.cost_impuestos_reales)))warns.push({t:"IMP",c:"#a78bfa",title:"Hay ops con impuestos presupuestados sin cargar el costo real de aduana"});
+            // En responsables inscriptos los impuestos los paga el cliente directo: no hay costo real que cargar
+            // (09/12/2026). Solo cuenta si Argencargo se los cobra (misma regla que la ganancia del vuelo).
+            if(f.status==="recibido"&&ops.some(fo=>{const o=fo.operations;return Number(o?.budget_taxes||0)>0&&!Number(o?.cost_impuestos_reales)&&(o?.clients?.tax_condition!=="responsable_inscripto"||!!o?.ri_argencargo_collects_taxes);}))warns.push({t:"IMP",c:"#a78bfa",title:"Hay ops con impuestos presupuestados sin cargar el costo real de aduana"});
             // Desglose del courier subido y todavía no pasado a las ops. Se apaga al extraerlos con IA o cuando el equipo
             // ya editó los bultos a mano (flights.bultos_revisados_at, 11/11/2026). El de DSI se apaga al cargar la DSI.
             if(dsiRespondidos.has(f.id))warns.push({t:"📬 DSI",c:"#60a5fa",title:"El courier respondió el pedido de DSI: abrí el vuelo para adjuntarla"});
