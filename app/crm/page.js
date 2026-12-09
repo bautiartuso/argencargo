@@ -165,7 +165,7 @@ function Shell({ sesion, perfil, onLogout }) {
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
-  else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel />;
+  else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel ir={ir} />;
   else if (nav.p === "respuestas") cuerpo = <RespuestasPanel token={token} admin={admin} onPendientes={setSinResponder} />;
   else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;
   else if (nav.p === "historias" && admin) cuerpo = <HistoriasPanel token={token} />;

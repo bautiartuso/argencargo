@@ -4,10 +4,14 @@
 // número (operación por operación). La cuenta la hace el servidor (lib/objetivos.js); los escalones
 // llegan en la misma respuesta (están guardados en la base). Solo entran operaciones cerradas y
 // cobradas del todo.
+// 09/12/2026: «Por cobrar» (lo que ya llegó o cerró y falta cobrar, con acceso al chat del cliente) y
+// «Dio pérdida»: cada operación con pérdida con su porqué, cuánto le resta a la comisión del mes y, para
+// el admin, la nota y el interruptor para que no descuente.
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useEsCelu } from "./_compat";
 import { api } from "./_comun";
-import { C, MONO } from "../gi/_base";
+import { C, MONO, Interruptor, inp } from "../gi/_base";
+import { toast } from "../../lib/ui";
 import { comisionDe } from "../../lib/comision";
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -79,6 +83,27 @@ const CSS = `
 .ob-an button{height:32px;padding:0 13px;border-radius:999px;border:1px solid ${C.line};background:transparent;color:${C.sub};font-family:${MONO};font-weight:700;font-size:12px;line-height:1;cursor:pointer}
 .ob-an button.on{border-color:${C.goldHi};color:${C.goldHi};background:rgba(232,208,152,.1)}
 .ob-vac{padding:26px 0;font-size:13.5px;color:${C.mute}}
+.ob-pc-tot{display:flex;align-items:baseline;gap:6px 18px;flex-wrap:wrap;margin:0 0 14px;font-size:13.5px;color:${C.sub}}
+.ob-pc-tot b{font-family:${MONO};font-size:28px;font-weight:800;line-height:1;letter-spacing:-.02em;color:${C.txt};white-space:nowrap}
+.ob-pc-tot b small{font-size:13px;font-weight:700;letter-spacing:0;color:${C.mute};margin-right:7px}
+.ob-pc-tot i{font-style:normal;white-space:nowrap}.ob-pc-tot i u{text-decoration:none;font-weight:700;color:${C.txt}}
+.ob-pth,.ob-pc{display:grid;grid-template-columns:92px minmax(130px,1.5fr) minmax(150px,1.2fr) 110px 110px 84px;gap:14px;align-items:baseline}
+.ob-pth{padding:0 0 9px;font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:${C.mute}}
+.ob-pc{width:100%;padding:10px 0;border:none;border-top:1px solid rgba(255,255,255,.06);background:none;font-family:inherit;font-size:13px;color:${C.sub};text-align:left}
+.ob-pc>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ob-pc{cursor:pointer}button.ob-pc:hover{background:rgba(255,255,255,.03)}
+.ob-pc em{font-style:normal;font-size:11.5px;font-weight:700;color:${C.goldHi};text-align:right}
+.ob-pe{padding:12px 0;border-top:1px solid rgba(255,255,255,.06);font-size:13.5px}
+.ob-sep+.ob-pe{border-top:none;padding-top:0}
+.ob-pe .ob-c1{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.ob-pq{margin-top:6px;max-width:820px;font-size:13px;line-height:1.55;color:${C.sub}}
+.ob-pq b{color:${C.txt};font-weight:700;white-space:nowrap}.ob-pq span{font-size:12px;color:${C.mute}}
+.ob-pq p{margin:3px 0 0}.ob-pq .n{color:${C.txt}}
+.ob-lk{padding:0;border:none;background:none;font-family:inherit;font-size:12px;font-weight:700;color:${C.goldHi};cursor:pointer}
+.ob-ed{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px}
+.ob-ed label{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:${C.sub};white-space:nowrap}
+.ob-ed button.g{height:36px;padding:0 16px;border-radius:10px;border:none;background:linear-gradient(135deg,#B8956A,#E8D098,#B8956A);color:#0A1628;font-family:inherit;font-weight:800;font-size:12.5px;cursor:pointer}
+.ob-ed button.g:disabled{opacity:.5;cursor:default}
 @media (max-width:759px){
   .ob-hero{grid-template-columns:1fr 1fr;row-gap:22px;margin-top:20px}
   .ob-main{grid-column:1/-1}
@@ -90,8 +115,9 @@ const CSS = `
   .ob-falta{font-size:14px}
   .ob-dos{grid-template-columns:1fr;gap:26px}
   .ob-meses{gap:3px}.ob-m{height:158px}.ob-m var{font-size:9px;letter-spacing:-.04em}.ob-m b{font-size:10.5px}.ob-m em{display:none}
-  .ob-th{display:none}
-  .ob-tr{display:block;padding:11px 0}
+  .ob-th,.ob-pth{display:none}
+  .ob-tr,.ob-pc{display:block;padding:11px 0}
+  .ob-pc-tot b{font-size:24px}
   .ob-c1{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
   .ob-c2{margin-top:4px;font-size:11.5px;color:${C.mute};white-space:normal}
 }
@@ -133,7 +159,10 @@ function Escala({ limpio, escalones }) {
   </div>;
 }
 
-export function ObjetivosPanel() {
+const ESTADO_PC = { retirar: "Lista para retirar", entregada: "Entregada sin cobrar", cuenta: "Cerrada · debe en cuenta" };
+const diasDesde = (iso, hoy) => { if (!iso || !hoy) return ""; const n = Math.round((new Date(`${hoy}T12:00:00Z`) - new Date(`${iso}T12:00:00Z`)) / 864e5); return n <= 0 ? "hoy" : n === 1 ? "ayer" : `hace ${n} días`; };
+
+export function ObjetivosPanel({ ir }) {
   const celu = useEsCelu();
   const [anio, setAnio] = useState(null);
   const [data, setData] = useState(null);
@@ -141,15 +170,26 @@ export function ObjetivosPanel() {
   const [err, setErr] = useState("");
   const [sel, setSel] = useState(null);
   const [todas, setTodas] = useState(false);
+  const [todasPc, setTodasPc] = useState(false);
+  const [ed, setEd] = useState(null); // pérdida en edición (solo admin): { id, nota, cuenta }
+  const [guardando, setGuardando] = useState(false);
 
-  const cargar = useCallback(async (a) => {
+  // mantener: después de guardar una nota se vuelve a pedir la cuenta sin cambiar el mes que se mira.
+  const cargar = useCallback(async (a, mantener) => {
     setLo(true); setErr("");
     const r = await api(`/api/crm/objetivos${a ? `?anio=${a}` : ""}`);
     if (!r || r.error || !Array.isArray(r.meses)) { setErr(r?.error || "No se pudo cargar"); setLo(false); return; }
     setData(r); setAnio(r.anio);
-    setSel(r.meses.length ? r.meses[r.meses.length - 1].mes : null);
-    setTodas(false); setLo(false);
+    if (!mantener) { setSel(r.meses.length ? r.meses[r.meses.length - 1].mes : null); setTodas(false); }
+    setLo(false);
   }, []);
+  const guardarPerdida = async () => {
+    setGuardando(true);
+    const r = await api("/api/crm/objetivos", ed);
+    setGuardando(false);
+    if (!r || r.error) { toast(r?.error || "No se pudo guardar", "error"); return; }
+    setEd(null); toast("Guardado", "success"); cargar(anio, true);
+  };
   useEffect(() => { cargar(null); }, [cargar]);
 
   const meses = data?.meses || [];
@@ -183,6 +223,32 @@ export function ObjetivosPanel() {
   const porServicio = Object.values(m.ops.reduce((a, o) => { const k = CANAL[o.canal] ? o.canal : "otro"; a[k] = a[k] || { k, n: 0, g: 0 }; a[k].n++; a[k].g += o.ganancia; return a; }, {})).sort((a, b) => b.g - a.g);
   const maxServ = Math.max(1, ...porServicio.map((x) => x.g));
   const hoyTxt = dm(data.hoy);
+
+  // Por qué dio pérdida una operación: lo que dicen sus números, cuánto le saca a la comisión del mes,
+  // la nota del dueño y (solo el admin) el interruptor para que no descuente.
+  const porQue = (o) => {
+    const baja = o.cuenta === false ? 0 : comisionDe(m.limpio - o.ganancia, escalones).comision - m.comision;
+    return <div className="ob-pq">
+      <p>{o.perdida.motivo}.</p>
+      <p><span>Cobrado {num(o.cobrado)}{o.perdida.partes.map((x) => ` · ${x.l} ${num(x.v)}`).join("")}</span></p>
+      {o.perdida.nota && ed?.id !== o.id && <p className="n">{o.perdida.nota}</p>}
+      <p>{o.cuenta === false ? "No descuenta de la comisión." : baja >= 1 ? <>Le resta <b>USD {num(baja)}</b> a la comisión de {nombreMes(m.mes)}.</> : "No cambia la comisión del mes."}</p>
+      {data.esAdmin && (ed?.id === o.id
+        ? <div className="ob-ed">
+          <input style={{ ...inp, flex: "1 1 260px", width: "auto", padding: "8px 11px", fontSize: 13 }} value={ed.nota} maxLength={300} placeholder="Motivo" data-enter-libre="1" onChange={(e) => setEd({ ...ed, nota: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") guardarPerdida(); }} />
+          <label><Interruptor on={ed.cuenta} onChange={(v) => setEd({ ...ed, cuenta: v })} label="Descuenta de la comisión" />Descuenta de la comisión</label>
+          <button type="button" className="g" onClick={guardarPerdida} disabled={guardando}>{guardando ? "Guardando…" : "Guardar"}</button>
+          <button type="button" className="ob-lk" style={{ color: C.sub }} onClick={() => setEd(null)}>Cancelar</button>
+        </div>
+        : <p><button type="button" className="ob-lk" onClick={() => setEd({ id: o.id, nota: o.perdida.nota || "", cuenta: o.cuenta !== false })}>Editar</button></p>)}
+    </div>;
+  };
+  const perdidas = m.ops.filter((o) => o.perdida);
+  const colorGan = (o) => (o.cuenta === false ? C.mute : o.ganancia < 0 ? ROJO : VERDE);
+  const pc = data.porCobrar || [];
+  const pcTotal = pc.reduce((s, x) => s + x.saldo, 0);
+  const pcDe = (e) => pc.filter((x) => x.estado === e);
+  const pcLista = todasPc ? pc : pc.slice(0, 8);
 
   let falta;
   if (m.limpio <= 0) falta = <>{m.enCurso ? "El mes todavía no tiene limpio" : "El mes cerró sin limpio"}: los gastos superan la ganancia de las operaciones.</>;
@@ -218,6 +284,33 @@ export function ObjetivosPanel() {
     <Escala limpio={m.limpio} escalones={escalones} />
     <p className="ob-falta">{falta}</p>
 
+    {m.enCurso && pc.length > 0 && <>
+      <div className="ob-sep">Por cobrar · al {hoyTxt}</div>
+      <p className="ob-pc-tot"><b><small>USD</small>{num(pcTotal)}</b>
+        <i>en {pc.length} {pc.length === 1 ? "operación" : "operaciones"}</i>
+        {["retirar", "entregada", "cuenta"].map((e) => pcDe(e).length > 0 && <i key={e}><u>{num(pcDe(e).reduce((s, x) => s + x.saldo, 0))}</u> {e === "retirar" ? "listas para retirar" : e === "entregada" ? "entregadas sin cobrar" : "en cuenta corriente"}</i>)}
+      </p>
+      <div className="ob-pth"><span>Operación</span><span>Cliente</span><span>Estado</span><span>Desde</span><span className="ob-n">Falta cobrar</span><span /></div>
+      {pcLista.map((x) => {
+        const abrir = x.ficha && ir ? () => ir("chats", { id: x.ficha }) : null;
+        const Fila = abrir ? "button" : "div";
+        return celu
+          ? <Fila key={x.id} type={abrir ? "button" : undefined} className="ob-pc" onClick={abrir || undefined}>
+            <div className="ob-c1"><span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><span className="ob-cod">{x.codigo}</span> <span className="ob-cli">· {x.cliente}</span></span><span className="ob-n" style={{ fontWeight: 700, color: C.txt, flexShrink: 0 }}>{num(x.saldo)}</span></div>
+            <div className="ob-c2">{ESTADO_PC[x.estado]} · {diasDesde(x.desde, data.hoy)}{abrir ? " · abrir chat" : ""}</div>
+          </Fila>
+          : <Fila key={x.id} type={abrir ? "button" : undefined} className="ob-pc" onClick={abrir || undefined}>
+            <span className="ob-cod">{x.codigo}</span>
+            <span className="ob-cli">{x.cliente}</span>
+            <span>{ESTADO_PC[x.estado]}</span>
+            <span>{diasDesde(x.desde, data.hoy)}</span>
+            <span className="ob-n" style={{ fontWeight: 700, color: C.txt }}>{num(x.saldo)}</span>
+            <em>{abrir ? "Abrir chat" : ""}</em>
+          </Fila>;
+      })}
+      {!todasPc && pc.length > pcLista.length && <button type="button" className="ob-mas" onClick={() => setTodasPc(true)}>Ver las {pc.length} operaciones</button>}
+    </>}
+
     <div className="ob-sep">Mes a mes · {anio}</div>
     <div className="ob-meses">
       {MES3.map((nm, i) => {
@@ -237,6 +330,7 @@ export function ObjetivosPanel() {
     <div className="ob-dos">
       <div>
         <div className="ob-r"><span>Ganancia de {m.nOps === 1 ? "la operación cerrada y cobrada" : `las ${m.nOps} operaciones cerradas y cobradas`}</span><span style={{ color: m.ganancia < 0 ? ROJO : VERDE }}>{signo(m.ganancia)}</span></div>
+        {m.noCuenta < -0.5 && <div className="ob-r" style={{ color: C.mute }}><span>Pérdidas que no descuentan (no están en la cuenta)</span><span style={{ color: C.mute }}>{signo(m.noCuenta)}</span></div>}
         <div className="ob-r"><span>Gastos del mes{m.enCurso ? ` · cargados al ${hoyTxt}` : ""}</span><span>− {num(m.gastos)}</span></div>
         <div className="ob-r t"><span>Limpio del mes</span><span style={m.limpio < 0 ? { color: ROJO } : null}>{signo(m.limpio)}</span></div>
         <div className="ob-r f"><span>{m.limpio > 0 ? `Tu ${pctTxt(c.pct)}` : "Tu comisión"}</span><span>USD {num(m.comision)}</span></div>
@@ -250,12 +344,20 @@ export function ObjetivosPanel() {
       </div>}
     </div>
 
+    {perdidas.length > 0 && <>
+      <div className="ob-sep">{perdidas.length === 1 ? "Dio pérdida" : `Dieron pérdida · ${perdidas.length}`} · {nombreMes(m.mes)}</div>
+      {perdidas.map((o) => <div key={o.id} className="ob-pe">
+        <div className="ob-c1"><span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><span className="ob-cod">{o.codigo}</span> <span className="ob-cli">· {o.cliente}</span> <span style={{ color: C.mute }}>· {CANAL[o.canal] || CANAL.otro}</span></span><span className="ob-n" style={{ fontWeight: 700, color: colorGan(o), flexShrink: 0 }}>{signo(o.ganancia)}</span></div>
+        {porQue(o)}
+      </div>)}
+    </>}
+
     <div className="ob-sep">{m.nOps === 1 ? "La operación" : `Las ${m.nOps} operaciones`} · en dólares</div>
     {m.nOps === 0 ? <p className="ob-vac" style={{ paddingTop: 0 }}>{m.enCurso ? "Todavía no hay operaciones cerradas y cobradas este mes." : "No hubo operaciones cerradas y cobradas."}</p> : <>
       <div className="ob-th"><span>Operación</span><span>Cliente</span><span>Servicio</span><span>Entró</span><span className="ob-n">Cobrado</span><span className="ob-n">Costo</span><span className="ob-n">Ganancia</span></div>
       {lista.map((o) => celu
         ? <div key={o.id} className="ob-tr">
-          <div className="ob-c1"><span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><span className="ob-cod">{o.codigo}</span> <span className="ob-cli">· {o.cliente}</span></span><span className="ob-n" style={{ fontWeight: 700, color: o.ganancia < 0 ? ROJO : VERDE, flexShrink: 0 }}>{signo(o.ganancia)}</span></div>
+          <div className="ob-c1"><span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><span className="ob-cod">{o.codigo}</span> <span className="ob-cli">· {o.cliente}</span></span><span className="ob-n" style={{ fontWeight: 700, color: colorGan(o), flexShrink: 0 }}>{signo(o.ganancia)}</span></div>
           <div className="ob-c2">{CANAL[o.canal] || CANAL.otro} · {dm(o.fecha)} · cobrado {num(o.cobrado)} · costo {num(o.costo)}</div>
         </div>
         : <div key={o.id} className="ob-tr">
@@ -265,7 +367,7 @@ export function ObjetivosPanel() {
           <span style={{ fontFamily: MONO, fontSize: 12 }} title={o.cerro !== o.fecha ? `Cerró el ${dm(o.cerro)} y se terminó de cobrar el ${dm(o.fecha)}` : undefined}>{dm(o.fecha)}</span>
           <span className="ob-n">{num(o.cobrado)}</span>
           <span className="ob-n">{num(o.costo)}</span>
-          <span className="ob-n" style={{ fontWeight: 700, color: o.ganancia < 0 ? ROJO : VERDE }}>{signo(o.ganancia)}</span>
+          <span className="ob-n" style={{ fontWeight: 700, color: colorGan(o) }}>{signo(o.ganancia)}</span>
         </div>)}
       {!todas && m.ops.length > lista.length && <button type="button" className="ob-mas" onClick={() => setTodas(true)}>Ver las {m.ops.length} operaciones</button>}
     </>}

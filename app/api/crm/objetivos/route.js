@@ -5,6 +5,9 @@
 // Lo ven el admin y el vendedor (empleado con la marca is_vendedor). El empleado común no: no ve
 // ganancias ni costos. Al vendedor la cuenta le corre desde su mes de arranque (vendedor_desde):
 // los meses anteriores le llegan en cero.
+// 09/12/2026: suma `porCobrar` (lo que ya llegó o cerró y falta cobrar, con la ficha del CRM de cada
+// cliente para abrirle el chat) y, en cada operación con pérdida, el porqué. POST { id, nota, cuenta }
+// (solo admin): la nota del dueño sobre esa pérdida y si descuenta o no de la comisión.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { leerBase, armarObjetivos, resumenAnio, aniosCon } from "../../../../lib/objetivos";
 
@@ -12,6 +15,26 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 const VACIO = { nOps: 0, cobrado: 0, costo: 0, ganancia: 0, gastos: 0, limpio: 0, pct: 0, comision: 0, ops: [] };
+
+const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
+const sb = (p, o = {}) => { const k = process.env.SUPABASE_SERVICE_ROLE; return fetch(`${SB_URL}/rest/v1${p}`, { ...o, cache: "no-store", headers: { apikey: k, Authorization: `Bearer ${k}`, "Content-Type": "application/json", ...(o.headers || {}) } }); };
+
+export async function POST(req) {
+  const u = await usuarioConRol(req, ["admin"]);
+  if (!u) return Response.json({ error: "Sin permiso" }, { status: 403 });
+  try {
+    const b = await req.json().catch(() => ({}));
+    const id = String(b.id || "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ error: "Falta la operación" }, { status: 400 });
+    // Solo se anota sobre una operación que hoy da pérdida en la cuenta de la comisión.
+    const armado = armarObjetivos(await leerBase());
+    const op = Object.values(armado.meses).flatMap((m) => m.ops).find((x) => x.id === id);
+    if (!op || !op.perdida) return Response.json({ error: "Esa operación no dio pérdida" }, { status: 400 });
+    const r = await sb("/comision_ops?on_conflict=operation_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify({ operation_id: id, nota: String(b.nota || "").replace(/\s+/g, " ").trim().slice(0, 300) || null, cuenta: b.cuenta !== false, updated_at: new Date().toISOString(), updated_by: u.id }) });
+    if (!r.ok) return Response.json({ error: "No se pudo guardar" }, { status: 500 });
+    return Response.json({ ok: true });
+  } catch (e) { return Response.json({ error: "No se pudo guardar" }, { status: 500 }); }
+}
 
 export async function GET(req) {
   const u = await usuarioConRol(req);
@@ -26,7 +49,12 @@ export async function GET(req) {
     const anio = /^\d{4}$/.test(pedido || "") && anios.includes(pedido) ? pedido : hoy.slice(0, 4);
     let meses = resumenAnio(armado, anio, hoy, base.escalones);
     if (desde) meses = meses.map((m) => (m.mes < desde ? { ...m, ...VACIO } : m));
-    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses });
+    // La ficha del CRM de cada cliente que debe, para abrirle el chat desde la lista.
+    const porCobrar = armado.porCobrar || [];
+    const ids = [...new Set(porCobrar.map((x) => x.clienteId).filter(Boolean))];
+    const fichas = ids.length ? await sb(`/crm_contacts?client_id=in.(${ids.join(",")})&select=id,client_id`).then((r) => r.json()).catch(() => []) : [];
+    const fichaDe = Object.fromEntries((Array.isArray(fichas) ? fichas : []).map((c) => [c.client_id, c.id]));
+    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses, esAdmin: u.role === "admin", porCobrar: porCobrar.map(({ clienteId, ...x }) => ({ ...x, ficha: fichaDe[clienteId] || null })) });
   } catch (e) {
     return Response.json({ error: "No se pudo armar la cuenta" }, { status: 500 });
   }
