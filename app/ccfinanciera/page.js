@@ -514,6 +514,17 @@ function CableChinaModal({ token, onClose, onSaved }) {
 const esCable = (m) => m?.type === "egreso" && m?.currency === "USD" && /cable\s*china/i.test(m?.description || "");
 const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
 const numTxt = (v, dec = 2) => v == null || v === "" || !Number.isFinite(Number(v)) ? "" : String(Math.round(Number(v) * 10 ** dec) / 10 ** dec).replace(".", ",");
+// % de comisión que explica un total. Si el % sugerido (o el redondeado a dos decimales) da ese mismo
+// total al centavo, va ese: 3506 al 2,75 % es 96,415 → 96,42, y despejando saldría 2,7501.
+const pctCable = (m, f, tot, sugerido) => {
+  if (!(m > 0)) return sugerido != null ? Number(sugerido) : 0;
+  const cierra = (x) => Math.abs(r2(m + m * x / 100 + f) - r2(tot)) < 0.005;
+  if (sugerido != null && isFinite(sugerido) && cierra(Number(sugerido))) return Number(sugerido);
+  const crudo = Math.max(0, (tot - m - f) / m * 100);
+  const dos = Math.round(crudo * 100) / 100;
+  return cierra(dos) ? dos : Math.round(crudo * 10000) / 10000;
+};
+
 function CableEditModal({ token, editing, onClose, onSaved }) {
   const deGestion = !!editing.payment_management_id;
   const [date, setDate] = useState(editing.date || todayStr());
@@ -536,7 +547,7 @@ function CableEditModal({ token, editing, onClose, onSaved }) {
         const m = Number(g.giro_amount_usd || 0), tot = Number(editing.amount || 0);
         const f = g.cable_fijo_usd != null ? Number(g.cable_fijo_usd) : 0;
         // El % sale del total que hoy tiene la cuenta, para que las casillas cierren aunque el egreso se haya tocado a mano.
-        const p = m > 0 ? (tot - m - f) / m * 100 : Number(g.cable_pct || 0);
+        const p = pctCable(m, f, tot, g.cable_pct != null ? Number(g.cable_pct) : null);
         setGestion(g); setMonto(numTxt(m)); setFijo(numTxt(f)); setPct(numTxt(p, 4));
       }
       setCargando(false);
@@ -549,14 +560,14 @@ function CableEditModal({ token, editing, onClose, onSaved }) {
   const onMonto = (e) => { const v = e.target.value; if (!ok(v)) return; setMonto(v); conDesglose(parseMontoAr(v), p, f); };
   const onPct = (e) => { const v = e.target.value; if (!ok(v)) return; setPct(v); conDesglose(m, parseMontoAr(v), f); };
   const onFijo = (e) => { const v = e.target.value; if (!ok(v)) return; setFijo(v); conDesglose(m, p, parseMontoAr(v)); };
-  const onTotal = (e) => { const v = e.target.value; if (!ok(v)) return; setTotal(v); const t = parseMontoAr(v); if (m > 0 && t > 0) setPct(numTxt((t - m - f) / m * 100, 4)); };
+  const onTotal = (e) => { const v = e.target.value; if (!ok(v)) return; setTotal(v); const t = parseMontoAr(v); if (m > 0 && t > 0) setPct(numTxt(pctCable(m, f, t, null), 4)); };
   const save = async () => {
     if (!(tot > 0)) { toast.error("Cargá el total"); return; }
     if (m > 0 && tot < m + f - 0.005) { toast.error("El total no puede ser menor que el monto más el gasto fijo"); return; }
     if (gestion && !(m > 0)) { toast.error("Cargá el monto girado"); return; }
     setSaving(true);
     try {
-      const pctFinal = m > 0 ? Math.round(Math.max(0, (tot - m - f) / m * 100) * 10000) / 10000 : null;
+      const pctFinal = m > 0 ? pctCable(m, f, tot, pct.trim() === "" ? null : p) : null;
       if (gestion) {
         const costo = r2(tot - m);
         const g = await dq("payment_management", { method: "PATCH", token, filters: `?id=eq.${gestion.id}`, body: { giro_amount_usd: m, cable_pct: pctFinal, cable_fijo_usd: f, costo_cable_usd: costo, cost_comision_giro: costo } });
