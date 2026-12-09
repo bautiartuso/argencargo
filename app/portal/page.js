@@ -3688,7 +3688,7 @@ export default function Page(){
     {/* Vista previa desde el admin: sin barra arriba, para ver el portal tal cual lo ve el cliente (04/10/2026). */}
     <div><Dashboard profile={profile} client={client} user={session.user} token={session.token} onLogout={logout} onRestartTutorial={()=>setShowTutorial(true)}/></div>
     {(showTutorial||(client&&!adminPreview&&!client.tutorial_completed))&&<TutorialOverlay client={client} token={session.token} onClose={()=>setShowTutorial(false)} onComplete={()=>setClient(c=>c?{...c,tutorial_completed:true}:c)}/>}
-    {client&&!adminPreview&&client.tutorial_completed&&client.announcement_seen!==ANUNCIO_KEY&&<AnnouncementModal client={client} token={session.token} onClose={()=>setClient(c=>c?{...c,announcement_seen:ANNOUNCEMENT.key}:c)}/>}
+    {client&&!adminPreview&&client.tutorial_completed&&client.announcement_seen!==ANUNCIO_KEY&&<AnnouncementModal client={client} token={session.token} onClose={()=>setClient(c=>c?{...c,announcement_seen:ANUNCIO_KEY}:c)}/>}
   </>;
   if(okMsg)return <><ToastStack/><AuthPage><div style={{textAlign:"center"}}><p style={{fontSize:15,color:"rgba(255,255,255,0.65)",margin:"0 0 24px"}}>{okMsg}</p><PBtn onClick={()=>{setOkMsg("");setView("login");setForm(INIT);setStep(0);}}>{t("auth.login.cta")} →</PBtn></div></AuthPage></>;
   const ST=[t("profile.personalData"),t("profile.shippingData"),t("auth.taxCondition")];
