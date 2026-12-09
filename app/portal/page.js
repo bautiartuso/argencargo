@@ -548,7 +548,7 @@ function OperationsList({ops,onSelect,client,token,onReload,itemsByOp={},pmtsByO
   const renderRow=(op)=>{const isGI=op.service_type==="gestion_integral";const showDoc=!isGI&&op.channel==="aereo_blanco";const steps=stageSteps(showDoc);const key=stageKeyOf(estadoVisible(op,vuelos[op.id]),showDoc,docsCerradas(op,!!vuelos[op.id]),!!op.lost_in_customs_at);const si=Math.max(0,steps.findIndex(s=>s.k===key));const cur=steps[si]||steps[0];
     const done=["operacion_cerrada","cancelada"].includes(op.status);const s=saldoDe(op);const ac=accionDe(op);
     return <div key={op.id} onClick={()=>onSelect(op)} className="ol-row" style={{display:"grid",gridTemplateColumns:COLS,gap:12,alignItems:"center",padding:"14px 16px",marginBottom:8,borderRadius:13,border:ac?.strong?"1px solid rgba(232,208,152,0.5)":HAIR,background:"linear-gradient(180deg, rgba(13,24,45,0.96), rgba(8,16,32,0.96))",boxShadow:"0 10px 26px rgba(0,0,0,0.25)",cursor:"pointer",opacity:done?0.75:1,transition:"border-color 150ms"}} onMouseEnter={e=>{e.currentTarget.style.borderColor="rgba(140,200,245,0.55)";}} onMouseLeave={e=>{e.currentTarget.style.borderColor=ac?.strong?"rgba(232,208,152,0.5)":"rgba(255,255,255,0.13)";}}>
-      <div style={{minWidth:0}}>
+      <div className="ol-cod" style={{minWidth:0}}>
         <p style={{margin:0,fontSize:14,fontWeight:800,color:"#fff",fontFamily:"'JetBrains Mono','SF Mono',monospace",letterSpacing:"0.04em"}}>{op.operation_code}</p>
         <p style={{margin:"4px 0 0",fontSize:11,color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{op.origin==="USA"?"🇺🇸":"🇨🇳"} {op.channel?t("channel."+op.channel).replace(" Comercial","").replace(" Carga LCL/FCL",""):"—"}{isGI?" · GI":""}</p>
         {muestraCourier(op,client)&&<CourierGuia op={op} title={t("op.courierTrack").replace("{carrier}",courierNombre(op.international_carrier))} onClick={e=>{e.stopPropagation();onSelect(op,"seg");}}/>}
@@ -3122,6 +3122,7 @@ function DashShell({children,page,setPage,role,client,user,onLogout,token}){
         .op-pk-head{display:none!important}
         .ol-head{display:none!important}
         .ol-row{grid-template-columns:1fr 1fr!important}
+        .ol-cod{grid-column:1/-1}
         .ol-desc{grid-column:1/-1}
         .ol-stage{grid-column:1/-1;text-align:left!important}
         .ol-stage>div{justify-content:flex-start!important}
