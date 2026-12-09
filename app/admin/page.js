@@ -6684,6 +6684,21 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
     setGuardando(false);
     onReload?.();
   };
+  // Vía Cargo cargado a mano (09/12/2026): los datos de quien recibe solo los podía completar el cliente en su
+  // link; si la forma de entrega se cambiaba desde acá no había dónde ponerlos. Mismos campos que el link.
+  // Mientras no haya nada cargado se proponen los datos de la ficha del cliente (no se guardan hasta tocar Guardar).
+  const vcDe=(conFicha)=>{const d=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};const c=(conFicha&&![d.nombre,d.apellido,d.dni,d.sucursal,d.direccion].some(x=>String(x||"").trim())&&opClient)||{};
+    const t=(x)=>String(x??"");
+    return {modo:op.carrier_mode==="domicilio"?"domicilio":"sucursal",nombre:t(d.nombre||c.first_name),apellido:t(d.apellido||c.last_name),dni:t(d.dni||c.dni),telefono:t(d.telefono||c.whatsapp),email:t(d.email||c.email),sucursal:t(d.sucursal),direccion:t(d.direccion),piso:t(d.piso),cp:t(d.cp||c.postal_code),localidad:t(d.localidad||c.city)};};
+  const [vc,setVc]=useState(()=>vcDe(true));
+  useEffect(()=>{setVc(vcDe(true));},[op.id,op.carrier_mode,JSON.stringify(op.delivery_contact||null),opClient?.id]);// eslint-disable-line
+  const vcCambio=JSON.stringify(vc)!==JSON.stringify(vcDe(false))||(!op.carrier_mode&&op.delivery_choice==="carrier");
+  const guardarVc=async()=>{
+    const lim=(x)=>String(x||"").trim();
+    const base=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};
+    await guardar({carrier_mode:vc.modo,delivery_contact:{...base,nombre:lim(vc.nombre),apellido:lim(vc.apellido),dni:lim(vc.dni),telefono:lim(vc.telefono),email:lim(vc.email),cp:lim(vc.cp),localidad:lim(vc.localidad),...(vc.modo==="sucursal"?{sucursal:lim(vc.sucursal)}:{direccion:lim(vc.direccion),piso:lim(vc.piso)})}});
+    toast("Datos de Vía Cargo guardados","success");
+  };
 
   // ── Aviso al cliente (mismo envío que el panel de Entregas)
   const avisadaAt=op.delivery_ready_at||op.sent_notifications?.wa_retiro||op.sent_notifications?.email_retiro||null;
@@ -6868,11 +6883,25 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
             {accion("Aplicar",aplicarCostoEnvio,false,costoEnvio==="")}
           </div>
         </div>}
-        {op.delivery_choice==="carrier"&&<div style={{marginTop:12}}>
-          <p style={{fontSize:13,color:"#fff",margin:0,fontWeight:600}}>📮 {op.carrier_mode==="domicilio"?"A domicilio":"Retira en sucursal"}{op.carrier_mode!=="domicilio"&&dc.sucursal?` · ${dc.sucursal}`:""}</p>
-          <p style={sub}>{[dc.nombre&&`${dc.nombre} ${dc.apellido||""}`.trim(),dc.dni&&`DNI ${dc.dni}`,dc.telefono,dc.cp&&`CP ${dc.cp}`,dc.localidad].filter(Boolean).join(" · ")||"Sin datos de contacto: los completa el cliente en el link"}</p>
-          {op.carrier_mode==="domicilio"&&dc.direccion&&<p style={sub}>{dc.direccion}{dc.piso?`, ${dc.piso}`:""}</p>}
-        </div>}
+        {op.delivery_choice==="carrier"&&(()=>{
+          const campo=(k,l,ancho,extra={})=><label key={k} style={{display:"block",gridColumn:ancho?"1 / -1":"auto",minWidth:0}}>
+            <span style={{display:"block",fontSize:10,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:"rgba(255,255,255,0.4)",marginBottom:4}}>{l}</span>
+            <input value={vc[k]} onChange={e=>setVc(p=>({...p,[k]:e.target.value}))} {...extra} style={{width:"100%",boxSizing:"border-box",height:celu?42:36,padding:"0 10px",fontSize:celu?16:13,fontWeight:600,border:"1px solid rgba(255,255,255,0.12)",borderRadius:8,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
+          </label>;
+          return <div style={{marginTop:12}} data-enter-scope="1">
+            <div style={{display:"flex",gap:6,marginBottom:10}}>
+              {[["sucursal","En sucursal"],["domicilio","A domicilio"]].map(([k,l])=><button key={k} type="button" disabled={guardando} onClick={()=>setVc(p=>({...p,modo:k}))} style={seg(vc.modo===k)}>{l}</button>)}
+            </div>
+            <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+              {campo("nombre","Nombre")}{campo("apellido","Apellido")}
+              {campo("dni","DNI",false,{inputMode:"numeric"})}{campo("telefono","Teléfono",false,{inputMode:"tel"})}
+              {campo("email","Email",true,{inputMode:"email"})}
+              {vc.modo==="sucursal"?campo("sucursal","Sucursal",true):<>{campo("direccion","Dirección",true)}{campo("piso","Piso / depto",true)}</>}
+              {campo("cp","Código postal",false,{inputMode:"numeric"})}{campo("localidad","Localidad")}
+            </div>
+            <div style={{marginTop:10,display:"flex"}}>{accion("Guardar datos de Vía Cargo",guardarVc,vcCambio,!vcCambio)}</div>
+          </div>;
+        })()}
         {necesitaDia&&<div style={{marginTop:14}}>
           <p style={rotulo}>Día y franja</p>
           <DatePicker value={op.delivery_day||""} onChange={v=>guardar({delivery_day:v||null})} placeholder="Elegir día"/>
