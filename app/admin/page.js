@@ -1982,7 +1982,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       <div className="ac-op-acciones" style={{display:"flex",gap:6,flexWrap:"wrap"}}>
         {!op.channel?.includes("negro")&&items.length>0&&!llevaLegajo(op)&&<button type="button" className="ac-op-acc" onClick={()=>{window.__facturarOp=op.operation_code;window.dispatchEvent(new CustomEvent("ac_go_facturas"));}} title="Emite la Factura C real en ARCA (CAE), precargada con el cliente y los conceptos del presupuesto">🧾 Facturar</button>}
         {op.lost_in_customs_at
-          ?<button type="button" className="ac-op-acc" onClick={unmarkLostInCustoms} title="Quitar la marca de perdida en aduana">↩ Deshacer pérdida en aduana</button>
+          ?<button type="button" className="ac-op-acc" onClick={unmarkLostInCustoms} title="Quitar la marca de pérdida">{esExtravio(op)?"↩ Deshacer extravío":"↩ Deshacer pérdida en aduana"}</button>
           :<button type="button" className="ac-op-acc ac-op-acc-r" onClick={()=>setCustomsLossModal({reason:""})} title="La carga fue retenida y se abandona: el cliente no abona, la op se cierra como pérdida operativa">🚨 Perdida en aduana</button>}
         <button type="button" className="ac-op-acc ac-op-acc-r" onClick={deleteOp} title="Eliminar operación">🗑 Eliminar</button>
       </div>
@@ -2004,7 +2004,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     {/* Banner: op marcada como perdida en aduana */}
     {op.lost_in_customs_at&&<div style={{marginBottom:16,padding:"14px 18px",background:"linear-gradient(135deg,rgba(239,68,68,0.18),rgba(239,68,68,0.06))",border:"1.5px solid rgba(239,68,68,0.45)",borderRadius:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
       <div style={{flex:1,minWidth:220}}>
-        <p style={{fontSize:13,fontWeight:800,color:"#fca5a5",margin:0,letterSpacing:"0.05em",textTransform:"uppercase"}}>🚨 Perdida en Aduana</p>
+        <p style={{fontSize:13,fontWeight:800,color:"#fca5a5",margin:0,letterSpacing:"0.05em",textTransform:"uppercase"}}>{esExtravio(op)?"📦 Extraviada por el courier":"🚨 Perdida en Aduana"}</p>
         <p style={{fontSize:12,color:"rgba(255,255,255,0.75)",margin:"4px 0 0"}}>Motivo: <strong style={{color:"#fff"}}>{op.lost_in_customs_reason||"—"}</strong> · Marcada el {formatDate(op.lost_in_customs_at)}</p>
         <p style={{fontSize:11,color:"rgba(255,255,255,0.45)",margin:"3px 0 0",fontStyle:"italic"}}>El cliente no abona — esta op se trata como pérdida operativa, no aparece en cobros pendientes.</p>
       </div>
@@ -15302,6 +15302,9 @@ function OperationalAnalytics({token}){
 // comisión y al TC dolarizado). En payment_management se sincronizan client_paid,
 // client_paid_amount_usd y cost_comision_giro, que leen Finanzas, el libro diario y la CC del cliente.
 const AGP_FIN_PCT=2.5;
+// Perdida que no es de aduana (09/12/2026): el courier extravió la carga. Misma marca (lost_in_customs_at);
+// se distingue por el motivo, que empieza con "Extrav".
+const esExtravio=(o)=>!!o?.lost_in_customs_at&&/^extrav/i.test(o.lost_in_customs_reason||"");
 // Lo que cobra SolFin por cable (2,25% hasta el 29/10/2026; 2,5% hasta el 03/11; 3% desde el 04/11; 3,25% desde el
 // 11/11/2026). Desde el 11/11/2026 lo cambia Bautista desde la pantalla (calc_config: solfin_cable_pct y
 // solfin_cable_fijo_usd); esto es solo el valor de arranque. Cada gestión guarda el % con el que se anotó
@@ -15814,7 +15817,7 @@ function AgpDetalle({p,cobros,fifo,token,tcRef,onChanged,onEditar,onBorrada}){
         <p style={txt}>Pagó <strong style={{color:"#fff"}}>{agpUsd(pagado)}</strong> de {agpUsd(p.client_amount_usd)}{saldo>0.05?<> · <strong style={{color:"#fbbf24"}}>falta {agpUsd(saldo)}</strong></>:saldo<-0.05?<> · <strong style={{color:"#60a5fa"}}>de más {agpUsd(-saldo)}</strong></>:null}</p>
         {cobros.map(c=><div key={c.id} style={{display:"flex",alignItems:"center",gap:8,padding:"7px 10px",borderRadius:9,background:"rgba(0,0,0,0.2)",marginBottom:6,fontSize:12.5}}>
           <span style={{color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{formatDateShort(c.date)}</span>
-          <span style={{flex:1,minWidth:0,fontWeight:800,color:"#fff",fontVariantNumeric:"tabular-nums",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.currency==="ARS"?agpArs(c.amount):agpUsd(c.amount)}<span style={{fontWeight:600,color:"rgba(255,255,255,0.4)"}}> · {c.method==="transferencia"?"a SolFin":c.method==="cripto"?"cripto":c.currency==="ARS"?"sin SolFin":"efectivo"}{c.currency==="ARS"&&c.exchange_rate?` @ ${agpTc(c.exchange_rate)}`:""}{agpAparte(c)&&Math.abs(Number(c.dolar_rate)-Number(c.exchange_rate))>0.005?` → ${agpTc(c.dolar_rate)}`:""}</span></span>
+          <span style={{flex:1,minWidth:0,fontWeight:800,color:"#fff",fontVariantNumeric:"tabular-nums",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.currency==="ARS"?agpArs(c.amount):agpUsd(c.amount)}<span style={{fontWeight:600,color:"rgba(255,255,255,0.4)"}}> · {c.method==="transferencia"?"a SolFin":c.method==="compensacion"?"compensación":c.method==="cripto"?"cripto":c.currency==="ARS"?"sin SolFin":"efectivo"}{c.currency==="ARS"&&c.exchange_rate?` @ ${agpTc(c.exchange_rate)}`:""}{agpAparte(c)&&Math.abs(Number(c.dolar_rate)-Number(c.exchange_rate))>0.005?` → ${agpTc(c.dolar_rate)}`:""}</span></span>
           {c.receipt_url&&<a href={c.receipt_url} target="_blank" rel="noreferrer" style={{color:"#60a5fa",fontWeight:700,textDecoration:"none"}}>Ver</a>}
           <button type="button" onClick={()=>borrarPago(c)} disabled={ocupado} aria-label="Borrar pago" style={{border:"none",background:"transparent",color:"rgba(255,120,120,0.7)",fontSize:15,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
         </div>)}
@@ -20325,7 +20328,7 @@ function LclFclPanel({token,onSelectOp,onNew}){
   const enCurso=ops.filter(activa);
   const porPaso=(i)=>enCurso.filter(o=>pasoDe(o)===i);
   const alertas=(o)=>{const its=itemsDe(o.id);const sinNcm=its.filter(i=>!i.ncm_code).length;const l=[];
-    if(o.lost_in_customs_at)l.push(["Retenida en aduana","#f87171"]);
+    if(o.lost_in_customs_at)l.push([esExtravio(o)?"Extraviada por el courier":"Retenida en aduana","#f87171"]);
     if(its.length===0)l.push(["Sin productos","#f87171"]);else if(sinNcm>0)l.push([`${sinNcm} sin NCM`,"#fbbf24"]);
     if(pasoDe(o)===0&&!o.docs_confirmed_at)l.push(["Docs sin confirmar","#fbbf24"]);
     if(cbmDe(o)===0)l.push(["Sin medidas","#fbbf24"]);
