@@ -4050,7 +4050,10 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
                 await dq("cc_solfin_movements",{method:"POST",token,body:{date:newCobro.fecha,type:"ingreso",currency:"ARS",amount:nMonto,commission_pct:nCom||null,commission_amount:nCom>0?comArsPreview:null,net_amount:nMonto-comArsPreview,provisional_rate:nTc,description:`Cobro ${op.operation_code}${opClient?.client_code?` · ${opClient.client_code}`:""}`,image_url:newCobro.receipt_url||null,operation_id:op.id,client_payment_id:inserted.id,auto_generated:true}});
               }catch(e){console.error("cc solfin mov",e);alertDialog("⚠ El cobro se guardó, pero no se pudo crear el movimiento en la CC de la financiera: "+e.message);}
             }
-            const newTotal=prevTotal+cobroUsdPreview;
+            // El acumulado se lee de la base, no de la pantalla (09/12/2026): si entró otro cobro mientras
+            // estaba abierta (Argy, el reparto), la suma de pantalla lo dejaba afuera y pisaba el total.
+            const enBase=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=amount_usd`});
+            const newTotal=Array.isArray(enBase)&&enBase.length?enBase.reduce((a,x)=>a+Number(x.amount_usd||0),0):prevTotal+cobroUsdPreview;
             // Ojo: NO escribir total_anticipos acá. Ese campo son los anticipos de gestión de pagos, y el
             // saldo resta anticipos Y cobrado por separado — guardar el mismo monto en los dos lo
             // descontaba dos veces y la op figuraba saldada cuando todavía debía.
@@ -4075,7 +4078,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         const borrarCobro=async(pmt)=>{
           if(!await confirmDialog("¿Eliminar este cobro? Si generó movimiento en la CC de la financiera, también se elimina."))return;
           await dq("operation_client_payments",{method:"DELETE",token,filters:`?id=eq.${pmt.id}`});
-          const newTot=clientPayments.filter(x=>x.id!==pmt.id).reduce((s,x)=>s+Number(x.amount_usd||0),0);
+          const quedan=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=amount_usd`});
+          const newTot=Array.isArray(quedan)?quedan.reduce((s,x)=>s+Number(x.amount_usd||0),0):clientPayments.filter(x=>x.id!==pmt.id).reduce((s,x)=>s+Number(x.amount_usd||0),0);
           const upd={collected_amount:newTot};
           if(newTot<budgetEffective-0.01)upd.is_collected=false;
           await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body:upd});
@@ -5414,7 +5418,16 @@ async function entregarYCerrar(op,token,{yaEntregada}={}){
 }
 // `previo` (27/11/2026): en una visita con varias operaciones pagadas con un solo pago, el medio de pago y
 // el comprobante del cobro anterior vienen cargados; solo cambia el importe de cada operación.
-function CobroEntregaModal({op,saldo,cobradoPrevio,token,sinMontos,soloCobro,previo,onClose,onSaved}){
+function CobroEntregaModal({op,saldo:saldoLista,cobradoPrevio:cobradoLista,token,sinMontos,soloCobro,previo,onClose,onSaved}){
+  // Lo ya cobrado se vuelve a leer de la base al guardar (09/12/2026): Argy acreditó una transferencia
+  // diez segundos antes de que se guardara el efectivo desde acá; esta pantalla seguía con "nada cobrado",
+  // pisó el acumulado con su solo importe y la operación quedó con saldo estando paga.
+  const [cobradoReal,setCobradoReal]=useState(null);
+  const cobradoPrevio=cobradoReal??cobradoLista;
+  // El saldo que llega ya descontaba lo cobrado según la lista (o el registro viejo si no había renglones).
+  const baseLista=cobradoLista>0?cobradoLista:usdCollected(op);
+  const saldoCon=(ya)=>Math.max(0,Math.round((saldoLista+baseLista-ya)*100)/100);
+  const saldo=cobradoReal==null?saldoLista:saldoCon(cobradoReal);
   const celu=useEsCelu();
   const hoy=hoyAR();
   const metodoIni=(Array.isArray(op.payment_split)&&op.payment_split[0]?.method)||op.payment_method_chosen||"efectivo";
@@ -5491,6 +5504,12 @@ function CobroEntregaModal({op,saldo,cobradoPrevio,token,sinMontos,soloCobro,pre
     setGuardando(true);
     try{
       if(!soloEntregar){
+        // Entró otro cobro mientras esto estaba abierto: no se guarda nada, se muestra el saldo nuevo
+        // y se vuelve a tocar Guardar con el monto revisado.
+        const enBase=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=amount_usd`});
+        if(Array.isArray(enBase)){const ya=Math.round(enBase.reduce((a,x)=>a+Number(x.amount_usd||0),0)*100)/100;
+          if(Math.abs(ya-cobradoPrevio)>0.01){const f=(v)=>v.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+            setCobradoReal(ya);setErr(`Mientras tenías esto abierto entró otro cobro: ya hay USD ${f(ya)} cobrados y el saldo es USD ${f(saldoCon(ya))}. Revisá el monto y guardá de nuevo.`);setGuardando(false);return;}}
         // Igual que registrarCobro del editor: primero preservar un cobro legacy si existiera.
         let prevTotal=cobradoPrevio;
         const legacyRaw=Number(op.collected_amount||0);
