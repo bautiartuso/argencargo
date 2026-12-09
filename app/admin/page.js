@@ -6686,10 +6686,11 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
   };
   // Vía Cargo cargado a mano (09/12/2026): los datos de quien recibe solo los podía completar el cliente en su
   // link; si la forma de entrega se cambiaba desde acá no había dónde ponerlos. Mismos campos que el link.
-  // Mientras no haya nada cargado se proponen los datos de la ficha del cliente (no se guardan hasta tocar Guardar).
-  const vcDe=(conFicha)=>{const d=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};const c=(conFicha&&![d.nombre,d.apellido,d.dni,d.sucursal,d.direccion].some(x=>String(x||"").trim())&&opClient)||{};
-    const t=(x)=>String(x??"");
-    return {modo:op.carrier_mode==="domicilio"?"domicilio":"sucursal",nombre:t(d.nombre||c.first_name),apellido:t(d.apellido||c.last_name),dni:t(d.dni||c.dni),telefono:t(d.telefono||c.whatsapp),email:t(d.email||c.email),sucursal:t(d.sucursal),direccion:t(d.direccion),piso:t(d.piso),cp:t(d.cp||c.postal_code),localidad:t(d.localidad||c.city)};};
+  // Cada casilla vacía propone el dato de la ficha del cliente (lo mismo que ya usa la etiqueta cuando falta);
+  // no se guarda hasta tocar Guardar.
+  const vcDe=(conFicha)=>{const d=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};const c=(conFicha&&opClient)||{};
+    const t=(x)=>String(x??"").trim();const sinNombre=!t(d.nombre)&&!t(d.apellido);
+    return {modo:op.carrier_mode==="domicilio"?"domicilio":"sucursal",nombre:sinNombre?t(c.first_name):t(d.nombre),apellido:sinNombre?t(c.last_name):t(d.apellido),dni:t(d.dni)||t(c.dni),telefono:t(d.telefono)||t(c.whatsapp),email:t(d.email)||t(c.email),sucursal:t(d.sucursal),direccion:t(d.direccion),piso:t(d.piso),cp:t(d.cp)||t(c.postal_code),localidad:t(d.localidad)||(t(d.cp)&&t(d.cp)!==t(c.postal_code)?"":t(c.city))};};
   const [vc,setVc]=useState(()=>vcDe(true));
   useEffect(()=>{setVc(vcDe(true));},[op.id,op.carrier_mode,JSON.stringify(op.delivery_contact||null),opClient?.id]);// eslint-disable-line
   const vcCambio=JSON.stringify(vc)!==JSON.stringify(vcDe(false))||(!op.carrier_mode&&op.delivery_choice==="carrier");
