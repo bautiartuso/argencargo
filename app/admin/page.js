@@ -13606,7 +13606,7 @@ function AgentsPanel({token}){
       const enVuelos=tab==="flights"&&!selFlight;
       let izq=null,der=null;
       if(enVuelos){
-        const act=flights.filter(f=>f.status!=="recibido"),rec=flights.length-act.length;
+        const act=flights.filter(f=>f.status!=="recibido"&&!f.extraviado_at),rec=flights.length-act.length;
         // Solo vuelos con tracking del courier (14/10/2026): los que se están preparando o están
         // listos para despachar todavía no están "en el aire".
         // Tampoco los que el courier ya entregó y esperan "marcar recibido" (02/12/2026): esa plata ya figura
@@ -13639,7 +13639,7 @@ function AgentsPanel({token}){
         <div className="ag-izq"/>
         <div className="ag-centro">
       <div style={{display:"inline-flex",gap:4,padding:5,borderRadius:16,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.09)",flexWrap:"wrap",justifyContent:"center"}}>
-        {[{k:"deposito",l:"Depósito",n:bultosEnDeposito},{k:"flights",l:"Vuelos",n:flights.filter(f=>f.status!=="recibido").length},{k:"tickets",l:"Tickets",n:ticketsN},{k:"signups",l:"Agentes",n:signups.filter(s=>s.status==="pending").length},{k:"orphans",l:"Huérfanos",n:unassigned.length},{k:"reclamos",l:"Reclamos",n:reclamosN},{k:"reenvios",l:"Reenvíos",n:reenvios.filter(r=>r.status==="pendiente"||r.status==="no_se_puede").length}].map(tb=>{const active=tab===tb.k;return <button key={tb.k} onClick={()=>{setTab(tb.k);setSelFlight(null);}} style={{padding:"9px 18px",fontSize:13,fontWeight:800,border:"none",borderRadius:12,background:active?GOLD_GRADIENT:"transparent",color:active?"#0A1628":"rgba(255,255,255,0.7)",cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,transition:"all 150ms",boxShadow:active?"0 6px 18px rgba(184,149,106,0.28)":"none"}} onMouseEnter={e=>{if(!active)e.currentTarget.style.background="rgba(255,255,255,0.06)";}} onMouseLeave={e=>{if(!active)e.currentTarget.style.background="transparent";}}>{tb.l}{tb.n>0&&<span style={{fontSize:11,fontWeight:800,padding:"1px 8px",borderRadius:999,background:active?"rgba(10,22,40,0.16)":"rgba(255,255,255,0.08)",color:active?"#0A1628":"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums"}}>{tb.n}</span>}</button>;})}
+        {[{k:"deposito",l:"Depósito",n:bultosEnDeposito},{k:"flights",l:"Vuelos",n:flights.filter(f=>f.status!=="recibido"&&!f.extraviado_at).length},{k:"tickets",l:"Tickets",n:ticketsN},{k:"signups",l:"Agentes",n:signups.filter(s=>s.status==="pending").length},{k:"orphans",l:"Huérfanos",n:unassigned.length},{k:"reclamos",l:"Reclamos",n:reclamosN},{k:"reenvios",l:"Reenvíos",n:reenvios.filter(r=>r.status==="pendiente"||r.status==="no_se_puede").length}].map(tb=>{const active=tab===tb.k;return <button key={tb.k} onClick={()=>{setTab(tb.k);setSelFlight(null);}} style={{padding:"9px 18px",fontSize:13,fontWeight:800,border:"none",borderRadius:12,background:active?GOLD_GRADIENT:"transparent",color:active?"#0A1628":"rgba(255,255,255,0.7)",cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,transition:"all 150ms",boxShadow:active?"0 6px 18px rgba(184,149,106,0.28)":"none"}} onMouseEnter={e=>{if(!active)e.currentTarget.style.background="rgba(255,255,255,0.06)";}} onMouseLeave={e=>{if(!active)e.currentTarget.style.background="transparent";}}>{tb.l}{tb.n>0&&<span style={{fontSize:11,fontWeight:800,padding:"1px 8px",borderRadius:999,background:active?"rgba(10,22,40,0.16)":"rgba(255,255,255,0.08)",color:active?"#0A1628":"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums"}}>{tb.n}</span>}</button>;})}
       </div>
             </div>
         <div className="ag-der">{der}</div>
@@ -14131,13 +14131,16 @@ function AgentsPanel({token}){
     })()}
 
     {tab==="flights"&&!selFlight&&(()=>{
-      const activeFlights=flights.filter(f=>f.status!=="recibido");
+      // Extraviado por el courier (flights.extraviado_at, 09/12/2026): no llega nunca. Sale de "en
+      // operación" y queda en el historial, rotulado como extraviado.
+      const activeFlights=flights.filter(f=>f.status!=="recibido"&&!f.extraviado_at);
       // Recibidos: ordenados por la fecha en que se marcó recibido en Bs As (más reciente
       // primero), no por número de vuelo. Los viejos sin received_at van al final.
-      const receivedFlights=flights.filter(f=>f.status==="recibido").slice().sort((a,b)=>{
-        if(!a.received_at&&!b.received_at)return 0;
-        if(!a.received_at)return 1;if(!b.received_at)return -1;
-        return new Date(b.received_at)-new Date(a.received_at);
+      const finDe=(f)=>f.received_at||f.extraviado_at;
+      const receivedFlights=flights.filter(f=>f.status==="recibido"||f.extraviado_at).slice().sort((a,b)=>{
+        if(!finDe(a)&&!finDe(b))return 0;
+        if(!finDe(a))return 1;if(!finDe(b))return -1;
+        return new Date(finDe(b))-new Date(finDe(a));
       });
       // Búsqueda y filtro por courier (aplican a las dos solapas); el orden solo a Recibidos.
       // Búsqueda sin acentos ni mayúsculas (06/11/2026): "nunez" encuentra "NUÑEZ"; incluye destinatario y su CUIT.
@@ -14246,7 +14249,8 @@ function AgentsPanel({token}){
             // courier no haya informado la entrega (FL-0114, 08/10/2026: el sync deja de seguir la op
             // cuando sale de tránsito y el vuelo quedaba "en tránsito" para siempre).
             const opsLlegaron=ops.length>0&&ops.every(fo=>["entregada","operacion_cerrada","cancelada"].includes(fo.operations?.status));
-            const entregadoCourier=f.status!=="recibido"&&(!!f.carrier_delivered_at||opsLlegaron);
+            const extraviado=!!f.extraviado_at;
+            const entregadoCourier=!extraviado&&f.status!=="recibido"&&(!!f.carrier_delivered_at||opsLlegaron);
             // Liberado (14/10/2026, solo admin): el courier informó que la aduana liberó el envío
             // (FedEx evento CC "Liberación de envíos internacionales: importación"; DHL "Despacho
             // aduanero completado"). Va entre "En aduana" y "Recibido".
@@ -14255,7 +14259,7 @@ function AgentsPanel({token}){
             // para agente externo a FedEx"). Fila en rojo; a "recibido" lo pasa Bautista a mano.
             const retenido=f.status!=="recibido"&&!!f.retenido_at&&!f.liberado_rg_at;
             const stepIdx=retenido?3:f.status==="recibido"||entregadoCourier?5:liberado?4:enAduana?3:f.status==="despachado"?2:f.invoice_presented_at?1:0;
-            const stepInfo=retenido?{l:"🛑 Retenido por Aduana",c:"#ef4444"}:[{l:"Preparando",c:"#fbbf24"},{l:"⚡ Listo p/despachar",c:"#ec4899"},pendRecoleccion(f)?{l:"🚚 Sin retirar",c:"#fb923c"}:{l:"En tránsito",c:"#60a5fa"},{l:`En aduana (${nAduana}/${ops.length})`,c:"#f87171"},{l:"Liberado",c:"#2dd4bf"},entregadoCourier?{l:`Entregado ${(f.international_carrier||"courier").toUpperCase()} · marcar recibido`,c:"#22c55e"}:{l:"Recibido",c:"#22c55e"}][stepIdx];
+            const stepInfo=extraviado?{l:`📦 Extraviado por ${(f.international_carrier||"el courier").toUpperCase()}`,c:"#f87171"}:retenido?{l:"🛑 Retenido por Aduana",c:"#ef4444"}:[{l:"Preparando",c:"#fbbf24"},{l:"⚡ Listo p/despachar",c:"#ec4899"},pendRecoleccion(f)?{l:"🚚 Sin retirar",c:"#fb923c"}:{l:"En tránsito",c:"#60a5fa"},{l:`En aduana (${nAduana}/${ops.length})`,c:"#f87171"},{l:"Liberado",c:"#2dd4bf"},entregadoCourier?{l:`Entregado ${(f.international_carrier||"courier").toUpperCase()} · marcar recibido`,c:"#22c55e"}:{l:"Recibido",c:"#22c55e"}][stepIdx];
             // Pendientes accionables del vuelo (badges): derivados de datos ya cargados.
             const warns=[];
             if(f.status==="preparando"&&!f.invoice_presented_at)warns.push({t:"FACT",c:"#fbbf24",title:"Factura sin cerrar — el agente todavía no puede despachar"});
@@ -14277,7 +14281,7 @@ function AgentsPanel({token}){
               <div style={{display:"flex",gap:3,justifyContent:"center",marginBottom:4}}>{[0,1,2,3,4,5].map(i=><span key={i} style={{width:7,height:7,borderRadius:99,background:retenido?(i<=stepIdx?"#ef4444":"rgba(239,68,68,0.25)"):i<stepIdx?GOLD:i===stepIdx?stepInfo.c:"rgba(255,255,255,0.14)",boxShadow:i===stepIdx?`0 0 9px ${stepInfo.c}99`:"none",transition:"all 200ms"}}/>)}</div>
               <span style={{display:"block",margin:"0 auto",whiteSpace:"nowrap",lineHeight:1.3,fontSize:9,fontWeight:800,color:stepInfo.c,letterSpacing:"0.04em",textTransform:"uppercase"}}>{stepInfo.l==="⚡ Listo p/despachar"?"⚡ Listo":stepInfo.l}</span>
             </td>
-            <td style={{padding:"10px 2px",whiteSpace:"nowrap",width:1,textAlign:"center"}}>{warns.length===0?"":<span style={{display:"inline-flex",gap:3,flexDirection:"column"}}>{warns.map(wn=><span key={wn.t} title={wn.title} style={{fontSize:8.5,fontWeight:800,padding:"2px 6px",borderRadius:4,background:`${wn.c}1C`,color:wn.c,border:`1px solid ${wn.c}55`,letterSpacing:"0.05em",cursor:"help"}}>{wn.t}</span>)}</span>}</td>
+            <td style={{padding:"10px 2px",whiteSpace:"nowrap",width:1,textAlign:"center"}}>{warns.length===0||extraviado?"":<span style={{display:"inline-flex",gap:3,flexDirection:"column"}}>{warns.map(wn=><span key={wn.t} title={wn.title} style={{fontSize:8.5,fontWeight:800,padding:"2px 6px",borderRadius:4,background:`${wn.c}1C`,color:wn.c,border:`1px solid ${wn.c}55`,letterSpacing:"0.05em",cursor:"help"}}>{wn.t}</span>)}</span>}</td>
             <td style={{padding:"10px 8px",fontSize:11.5,color:"rgba(255,255,255,0.7)",fontFamily:"monospace",letterSpacing:"0.02em",textAlign:"center"}} title={clientCodes.join(" / ")}>{clientCodes.length>0?clientCodes.join(" / "):"—"}</td>
             <td title={[f.dest_name,f.dest_tax_id].filter(Boolean).join(" · ")} style={{padding:"10px 8px",fontSize:12,color:f.dest_name?"rgba(255,255,255,0.8)":"rgba(255,255,255,0.3)",textAlign:"center",maxWidth:170,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.dest_name||"—"}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",textAlign:"center",fontVariantNumeric:"tabular-nums"}}>{bultos||"—"}</td>
@@ -15146,7 +15150,7 @@ function DashboardKPIs({token}){
     const finalStates=["entregada","operacion_cerrada","cancelada"];
     const activeOps=o.filter(x=>!finalStates.includes(x.status));
     const transitOps=o.filter(x=>x.status==="en_transito");
-    const activeFlights=fl.filter(x=>x.status==="preparando"||x.status==="despachado");
+    const activeFlights=fl.filter(x=>(x.status==="preparando"||x.status==="despachado")&&!x.extraviado_at);
     const monthOps=o.filter(x=>x.created_at&&x.created_at.slice(0,7)===`${y}-${m}`);
     const ingresosMes=monthOps.reduce((s,x)=>s+Number(x.budget_total||0),0);
     const fiveDaysAgo=new Date(now-5*86400000).toISOString();

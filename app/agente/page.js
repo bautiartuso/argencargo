@@ -307,6 +307,7 @@ const I18N={
     flight_status_listo:"Listo para enviar",
     flight_status_despachado:"En tránsito",
     flight_status_recibido:"Recibido",
+    flight_status_extraviado:"Extraviado",
     no_flights:"Aún no tenés vuelos asignados",
     invoice:"Factura de exportación",
     no_invoice_yet:"El admin todavía no subió la factura",
@@ -726,6 +727,7 @@ const I18N={
     flight_status_listo:"可以发送",
     flight_status_despachado:"运输中",
     flight_status_recibido:"已接收",
+    flight_status_extraviado:"快递丢件",
     no_flights:"您还没有指定的航班",
     invoice:"出口发票",
     no_invoice_yet:"管理员尚未上传发票",
@@ -1374,10 +1376,11 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
     </SimpleShell>;
   }
 
-  const stColors={preparando:"#fbbf24",listo:"#22c55e",despachado:"#60a5fa",transito:"#60a5fa",aduana:"#a78bfa",recibido:"#22c55e"};
+  const stColors={preparando:"#fbbf24",listo:"#22c55e",despachado:"#60a5fa",transito:"#60a5fa",aduana:"#a78bfa",recibido:"#22c55e",extraviado:"#f87171"};
   // Fase del vuelo para el agente: preparando → listo (factura presentada) → en tránsito → en aduana (alguna
   // op arribó a Argentina) → recibido. Las 4 primeras son "vuelos activos"; recibido es histórico.
   const faseVuelo=(f)=>{
+    if(f.extraviado_at)return "extraviado"; // lo extravió el courier: va al historial, no está en tránsito
     if(f.status==="recibido")return "recibido";
     if(f.status==="preparando")return f.invoice_presented_at?"listo":"preparando";
     const enAduana=flightOps.some(fo=>fo.flight_id===f.id&&["arribo_argentina","en_aduana"].includes(String(fo.operations?.status||"")));
@@ -1413,8 +1416,9 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
     return false;
   });
   const depositTotalKg=depositPkgsAll.reduce((s,p)=>s+Number(p.gross_weight_kg||0),0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
-  const activeFlights=flights.filter(f=>f.status==="preparando"||f.status==="despachado");
-  const historyFlights=flights.filter(f=>f.status==="recibido").sort((a,b)=>String(b.received_at||b.created_at).localeCompare(String(a.received_at||a.created_at)));
+  const activeFlights=flights.filter(f=>(f.status==="preparando"||f.status==="despachado")&&!f.extraviado_at);
+  const finVuelo=(f)=>f.received_at||f.extraviado_at||f.created_at;
+  const historyFlights=flights.filter(f=>f.status==="recibido"||f.extraviado_at).sort((a,b)=>String(finVuelo(b)).localeCompare(String(finVuelo(a))));
 
   // Stats con filtro de período (week / month / year / all)
   const periodCutoff=()=>{const now=Date.now();const day=86400000;if(statsPeriod==="week")return new Date(now-7*day).toISOString();if(statsPeriod==="month")return new Date(now-30*day).toISOString();if(statsPeriod==="year")return new Date(now-365*day).toISOString();return null;};
@@ -1467,7 +1471,7 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
   ].map(([n,m])=>[n,{...m,tinta:"#ffffff",suave:"rgba(255,255,255,0.86)",linea:"rgba(255,255,255,0.12)"}]);
   const courierDe=(f)=>{const c=String(f.international_carrier||"").toLowerCase();return c.includes("dhl")?"DHL":c.includes("fedex")?"FedEx":c.includes("ups")?"UPS":"otros";};
   // Lo que le falta subir a un vuelo despachado (lista de textos).
-  const faltantesVuelo=(f)=>f.status!=="despachado"?[]:[!f.dispatch_photo_url&&t.dispatch_photo,!f.commercial_invoice_path&&t.flight_invoice,f.cost_battery&&!(f.battery_photo_urls||[]).length&&t.proof_battery,f.cost_brand&&!(f.brand_photo_urls||[]).length&&t.proof_brand].filter(Boolean);
+  const faltantesVuelo=(f)=>f.status!=="despachado"||f.extraviado_at?[]:[!f.dispatch_photo_url&&t.dispatch_photo,!f.commercial_invoice_path&&t.flight_invoice,f.cost_battery&&!(f.battery_photo_urls||[]).length&&t.proof_battery,f.cost_brand&&!(f.brand_photo_urls||[]).length&&t.proof_brand].filter(Boolean);
   const mostrarAyuda=(e,texto)=>{const r=e.currentTarget.getBoundingClientRect();setAyudaCol({texto,x:Math.min(Math.max(r.left+r.width/2-120,12),window.innerWidth-252),y:r.bottom+8});};
   const tablaVuelos=(fs,k)=>{
     const recib=k==="recibido";
@@ -1518,7 +1522,7 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
                 <td style={c}>{dDesp==null?"—":pastilla(demTxt(dDesp),colDem(dDesp))}</td>
                 <td style={c}>{pick?pastilla(`${demTxt(pick.dias)}${pick.hecho?"":" ⏳"}`,colDem(pick.dias)):"—"}</td>
                 <td style={c}>{dTot==null?"—":pastilla(demTxt(dTot),dTot<4?"#4ade80":dTot<=6?"#fbbf24":"#f87171")}</td>
-                <td style={c}>{recib?fechaDM(f.received_at):fechaDM(eta)}</td>
+                <td style={c}>{f.extraviado_at?pastilla(t.flight_status_extraviado,"#f87171"):recib?fechaDM(f.received_at):fechaDM(eta)}</td>
               </tr>;})}</tbody>
           </table>
         </div>
@@ -1527,10 +1531,10 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
   };
   const FlightCard=({f})=>{
     const fase=faseVuelo(f);const c=stColors[fase]||stColors[f.status];
-    const isReady=fase==="listo",isWaiting=fase==="preparando",live=fase!=="recibido";
+    const isReady=fase==="listo",isWaiting=fase==="preparando",live=fase!=="recibido"&&fase!=="extraviado";
     const despachado=f.status!=="preparando";
-    const faltaFoto=despachado&&f.status!=="recibido"&&!f.dispatch_photo_url;
-    const faltaFactura=despachado&&f.status!=="recibido"&&!f.commercial_invoice_path;
+    const faltaFoto=despachado&&f.status!=="recibido"&&!f.extraviado_at&&!f.dispatch_photo_url;
+    const faltaFactura=despachado&&f.status!=="recibido"&&!f.extraviado_at&&!f.commercial_invoice_path;
     const dem=despachado?demoraPickup(f):null;
     const eta=despachado?etaVuelo(f):null;
     const Pill=({children,color,title,solid})=><span title={title} style={{fontSize:11,fontWeight:700,padding:"4px 10px",borderRadius:999,color:solid?"#0A1628":color,background:solid?color:`color-mix(in srgb, ${color} 14%, transparent)`,border:`1px solid ${solid?"transparent":`color-mix(in srgb, ${color} 45%, transparent)`}`,whiteSpace:"nowrap",display:"inline-flex",alignItems:"center",gap:6}}>{children}</span>;
@@ -1764,11 +1768,11 @@ function Dashboard({session,onLogout,lang,setLang,t,theme,setTheme}){
       const FASES=[["listo",t.sec_ready],["transito",t.sec_transit],["aduana",t.sec_customs],["recibido",t.tab_history]];
       const todos=[...activeFlights,...historyFlights];
       const q=flightSearch.trim().toLowerCase();
-      const sinDocs=(f)=>f.status==="despachado"&&(!f.dispatch_photo_url||!f.commercial_invoice_path);
+      const sinDocs=(f)=>f.status==="despachado"&&!f.extraviado_at&&(!f.dispatch_photo_url||!f.commercial_invoice_path);
       const coincide=(f)=>{if(soloSinFotoVuelo&&!sinDocs(f))return false;if(!q)return true;if(String(f.flight_code||"").toLowerCase().includes(q))return true;if(String(f.international_tracking||"").toLowerCase().includes(q))return true;return flightOps.some(fo=>fo.flight_id===f.id&&String(fo.operations?.operation_code||"").toLowerCase().includes(q));};
       // Recibidos: los más recientes arriba (por fecha de recibido). El resto, como siempre.
       const porRecibido=(fs)=>[...fs].sort((x,y)=>String(y.received_at||"").localeCompare(String(x.received_at||""))||String(y.flight_code||"").localeCompare(String(x.flight_code||"")));
-      const de=(k)=>{const fs=todos.filter(f=>faseVuelo(f)===k&&coincide(f));return k==="recibido"?porRecibido(fs):ordenarVuelos(fs);};
+      const de=(k)=>{const fs=todos.filter(f=>(faseVuelo(f)===k||(k==="recibido"&&faseVuelo(f)==="extraviado"))&&coincide(f));return k==="recibido"?porRecibido(fs):ordenarVuelos(fs);};
       const visibles=FASES.filter(([k])=>fase==="todos"||fase===k);
       const nada=visibles.every(([k])=>de(k).length===0);
       const sinFoto=activeFlights.filter(sinDocs);

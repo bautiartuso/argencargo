@@ -285,7 +285,7 @@ function CourierModal({ token, onClose, onSaved }) {
     setVueloId(null); setVuelos(null); setBusca(""); setLiberadas(new Set());
     if (!nombre) return;
     let vivo = true;
-    dq("flights", { token, filters: `?status=eq.despachado&international_carrier=eq.${nombre}&select=id,flight_code,status,dispatched_at,international_carrier,international_tracking,carrier_pickup_at,carrier_delivered_at,retenido_at,liberado_rg_at,cost_impuestos_ars,cost_impuestos_usd,impuestos_prorated_at,flight_operations(id,operation_id,operations(id,operation_code,status,budget_taxes,ri_argencargo_collects_taxes,clients(client_code,first_name,last_name,tax_condition)))&order=dispatched_at.desc.nullslast&limit=250` })
+    dq("flights", { token, filters: `?status=eq.despachado&extraviado_at=is.null&international_carrier=eq.${nombre}&select=id,flight_code,status,dispatched_at,international_carrier,international_tracking,carrier_pickup_at,carrier_delivered_at,retenido_at,liberado_rg_at,cost_impuestos_ars,cost_impuestos_usd,impuestos_prorated_at,flight_operations(id,operation_id,operations(id,operation_code,status,budget_taxes,ri_argencargo_collects_taxes,clients(client_code,first_name,last_name,tax_condition)))&order=dispatched_at.desc.nullslast&limit=250` })
       .then((r) => {
         if (!vivo) return;
         const lista = Array.isArray(r) ? r : [];
