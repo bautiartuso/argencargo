@@ -23,7 +23,7 @@ export async function POST(req) {
   let body = {}; try { body = await req.json(); } catch {}
   const itemId = String(body.item_id || "");
   if (!UUID.test(itemId)) return Response.json({ error: "item_invalido" }, { status: 400 });
-  const pkgIds = (Array.isArray(body.package_ids) ? body.package_ids : []).map(String).filter((x) => UUID.test(x));
+  const pkgIds = [...new Set((Array.isArray(body.package_ids) ? body.package_ids : []).map(String).filter((x) => UUID.test(x)))];
 
   const user = await fetch(`${SB_URL}/auth/v1/user`, { headers: { apikey: SB_ANON, Authorization: `Bearer ${tok}` } }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (!user?.id) return Response.json({ error: "no_auth" }, { status: 401 });
@@ -41,11 +41,17 @@ export async function POST(req) {
   const it = await svc(`/rest/v1/operation_items?id=eq.${itemId}&select=id,operation_id,operations!inner(client_id)&operations.client_id=eq.${clientId}&limit=1`);
   const item = Array.isArray(it.data) ? it.data[0] : null;
   if (!item) return Response.json({ error: "item_no_encontrado" }, { status: 404 });
+  // Solo cuentan los bultos que hoy son de esa op. Los que el producto traía de antes y ya no existen
+  // (reempaque, bulto borrado o movido a otra op) se descartan: antes un solo bulto viejo hacía
+  // rechazar todo el guardado y no se podía volver a asignar nada (09/12/2026).
+  let validos = [];
   if (pkgIds.length) {
     const pk = await svc(`/rest/v1/operation_packages?id=in.(${pkgIds.join(",")})&operation_id=eq.${item.operation_id}&select=id`);
-    if (!Array.isArray(pk.data) || pk.data.length !== pkgIds.length) return Response.json({ error: "bultos_invalidos" }, { status: 409 });
+    if (!pk.ok || !Array.isArray(pk.data)) return Response.json({ error: "no_se_pudo_validar" }, { status: 500 });
+    const vivos = new Set(pk.data.map((x) => x.id));
+    validos = pkgIds.filter((x) => vivos.has(x));
   }
-  const up = await svc(`/rest/v1/operation_items?id=eq.${itemId}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ package_ids: pkgIds.length ? pkgIds : null }) });
+  const up = await svc(`/rest/v1/operation_items?id=eq.${itemId}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ package_ids: validos.length ? validos : null }) });
   if (!up.ok) return Response.json({ error: "no_se_guardo", detail: up.data }, { status: 500 });
-  return Response.json({ ok: true, package_ids: pkgIds });
+  return Response.json({ ok: true, package_ids: validos });
 }

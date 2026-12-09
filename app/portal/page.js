@@ -1263,10 +1263,10 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
       const tabs=[["resumen",t("op.tabResumen")],["merc",t("imports.product")],["bultos",`${t("op.tabBultos")}${pkgs.length?` · ${pkgs.length}`:""}`],["seg",t("op.tabSeg")],...(!isGI&&items.length>0?[["costos",t("op.costPerProduct")]]:[]),...(verLegajo?[["legajo",t("leg.tab")]]:[])];
       // Asignar mercadería a bultos se puede en cualquier etapa: no cambia valores, solo el reparto del costo.
       const canAsig=!isGI&&op.channel==="aereo_blanco"&&items.length>1&&pkgs.length>0;
-      const toggleAsig=async(it,pkId)=>{const cur=Array.isArray(it.package_ids)?it.package_ids:[];const next=cur.includes(pkId)?cur.filter(x=>x!==pkId):[...cur,pkId];
+      const toggleAsig=async(it,pkId)=>{const orig=Array.isArray(it.package_ids)?it.package_ids:[];const vivos=new Set(pkgs.map(p=>p.id));const cur=orig.filter(x=>vivos.has(x));const next=cur.includes(pkId)?cur.filter(x=>x!==pkId):[...cur,pkId];
         setItems(p=>p.map(x=>x.id===it.id?{...x,package_ids:next.length?next:null}:x));
         try{const r=await fetch("/api/portal/asignar-bulto",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({item_id:it.id,package_ids:next,client_id:client?.id})});if(!r.ok)throw new Error("x");}
-        catch(e){toast(t("op.assignError"),"error");setItems(p=>p.map(x=>x.id===it.id?{...x,package_ids:cur.length?cur:null}:x));}};
+        catch(e){toast(t("op.assignError"),"error");setItems(p=>p.map(x=>x.id===it.id?{...x,package_ids:orig.length?orig:null}:x));}};
       return <>
       <div style={{display:"flex",justifyContent:"center",marginBottom:14}}><div style={{display:"flex",gap:6,padding:5,borderRadius:13,background:"rgba(0,0,0,0.32)",border:"1px solid rgba(255,255,255,0.1)",flexWrap:"wrap",justifyContent:"center"}}>
         {tabs.map(([k,l])=><button key={k} onClick={()=>setTabDet(k)} style={{padding:"10px 18px",fontSize:12,fontWeight:900,letterSpacing:"0.09em",textTransform:"uppercase",borderRadius:10,cursor:"pointer",border:"none",background:tabCur===k?"rgba(255,255,255,0.1)":"transparent",color:tabCur===k?"#fff":"rgba(255,255,255,0.5)",boxShadow:tabCur===k?"inset 0 0 0 1px rgba(255,255,255,0.14)":"none"}}>{l}</button>)}
