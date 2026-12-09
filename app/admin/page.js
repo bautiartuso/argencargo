@@ -15613,7 +15613,8 @@ function AgpForm({p,token,allClients,tcRef,cable=AGP_CABLE_DEF,onClose,onSaved})
   const m=parseMontoAr(monto),t=parseMontoAr(tc);
   const transf=forma==="transf";
   // Una gestión ya anotada conserva el % con el que se anotó; las nuevas toman el vigente.
-  const cab=p&&p.cable_pct!=null?{pct:Number(p.cable_pct),fijo:cable.fijo}:cable;
+  // (09/12/2026) También su gasto fijo: se puede corregir desde la CC de la financiera, cable por cable.
+  const cab=p&&p.cable_pct!=null?{pct:Number(p.cable_pct),fijo:p.cable_fijo_usd!=null&&Number(p.giro_amount_usd)<10000?Number(p.cable_fijo_usd):cable.fijo}:cable;
   const costoSolfin=viejaSinCc?Number(p.cost_comision_giro||0):agpCostoCable(m,cab);
   const sale=agpR2(m+costoSolfin);
   // Lo que paga el cliente: el giro + 2,25% + USD 100; por transferencia, 2,5% más y en pesos.

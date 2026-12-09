@@ -224,7 +224,9 @@ function Dashboard({ token, onLogout, embebido }) {
       </main>
 
       {showAdd && <MovementModal type={showAdd} token={token} editing={null} onClose={() => setShowAdd(null)} onSaved={() => { setShowAdd(null); load(); }} />}
-      {editing && <MovementModal type={editing.type} token={token} editing={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      {editing && (esCable(editing)
+        ? <CableEditModal token={token} editing={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
+        : <MovementModal type={editing.type} token={token} editing={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />)}
       {showShare && <ShareModal token={token} onClose={() => setShowShare(false)} />}
       {showCourier && <CourierModal token={token} onClose={() => setShowCourier(false)} onSaved={() => { setShowCourier(false); load(); }} />}
       {showCable && <CableChinaModal token={token} onClose={() => setShowCable(false)} onSaved={() => { setShowCable(false); load(); }} />}
@@ -463,6 +465,7 @@ function CableChinaModal({ token, onClose, onSaved }) {
       await dq("cc_solfin_movements", { method: "POST", token, body: {
         date, type: "egreso", currency: "USD", amount: total, net_amount: total,
         description: `Cable China${nota.trim() ? ` · ${nota.trim()}` : ""}`,
+        cable_monto_usd: m, cable_pct: p, cable_fijo_usd: f,
       }});
       toast.success(`Cable China registrado: ${fmtMoney(total, "USD")}`);
       onSaved();
@@ -498,6 +501,100 @@ function CableChinaModal({ token, onClose, onSaved }) {
       <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
         <button onClick={onClose} style={btnGhost}>Cancelar</button>
         <button onClick={save} disabled={saving} style={btnCable}>{saving ? "Guardando…" : "🌏 Registrar cable"}</button>
+      </div>
+    </Modal>
+  );
+}
+
+// Editar un cable (09/12/2026): además del total se corrige el monto girado, el % y el gasto fijo.
+// Las cuatro casillas van siempre de acuerdo: tocar monto, % o fijo recalcula el total; tocar el total
+// recalcula el %. Si el cable es de una gestión de pago, el desglose sale de la gestión y al guardar se
+// actualiza también ahí (cable_pct, cable_fijo_usd y el costo, que es lo que lee Finanzas). Lo que se
+// le cobra al cliente no se toca desde acá.
+const esCable = (m) => m?.type === "egreso" && m?.currency === "USD" && /cable\s*china/i.test(m?.description || "");
+const r2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+const numTxt = (v, dec = 2) => v == null || v === "" || !Number.isFinite(Number(v)) ? "" : String(Math.round(Number(v) * 10 ** dec) / 10 ** dec).replace(".", ",");
+function CableEditModal({ token, editing, onClose, onSaved }) {
+  const deGestion = !!editing.payment_management_id;
+  const [date, setDate] = useState(editing.date || todayStr());
+  const [monto, setMonto] = useState(numTxt(editing.cable_monto_usd));
+  const [pct, setPct] = useState(numTxt(editing.cable_pct, 4));
+  const [fijo, setFijo] = useState(numTxt(editing.cable_fijo_usd));
+  const [total, setTotal] = useState(numTxt(editing.amount));
+  const [description, setDescription] = useState(editing.description || "");
+  const [gestion, setGestion] = useState(null);
+  const [cargando, setCargando] = useState(deGestion);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!deGestion) return;
+    let vivo = true;
+    (async () => {
+      const r = await dq("payment_management", { token, filters: `?id=eq.${editing.payment_management_id}&select=id,agp_code,giro_amount_usd,cable_pct,cable_fijo_usd` });
+      const g = Array.isArray(r) ? r[0] : null;
+      if (!vivo) return;
+      if (g) {
+        const m = Number(g.giro_amount_usd || 0), tot = Number(editing.amount || 0);
+        const f = g.cable_fijo_usd != null ? Number(g.cable_fijo_usd) : 0;
+        // El % sale del total que hoy tiene la cuenta, para que las casillas cierren aunque el egreso se haya tocado a mano.
+        const p = m > 0 ? (tot - m - f) / m * 100 : Number(g.cable_pct || 0);
+        setGestion(g); setMonto(numTxt(m)); setFijo(numTxt(f)); setPct(numTxt(p, 4));
+      }
+      setCargando(false);
+    })();
+    return () => { vivo = false; };
+  }, []);
+  const m = parseMontoAr(monto), p = parseMontoAr(pct), f = parseMontoAr(fijo), tot = parseMontoAr(total);
+  const ok = (v) => v === "" || /^[\d.,]*$/.test(v);
+  const conDesglose = (nm, np, nf) => { if (nm > 0) setTotal(numTxt(r2(nm + nm * np / 100 + nf))); };
+  const onMonto = (e) => { const v = e.target.value; if (!ok(v)) return; setMonto(v); conDesglose(parseMontoAr(v), p, f); };
+  const onPct = (e) => { const v = e.target.value; if (!ok(v)) return; setPct(v); conDesglose(m, parseMontoAr(v), f); };
+  const onFijo = (e) => { const v = e.target.value; if (!ok(v)) return; setFijo(v); conDesglose(m, p, parseMontoAr(v)); };
+  const onTotal = (e) => { const v = e.target.value; if (!ok(v)) return; setTotal(v); const t = parseMontoAr(v); if (m > 0 && t > 0) setPct(numTxt((t - m - f) / m * 100, 4)); };
+  const save = async () => {
+    if (!(tot > 0)) { toast.error("Cargá el total"); return; }
+    if (m > 0 && tot < m + f - 0.005) { toast.error("El total no puede ser menor que el monto más el gasto fijo"); return; }
+    if (gestion && !(m > 0)) { toast.error("Cargá el monto girado"); return; }
+    setSaving(true);
+    try {
+      const pctFinal = m > 0 ? Math.round(Math.max(0, (tot - m - f) / m * 100) * 10000) / 10000 : null;
+      if (gestion) {
+        const costo = r2(tot - m);
+        const g = await dq("payment_management", { method: "PATCH", token, filters: `?id=eq.${gestion.id}`, body: { giro_amount_usd: m, cable_pct: pctFinal, cable_fijo_usd: f, costo_cable_usd: costo, cost_comision_giro: costo } });
+        if (!Array.isArray(g) || !g.length) throw new Error(g?.message || "No se pudo actualizar la gestión");
+      }
+      const body = { date, amount: tot, net_amount: tot, description: description.trim() || "Cable China" };
+      if (!gestion) Object.assign(body, { cable_monto_usd: m > 0 ? m : null, cable_pct: pctFinal, cable_fijo_usd: m > 0 ? f : null });
+      const r = await dq("cc_solfin_movements", { method: "PATCH", token, filters: `?id=eq.${editing.id}`, body });
+      if (!Array.isArray(r) || !r.length) throw new Error(r?.message || "No se pudo guardar el cable");
+      toast.success(gestion ? `Cable actualizado · ${gestion.agp_code || "gestión"} también` : "Cable actualizado");
+      onSaved();
+    } catch (e) { toast.error(e.message); setSaving(false); }
+  };
+  return (
+    <Modal title={`🌏 Editar cable${gestion?.agp_code ? ` · ${gestion.agp_code}` : ""}`} onClose={onClose}>
+      <div data-enter-scope style={{ opacity: cargando ? 0.5 : 1, pointerEvents: cargando ? "none" : "auto" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+          <Field label="Fecha"><DatePicker value={date} onChange={(v) => setDate(v || todayStr())} /></Field>
+          <Field label="Monto (USD)">
+            <input type="text" inputMode="decimal" value={monto} onChange={onMonto} placeholder="0,00" style={{ ...campoCable, fontWeight: 800 }} />
+          </Field>
+          <Field label="Comisión (%)">
+            <input type="text" inputMode="decimal" value={pct} onChange={onPct} placeholder="0" style={campoCable} />
+          </Field>
+          <Field label="Gasto fijo (USD)">
+            <input type="text" inputMode="decimal" value={fijo} onChange={onFijo} placeholder="0" style={campoCable} />
+          </Field>
+        </div>
+        <Field label="Total que sale de la cuenta (USD)">
+          <input type="text" inputMode="decimal" value={total} onChange={onTotal} placeholder="0,00" style={{ ...campoCable, height: 52, fontSize: 20, fontWeight: 900, color: T.red }} />
+        </Field>
+        <Field label="Descripción">
+          <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} style={campoCable} />
+        </Field>
+        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", marginTop: 16 }}>
+          <button onClick={onClose} style={btnGhost}>Cancelar</button>
+          <button onClick={save} disabled={saving || cargando} style={btnCable}>{saving ? "Guardando…" : "Guardar"}</button>
+        </div>
       </div>
     </Modal>
   );
