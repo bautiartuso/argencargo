@@ -2566,7 +2566,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
               <button disabled={saving} onClick={async()=>{if(!isManual)await setBudgetMode("manual");
                 // Aéreo A: el editor parte el total en impuestos de importación + desaduanaje (editable, pedido 07/09/2026).
                 if(op.channel==="aereo_blanco"&&taxesBilledByArgencargo){const r2=(v)=>Math.round(Number(v||0)*100)/100;const td=op.budget_tax_detail&&typeof op.budget_tax_detail==="object"?op.budget_tax_detail:{};const taxesNow=isManual?Number(op.budget_taxes||0):r2(totalTax);
-                  let des=Number(td.desembolso)>0?Number(td.desembolso):getDesembolso(cif);if(taxesNow-des*1.21<-0.01)des=0;
+                  let des=Number(td.desembolso)>0?Number(td.desembolso):Number(taxAuto.des||0);if(taxesNow-des*1.21<-0.01)des=0;
                   const st=(v)=>String(r2(v)).replace(".",",");
                   // Derechos/estadística/IVA: del detalle guardado si está, si no del cálculo del sistema.
                   const base=Math.max(0,taxesNow-des*1.21);
@@ -7736,6 +7736,7 @@ function Calculator({token,clients}){
   const totalFob=products.reduce((s,p)=>s+(Number(p.unit_price||0)*Number(p.quantity||1)),0);
   const hasPhones=products.some(p=>p.type==="celulares");
 
+  const toN=(v)=>{const n=Number(String(v||"").replace(",","."));return isNaN(n)?0:n;};
   const calcTotals=()=>{let tw=0,tv=0,tc=0;pkgs.forEach(pk=>{const q=(toN(pk.qty)||1),l=toN(pk.length),w=toN(pk.width),h=toN(pk.height),gw=toN(pk.weight);tw+=gw*q;if(l&&w&&h){tv+=((l*w*h)/5000)*q;tc+=((l*w*h)/1000000)*q;}});return{totWeight:tw,totVol:tv,totCBM:tc,billable:Math.max(tw,tv)};};
 
   const getEffRate=(t)=>{const ov=overrides.find(o=>o.tariff_id===t.id);return ov?Number(ov.custom_rate):Number(t.rate);};

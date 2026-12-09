@@ -221,7 +221,7 @@ export async function GET(req) {
     ok: true,
     period: periodLabel,
     sent_to: ADMIN_EMAIL,
-    resend_id: j?.id,
+    resend_id: env.id,
     summary: {
       ops_cerradas: report.opsCerradas.length,
       cobrado: report.cobrosMes.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2}),

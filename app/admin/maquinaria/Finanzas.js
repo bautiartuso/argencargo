@@ -2,7 +2,7 @@
 // Finanzas de ARGENMAQ: Resumen, Libro diario, cuenta corriente con la financiera y Tarifas.
 import { useState, useEffect } from "react";
 import { leerAjustes, precioMaquina, totalesPedido } from "../../../lib/catalogo-precio";
-import { INK,GRIS,BORDE,SUAVE,CARD,LIMA,LIMA_SUAVE,OK,WARN,BAD,MONO,LBL,TH,TD,GRID,DOS,Campo,Inp,Btn,Sec,Pill,Barra,Vacio,Dato,Barras,Desplegable,Fecha,Archivo,n,numONull,txtONull,fmtUsd,fmtMon,fmtK,fmtFecha,hoyISO,codigoOp,CATEG_MOV,MESES,MESES_C,ACTIVOS,toast,confirmDialog } from "./ui";
+import { INK,GRIS,BORDE,SUAVE,CARD,LIMA,LIMA_SUAVE,OK,WARN,BAD,MONO,LBL,TH,TD,GRID,DOS,Campo,Inp,Btn,Sec,Pill,Barra,Vacio,Dato,Barras,Desplegable,Fecha,Archivo,n,numONull,txtONull,fmtUsd,fmtMon,fmtNum,fmtK,fmtFecha,hoyISO,codigoOp,CATEG_MOV,MESES,MESES_C,ACTIVOS,toast,confirmDialog } from "./ui";
 import { ListaMovs, FormMov, cobradoDe, pagadoFabricaDe } from "./Pedidos";
 
 // Filtro de período del resumen: este mes por defecto, después año, después total.

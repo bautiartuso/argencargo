@@ -3029,7 +3029,7 @@ function NewPackageForm({token,lang,t,agentId,origin:originAgente="China",claim=
           if(b.height)body.height_cm=Number(b.height);
           await enqueuePackage({table,body,photoBlobs:b.photos.map(x=>x.file),photoFileNames:b.photos.map(x=>x.file?.name||null)});
         }
-        flash&&flash("Sin conexión — guardado localmente, se sincroniza al volver online");
+        toast("Sin conexión — guardado localmente, se sincroniza al volver online","success");
         if(typeof window!=="undefined"){window.dispatchEvent(new Event("ac-queue-changed"));}
         onSaved();return;
       }
