@@ -164,6 +164,14 @@ const muestraCourier=(op,client)=>!op?.portal_hide_tracking&&!!op?.international
 const courierKey=(c)=>{const x=String(c||"").toLowerCase();return x.includes("dhl")?"dhl":x.includes("fedex")?"fedex":x.includes("ups")?"ups":null;};
 const courierUrl=(c,n)=>({dhl:`https://www.dhl.com/ar-es/home/tracking/tracking-express.html?submit=1&tracking-id=${encodeURIComponent(n)}`,fedex:`https://www.fedex.com/fedextrack/?trknbr=${encodeURIComponent(n)}`,ups:`https://www.ups.com/track?tracknum=${encodeURIComponent(n)}`})[courierKey(c)]||null;
 const courierNombre=(c)=>({dhl:"DHL",fedex:"FedEx",ups:"UPS"})[courierKey(c)]||String(c||"");
+// Courier + guía en la fila de la lista (09/12/2026): mismo criterio que el bloque de seguimiento
+// (muestraCourier): responsables inscriptos, sin guía oculta. Logo real del courier, no una sigla.
+const CourierGuia=({op,onClick,title})=>{const ck=courierKey(op.international_carrier);const lg=ck?CARRIER_LOGOS[ck]:null;const tam={dhl:[36,6],fedex:[30,9],ups:[12,14]}[ck];
+  return <span onClick={onClick} title={title} className="ol-guia" style={{display:"inline-flex",alignItems:"center",gap:6,maxWidth:"100%",marginTop:6,padding:"2px 8px 2px 2px",borderRadius:7,border:"1px solid rgba(140,200,245,0.28)",background:"rgba(140,200,245,0.07)",cursor:"pointer",transition:"border-color 150ms, background 150ms"}}>
+    {lg?<span style={{height:17,minWidth:ck==="ups"?20:0,padding:ck==="ups"?0:"0 4px",borderRadius:5,background:lg.bg,display:"inline-flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><svg viewBox={lg.vb} width={tam[0]} height={tam[1]} style={{display:"block"}}><path d={lg.d} fill={lg.fill}/></svg></span>
+      :<span style={{height:17,padding:"0 6px",borderRadius:5,background:"rgba(255,255,255,0.12)",display:"inline-flex",alignItems:"center",fontSize:10,fontWeight:800,color:"#fff",flexShrink:0}}>{courierNombre(op.international_carrier)}</span>}
+    <span style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.88)",fontFamily:"'JetBrains Mono','SF Mono',monospace",letterSpacing:"0.02em",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",minWidth:0}}>{op.international_tracking}</span>
+  </span>;};
 const stLabelOf=(op,t,client,vuelo)=>{const s=estadoVisible(op,vuelo);return s==="en_preparacion"&&(op.docs_confirmed_at||vuelo)?t("opStatus.prep_confirmed"):s==="entregada"&&entregadaDirecta(op,client)?t("ol.delivered"):(SM[s]?t(SM[s].tk):s);};
 const banderaOrigen=(o)=>({USA:"🇺🇸","España":"🇪🇸","Pakistán":"🇵🇰",Bangladesh:"🇧🇩"})[o]||"🇨🇳";
 const S2S={pendiente:0,en_deposito_origen:1,en_preparacion:2,en_transito:3,arribo_argentina:4,en_aduana:5,entregada:6,operacion_cerrada:7,cancelada:-1};
@@ -534,7 +542,8 @@ function OperationsList({ops,onSelect,client,token,onReload,itemsByOp={},pmtsByO
     if(SM[sv]&&["en_transito","arribo_argentina","en_aduana"].includes(sv))return{c:SM[sv].c,t:t(SM[sv].tk)};
     const s=saldoDe(op);if(s.tone==="due"&&!["operacion_cerrada","cancelada"].includes(op.status))return{c:GOLD_LIGHT,t:"Saldo pendiente"};
     return null;};
-  const COLS="150px minmax(0,1.5fr) 200px 88px 150px 34px";
+  const verGuias=segCourierCliente(client)&&ops.some(o=>muestraCourier(o,client));
+  const COLS=`${verGuias?178:150}px minmax(0,1.5fr) 200px 88px 150px 34px`;
   const head=<div className="ol-head" style={{display:"grid",gridTemplateColumns:COLS,gap:12,padding:"0 16px 8px"}}>{[t("ol.import"),t("ol.colGoods"),t("ol.colStage"),"ETA",t("ol.colDue"),""].map((h,i)=><p key={i} style={{...LBL,textAlign:i>=2?"center":"left"}}>{h}</p>)}</div>;
   const renderRow=(op)=>{const isGI=op.service_type==="gestion_integral";const showDoc=!isGI&&op.channel==="aereo_blanco";const steps=stageSteps(showDoc);const key=stageKeyOf(estadoVisible(op,vuelos[op.id]),showDoc,docsCerradas(op,!!vuelos[op.id]),!!op.lost_in_customs_at);const si=Math.max(0,steps.findIndex(s=>s.k===key));const cur=steps[si]||steps[0];
     const done=["operacion_cerrada","cancelada"].includes(op.status);const s=saldoDe(op);const ac=accionDe(op);
@@ -542,6 +551,7 @@ function OperationsList({ops,onSelect,client,token,onReload,itemsByOp={},pmtsByO
       <div style={{minWidth:0}}>
         <p style={{margin:0,fontSize:14,fontWeight:800,color:"#fff",fontFamily:"'JetBrains Mono','SF Mono',monospace",letterSpacing:"0.04em"}}>{op.operation_code}</p>
         <p style={{margin:"4px 0 0",fontSize:11,color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{op.origin==="USA"?"🇺🇸":"🇨🇳"} {op.channel?t("channel."+op.channel).replace(" Comercial","").replace(" Carga LCL/FCL",""):"—"}{isGI?" · GI":""}</p>
+        {muestraCourier(op,client)&&<CourierGuia op={op} title={t("op.courierTrack").replace("{carrier}",courierNombre(op.international_carrier))} onClick={e=>{e.stopPropagation();onSelect(op,"seg");}}/>}
       </div>
       <div className="ol-desc" style={{minWidth:0}}>
         <p style={{margin:0,fontSize:14,fontWeight:700,color:op.description?"#fff":"rgba(255,255,255,0.45)",fontStyle:op.description?"normal":"italic",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{gd(op)}</p>
@@ -1009,11 +1019,11 @@ function MercaderiaEditor({op,pkgs,items,token,client,onSaved}){
   </div>;
 }
 
-function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=null}){
+function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=null,tabInicial=null}){
   const {t}=useT();
   // La op se refresca sola después de cada guardado (descripción, baterías, confirmación).
   const [opFresh,setOpFresh]=useState(null);const op=opFresh||opProp;
-  const [tabDet,setTabDet]=useState(null);const [pkOpenDet,setPkOpenDet]=useState(null);
+  const [tabDet,setTabDet]=useState(tabInicial);const [pkOpenDet,setPkOpenDet]=useState(null);
   // Desglose de impuestos abierto/cerrado en el Resumen: el cliente quiere ver que paga por cada
   // producto (derechos, tasa estadistica, IVA) y el desaduanaje, no solo el total.
   const [impOpen,setImpOpen]=useState(false);
@@ -3080,6 +3090,7 @@ function DashShell({children,page,setPage,role,client,user,onLogout,token}){
       html{scrollbar-color:rgba(184,149,106,0.3) #0A1628}
       @keyframes pulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:0.85;transform:scale(1.05);}}
       .pc-hint::placeholder{color:rgba(232,208,152,0.85);font-weight:700;letter-spacing:0.08em;font-family:Inter,sans-serif;font-size:11px}
+      .ol-guia:hover{border-color:rgba(140,200,245,0.65)!important;background:rgba(140,200,245,0.16)!important}
       @media(max-width:768px){
         .sidebar-desktop{display:none!important}
         .mob-header{display:flex!important}
@@ -3286,7 +3297,7 @@ function ReferralsPage({token,client}){
 // todavía no son operación. Solo lectura, sin precio. No muestra naviera ni N° de contenedor.
 function Dashboard({profile,client,user,token,onLogout,onRestartTutorial}){
   const {t}=useT();
-  const [batFotosByOp,setBatFotosByOp]=useState({});const [page,setPage]=useState("imports");const [calcPreset,setCalcPreset]=useState(null);const [ops,setOps]=useState([]);const [itemsByOp,setItemsByOp]=useState({});const [pmtsByOp,setPmtsByOp]=useState({});const [cliPmtsByOp,setCliPmtsByOp]=useState({});const [ccOps,setCcOps]=useState(()=>new Set());const [selOp,setSelOp]=useState(null);const [lo,setLo]=useState(false);const [vuelosByOp,setVuelosByOp]=useState({});const [depPkgs,setDepPkgs]=useState([]);const [pendingVouchersCount,setPendingVouchersCount]=useState(0);const [mCargo,setMCargo]=useState([]);const [mCargoLoading,setMCargoLoading]=useState(false);
+  const [batFotosByOp,setBatFotosByOp]=useState({});const [tabOp,setTabOp]=useState(null);const [page,setPage]=useState("imports");const [calcPreset,setCalcPreset]=useState(null);const [ops,setOps]=useState([]);const [itemsByOp,setItemsByOp]=useState({});const [pmtsByOp,setPmtsByOp]=useState({});const [cliPmtsByOp,setCliPmtsByOp]=useState({});const [ccOps,setCcOps]=useState(()=>new Set());const [selOp,setSelOp]=useState(null);const [lo,setLo]=useState(false);const [vuelosByOp,setVuelosByOp]=useState({});const [depPkgs,setDepPkgs]=useState([]);const [pendingVouchersCount,setPendingVouchersCount]=useState(0);const [mCargo,setMCargo]=useState([]);const [mCargoLoading,setMCargoLoading]=useState(false);
   const loadOps=async()=>{setLo(true);
     // Filtro explícito por client_id: normalmente RLS lo hace solo para clientes logueados,
     // pero en admin preview mode el token es de admin (ve TODO) y necesitamos filtrar acá.
@@ -3325,8 +3336,8 @@ function Dashboard({profile,client,user,token,onLogout,onRestartTutorial}){
   const clientWithCount={...client,_pending_vouchers_count:pendingVouchersCount};
   return <DashShell page={page} setPage={p=>{setPage(p);setSelOp(null);}} role="cliente" client={client} user={user} onLogout={onLogout} token={token}>
     <NuevasTarifas t={t} client={client} onVerTarifas={()=>{setPage("rates");setSelOp(null);}}/>
-    {page==="imports"&&!selOp&&<><NuevasTarifas soloBanner t={t} client={client} onVerTarifas={()=>{setPage("rates");setSelOp(null);}}/><HolidayBanner/>{lo?<div style={{padding:"1rem 0"}}><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:14,marginBottom:28}}>{[0,1,2,3].map(i=><div key={i} style={{background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:"20px 22px"}}><Skeleton w={80} h={10} style={{marginBottom:12}}/><Skeleton w={60} h={28}/></div>)}</div>{[0,1,2].map(i=><div key={i} style={{background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:16,padding:"1.5rem 1.75rem",marginBottom:14}}><div style={{display:"flex",gap:10,marginBottom:14}}><Skeleton w={100} h={14}/><Skeleton w={130} h={20} br={999}/></div><Skeleton w="50%" h={20} style={{marginBottom:16}}/><div style={{display:"flex",gap:12,marginBottom:14}}>{[0,1,2,3,4,5,6,7].map(j=><Skeleton key={j} w={38} h={38} br={999}/>)}</div><div style={{display:"flex",gap:28}}><Skeleton w={70} h={30}/><Skeleton w={80} h={30}/><Skeleton w={120} h={30}/></div></div>)}</div>:<OperationsList ops={ops} onSelect={setSelOp} client={clientWithCount} token={token} onReload={loadOps} itemsByOp={itemsByOp} pmtsByOp={pmtsByOp} cliPmtsByOp={cliPmtsByOp} ccOps={ccOps} mCargo={mCargo} mCargoLoading={mCargoLoading} vuelos={vuelosByOp}/>}</>}
-    {page==="imports"&&selOp&&<OperationDetail op={selOp} token={token} client={client} vuelo={vuelosByOp[selOp.id]||null} fotosBateria={batFotosByOp[selOp.id]||null} onBack={()=>{setSelOp(null);loadOps();}}/>}
+    {page==="imports"&&!selOp&&<><NuevasTarifas soloBanner t={t} client={client} onVerTarifas={()=>{setPage("rates");setSelOp(null);}}/><HolidayBanner/>{lo?<div style={{padding:"1rem 0"}}><div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:14,marginBottom:28}}>{[0,1,2,3].map(i=><div key={i} style={{background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:"20px 22px"}}><Skeleton w={80} h={10} style={{marginBottom:12}}/><Skeleton w={60} h={28}/></div>)}</div>{[0,1,2].map(i=><div key={i} style={{background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:16,padding:"1.5rem 1.75rem",marginBottom:14}}><div style={{display:"flex",gap:10,marginBottom:14}}><Skeleton w={100} h={14}/><Skeleton w={130} h={20} br={999}/></div><Skeleton w="50%" h={20} style={{marginBottom:16}}/><div style={{display:"flex",gap:12,marginBottom:14}}>{[0,1,2,3,4,5,6,7].map(j=><Skeleton key={j} w={38} h={38} br={999}/>)}</div><div style={{display:"flex",gap:28}}><Skeleton w={70} h={30}/><Skeleton w={80} h={30}/><Skeleton w={120} h={30}/></div></div>)}</div>:<OperationsList ops={ops} onSelect={(o,tab)=>{setTabOp(tab?{id:o.id,tab}:null);setSelOp(o);}} client={clientWithCount} token={token} onReload={loadOps} itemsByOp={itemsByOp} pmtsByOp={pmtsByOp} cliPmtsByOp={cliPmtsByOp} ccOps={ccOps} mCargo={mCargo} mCargoLoading={mCargoLoading} vuelos={vuelosByOp}/>}</>}
+    {page==="imports"&&selOp&&<OperationDetail op={selOp} token={token} client={client} vuelo={vuelosByOp[selOp.id]||null} fotosBateria={batFotosByOp[selOp.id]||null} tabInicial={tabOp?.id===selOp.id?tabOp.tab:null} onBack={()=>{setSelOp(null);setTabOp(null);loadOps();}}/>}
     {page==="deposito"&&<>
       <h2 style={{fontSize:22,fontWeight:800,color:"#fff",margin:"0 0 22px",letterSpacing:"0.14em",textTransform:"uppercase",textAlign:"center"}}>{t("nav.deposito")}</h2>
       <DepositoView pkgs={depPkgs} token={token} client={client} onCreated={op=>{setOps(p=>[op,...p]);setDepPkgs([]);setPage("imports");setSelOp(op);loadOps();}}/>
