@@ -9490,7 +9490,7 @@ function LegajoOpTab({op,setOp,opClient,token,clientPayments,setClientPayments,f
       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(280px,1fr))",gap:12}}>
         {docTarjeta("dsi","🛃",MARCA_DSI)}
         {docTarjeta("factura_courier","📑",marcaCourier(op.international_carrier))}
-        {docTarjeta("guia_aerea","✈️",marcaCourier(op.international_carrier))}
+        {(!sinGuiaAerea(op.international_carrier)||doc("guia_aerea"))&&docTarjeta("guia_aerea","✈️",marcaCourier(op.international_carrier))}
         {docTarjeta("factura_comercial","🧾",null)}
         {tarjeta({k:"factura_ac",icono:"🧾",marca:MARCA_AC,titulo:"Factura de Argencargo",estado:facturas.length?"ok":"opc",
           detalle:facturas.length?facturas.map(f=><div key={f.id}><span style={{color:"#fff",fontWeight:600}}>{f.tipo_cbte===13?"Nota de crédito C":"Factura C"} {String(f.punto_venta).padStart(4,"0")}-{String(f.numero).padStart(8,"0")}</span> · {fFecha(f.fecha)}</div>):"Todavía no se facturó. No es obligatoria para cerrar.",
@@ -9524,8 +9524,12 @@ function LegajoOpTab({op,setOp,opClient,token,clientPayments,setClientPayments,f
   </div>;
 }
 
+// UPS no manda guía aérea (09/12/2026): manda la póliza (DSI) y la factura por mail, que se cargan solas
+// (/api/cron/factura-courier-mail). En sus vuelos no se muestra el casillero, salvo que ya haya una cargada.
+const sinGuiaAerea=(courier)=>String(courier||"").trim().toLowerCase()==="ups";
 // DSI subida desde el vuelo a una op RI (22/10/2026): entra al despacho (budget_tax_detail.dsi) y se
 // recalculan SOLO los impuestos, igual que al subirla desde la op. No toca flete ni lo cargado a mano.
+// La misma cuenta corre en el servidor cuando la DSI llega por mail (aplicarDsiServidor, lib/dsi-server.js): cambiar las dos.
 async function aplicarDsiAOp(token,opId,dsi){
   const fop=await dq("operations",{token,filters:`?id=eq.${opId}&select=*,clients(tax_condition)&limit=1`});
   const op=Array.isArray(fop)?fop[0]:null;
@@ -10012,7 +10016,7 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
   return <div data-legajo-vuelo={flight.id} style={{marginTop:14,padding:"16px 18px",borderRadius:16,background:"rgba(0,0,0,0.18)",border:"1px solid rgba(255,255,255,0.08)"}}>
     <p style={{margin:"0 0 12px",fontSize:10.5,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:"#E8D098"}}>Documentación del vuelo</p>
     {!liberadoRg&&!retenido&&<PedidoDsiVuelo flight={flight} token={token} onAdjuntar={(f,tipo,ctx)=>{if(tipo==="dsi"&&ctx?.adjunto?.guia&&ctx.adjunto.guia!==flight.international_tracking){toast(`Esa DSI es de la guía ${ctx.adjunto.guia}: cargala desde ese vuelo`,"info");return false;}if(tipo==="guia_aerea"&&ctx?.guiasEnPdf?.length&&!ctx.guiasEnPdf.includes(flight.international_tracking)){toast(`Esa guía aérea es de la guía ${ctx.guiasEnPdf.join(", ")}: cargala desde ese vuelo`,"info");return false;}return procesar([f],tipo||"dsi",ctx?.mensaje?.id||null);}} cargados={{dsi:docs.filter(d=>d.tipo==="dsi"),guia_aerea:docs.filter(d=>d.tipo==="guia_aerea"),factura_courier:docs.filter(d=>d.tipo==="factura_courier")}}/>}
-    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>{zona("dsi",MARCA_DSI,"🛃","Subir DSI")}{zona("factura_courier",marcaCourier(flight.international_carrier),"📑",`Subir factura ${marcaCourier(flight.international_carrier)?flight.international_carrier:"courier"}`)}{zona("guia_aerea",marcaCourier(flight.international_carrier),"✈️","Subir guía aérea")}{zona("factura_comercial",null,"🧾","Subir factura comercial")}</div>
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>{zona("dsi",MARCA_DSI,"🛃","Subir DSI")}{zona("factura_courier",marcaCourier(flight.international_carrier),"📑",`Subir factura ${marcaCourier(flight.international_carrier)?flight.international_carrier:"courier"}`)}{(!sinGuiaAerea(flight.international_carrier)||opsLeg.some(o=>doc(o.id,"guia_aerea")))&&zona("guia_aerea",marcaCourier(flight.international_carrier),"✈️","Subir guía aérea")}{zona("factura_comercial",null,"🧾","Subir factura comercial")}</div>
     {sinTabla&&<p style={{margin:"0 0 10px",padding:"8px 12px",borderRadius:10,background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.3)",fontSize:12,color:"#fbbf24"}}>Falta correr el SQL del legajo para poder guardar documentos.</p>}
     {pend.map(p=><div key={p.key} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 12px",marginBottom:8,borderRadius:12,background:"rgba(251,191,36,0.06)",border:"1px solid rgba(251,191,36,0.3)"}}>
       <span style={{flex:"1 1 180px",minWidth:0,fontSize:12.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={p.file.name}>📄 {p.file.name}{p.info?.nombre?<span style={{color:"rgba(255,255,255,0.45)",fontWeight:500}}> · {p.info.nombre}</span>:null}</span>
@@ -10024,7 +10028,7 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
     {opsLeg.map((o,i)=><div key={o.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 0",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none"}}>
       <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:"#E8D098",minWidth:72}}>{o.operation_code}</span>
       <span style={{flex:"1 1 160px",minWidth:0,fontSize:13,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nombre(o)}{o.clients?.tax_condition==="responsable_inscripto"&&<span style={{marginLeft:8,fontSize:10,fontWeight:800,color:"#93c5fd"}}>RI</span>}</span>
-      {chip(doc(o.id,"dsi"),"dsi",o)}{chip(doc(o.id,"factura_courier"),"factura_courier",o)}{chip(doc(o.id,"guia_aerea"),"guia_aerea",o)}{chip(doc(o.id,"factura_comercial"),"factura_comercial",o)}
+      {chip(doc(o.id,"dsi"),"dsi",o)}{chip(doc(o.id,"factura_courier"),"factura_courier",o)}{(!sinGuiaAerea(flight.international_carrier)||doc(o.id,"guia_aerea"))&&chip(doc(o.id,"guia_aerea"),"guia_aerea",o)}{chip(doc(o.id,"factura_comercial"),"factura_comercial",o)}
     </div>)}
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginTop:12,paddingTop:12,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
       <span style={{fontSize:12.5,color:retenido?"#fca5a5":completo?"#4ade80":"rgba(255,255,255,0.55)"}}>{retenido?"Retenido por Aduana: no hace falta documentación":liberadoRg?"Liberado vía régimen general: sin DSI ni factura del courier":completo?"✓ Documentación completa":recibible?`Factura del courier cargada · falta la DSI de ${faltan.map(o=>o.operation_code).join(", ")} para cerrar`:`Falta la factura del courier de ${faltanFactura.map(o=>o.operation_code).join(", ")}`}</span>

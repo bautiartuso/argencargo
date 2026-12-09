@@ -11,6 +11,7 @@ const nextConfig = {
       '/api/cron/legajo-mail': ['./node_modules/@sparticuz/chromium/bin/**'],
       '/api/admin/legajo-mail': ['./node_modules/@sparticuz/chromium/bin/**'],
       '/api/portal/dsi': ['./node_modules/@sparticuz/chromium/bin/**', './node_modules/pdfjs-dist/legacy/build/**'],
+      '/api/cron/factura-courier-mail': ['./node_modules/pdfjs-dist/legacy/build/**'],
       '/api/admin/studio': ['./node_modules/@sparticuz/chromium/bin/**', './docs/marca/**'],
       '/api/cron/studio-queue': ['./node_modules/@sparticuz/chromium/bin/**', './docs/marca/**'],
       '/api/cron/studio-runner': ['./docs/marca/**'],
