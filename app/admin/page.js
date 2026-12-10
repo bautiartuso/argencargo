@@ -462,6 +462,8 @@ const localidadDespacho=(o)=>{const c=o.clients||{};const dc=o.delivery_contact|
   return cpDistinto?"":[c.city,c.province].filter(Boolean).join(", ");};
 // Estados en los que la op todavía no llegó al cliente: al marcarla entregada pasa a "entregada" (05/11/2026).
 const EN_CAMINO=[...PRE_ARRIBO,"arribo_argentina","en_aduana"];
+// UPS no tiene seguimiento automático: los movimientos se pegan a mano.
+const esVueloUps=(f)=>String(f?.international_carrier||"").toLowerCase().replace(/[^a-z]/g,"")==="ups";
 // Entrega ya coordinada y se toca el total a mano (13/11/2026, AC-0338: se bonificó el envío después de
 // coordinar): el cliente tiene el total viejo en el WhatsApp del bot, así que el nuevo se le avisa solo por
 // el mismo número. Sale como mensaje de Argencargo (con plantilla si no escribió en las últimas 24 h).
@@ -10085,7 +10087,7 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
       {recibido
         ?<span style={{height:40,padding:"0 16px",borderRadius:11,display:"inline-flex",alignItems:"center",gap:8,background:"rgba(34,197,94,0.12)",border:"1px solid rgba(34,197,94,0.4)",color:"#4ade80",fontSize:13,fontWeight:800}}>✓ Recibido en Buenos Aires{flight.received_at?` · ${new Date(flight.received_at).toLocaleDateString("es-AR",{day:"2-digit",month:"short"})}`:""}</span>
         :flight.status==="despachado"&&<span style={{display:"inline-flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
-          {!puedeRecibir&&<button type="button" onClick={async()=>{if(await confirmDialog(`Falta la factura del courier de ${faltanFactura.map(o=>o.operation_code).join(", ")}. ¿Marcar ${flight.flight_code} como recibido igual? El desaduanaje queda como está en el presupuesto.`,{confirmText:"Recibir sin la factura"}))onMarcarRecibido(true);}} style={{height:40,padding:"0 14px",borderRadius:11,border:"1px solid rgba(251,191,36,0.45)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>No tengo la factura</button>}
+          {!puedeRecibir&&<button type="button" onClick={async()=>{if(await confirmDialog(`Falta la factura del courier de ${faltanFactura.map(o=>o.operation_code).join(", ")}. ¿Marcar ${flight.flight_code} como recibido igual? El desaduanaje queda como está en el presupuesto.${esVueloUps(flight)?" Las cargas pasan a entregadas y el bot les avisa a los clientes.":""}`,{confirmText:"Recibir sin la factura"}))onMarcarRecibido(true);}} style={{height:40,padding:"0 14px",borderRadius:11,border:"1px solid rgba(251,191,36,0.45)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>No tengo la factura</button>}
           <button type="button" onClick={()=>onMarcarRecibido()} disabled={!puedeRecibir} title={!puedeRecibir?"Primero subí la factura del courier de cada operación":""} style={{height:40,padding:"0 16px",borderRadius:11,border:`1px solid ${puedeRecibir?"rgba(34,197,94,0.5)":"rgba(255,255,255,0.12)"}`,background:puedeRecibir?"rgba(34,197,94,0.14)":"rgba(255,255,255,0.03)",color:puedeRecibir?"#4ade80":"rgba(255,255,255,0.35)",fontSize:13,fontWeight:800,cursor:puedeRecibir?"pointer":"not-allowed",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8}}>
           <span style={{width:18,height:18,borderRadius:5,border:`1.5px solid ${puedeRecibir?"#4ade80":"rgba(255,255,255,0.3)"}`,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:12}}>{""}</span>Marcar recibido en Buenos Aires</button></span>}
     </div>
@@ -11430,10 +11432,30 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         if(l.ok){const os=await dq("operations",{token,filters:`?id=in.(${ids.join(",")})&select=id,operation_code,channel,service_type,sin_legajo_at`});
           const falt=(Array.isArray(os)?os:[]).filter(o=>llevaLegajo(o)&&!o.sin_legajo_at).filter(o=>!l.docs.some(d=>d.operation_id===o.id&&d.tipo==="factura_courier"));
           if(falt.length){alertDialog(`Falta la factura del courier de ${falt.map(o=>o.operation_code).join(", ")}.`);return;}}}}
-    if(sinFactura!==true&&!await confirmDialog(`¿Marcar ${flight.flight_code} como recibido en Bs As?`))return;
+    const ups=esVueloUps(flight);
+    if(sinFactura!==true&&!await confirmDialog(`¿Marcar ${flight.flight_code} como recibido en Bs As?${ups?" Las cargas pasan a entregadas y el bot les avisa a los clientes.":""}`))return;
     await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body:{status:"recibido",received_at:new Date().toISOString()}});
-    // El status de las ops lo maneja el tracking automático (arribo_argentina, en_aduana, etc).
-    // Acá solo marcamos el vuelo como recibido — no tocamos las ops.
+    // El status de las ops lo maneja el tracking automático (arribo_argentina, en_aduana, etc): con DHL y
+    // FedEx acá solo se marca el vuelo. UPS no tiene seguimiento automático, así que la entrega la da este
+    // botón (10/12/2026): cada carga pasa a entregada y el cron bot-entregas le avisa "carga lista" en la
+    // próxima pasada; las de entrega directa del courier quedan entregadas en el domicilio y el bot les
+    // manda el total en pesos en día hábil. No toca cerradas, canceladas ni retenidas por Aduana.
+    if(ups)try{
+      const idsOps=flightOps.map(fo=>fo.operation_id).filter(Boolean);
+      const os=idsOps.length?await dq("operations",{token,filters:`?id=in.(${idsOps.join(",")})&select=id,status,channel,delivered_at,arrived_in_argentina_at,delivery_completed_at,ri_entrega_directa,retenida_at,liberada_rg_at,clients(tax_condition)`}):[];
+      if(os&&os.message)throw new Error(os.message);
+      const ahora=new Date().toISOString();
+      for(const o of Array.isArray(os)?os:[]){
+        if(["operacion_cerrada","cancelada"].includes(o.status)||(o.retenida_at&&!o.liberada_rg_at))continue;
+        const body={};
+        if(EN_CAMINO.includes(o.status)){body.status="entregada";body.delivered_at=o.delivered_at||ahora;if(!o.arrived_in_argentina_at)body.arrived_in_argentina_at=ahora;}
+        const directa=o.channel==="aereo_blanco"&&o.ri_entrega_directa!==false&&(o.ri_entrega_directa===true||o.clients?.tax_condition==="responsable_inscripto");
+        if(directa&&!o.delivery_completed_at)body.delivery_completed_at=ahora;
+        if(!Object.keys(body).length)continue;
+        const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body});
+        if(r&&r.message)throw new Error(r.message);
+      }
+    }catch(e){console.error("ups recibido",e);toast("El vuelo quedó recibido, pero las cargas no pasaron a entregadas: "+e.message,"error");}
     // Notification #3a: notify agent about flight received
     if(flight.agent_id)try{await dq("notifications",{method:"POST",token,body:{user_id:flight.agent_id,portal:"agente",title:`Vuelo ${flight.flight_code} recibido en Buenos Aires`,body:null,link:"?tab=history"}});}catch(e){console.error("notif error",e);}
     if(flight.agent_id)try{fetch("/api/push/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user_id:flight.agent_id,portal:"agente",title:`Vuelo ${flight.flight_code} recibido en Buenos Aires`,url:"/agente?tab=history"})});}catch(e){}
