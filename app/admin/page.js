@@ -10388,15 +10388,15 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
 .u-guia>span{overflow:hidden;text-overflow:ellipsis}
 .u-tit{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .u-sub{font-size:11.5px;color:rgba(255,255,255,0.45);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
-.u-caja{width:100%;height:32px;padding:0 10px;font-size:12.5px;box-sizing:border-box;border:1px dashed rgba(232,208,152,0.4);border-radius:9px;background:rgba(232,208,152,0.05);color:#fff;outline:none;font-family:inherit;text-align:center;transition:border-color .12s,background .12s,box-shadow .12s}
-.u-caja::placeholder{color:rgba(232,208,152,0.8);font-weight:700}
-.u-caja:focus{border-style:solid;border-color:#E8D098;background:rgba(232,208,152,0.1);box-shadow:0 0 0 3px rgba(232,208,152,0.12)}
+#ups-mov .u-caja{width:100%;height:32px;padding:0 10px;font-size:12.5px;box-sizing:border-box;border:1px dashed rgba(232,208,152,0.45)!important;border-radius:9px;background:rgba(232,208,152,0.06)!important;box-shadow:none!important;color:#fff;outline:none;font-family:inherit;text-align:center;transition:border-color .12s,background .12s,box-shadow .12s}
+#ups-mov .u-caja::placeholder{color:rgba(232,208,152,0.85)!important;font-weight:700}
+#ups-mov .u-caja:focus{border:1px solid #E8D098!important;background:rgba(232,208,152,0.12)!important;box-shadow:0 0 0 3px rgba(232,208,152,0.14)!important}
 .u-nada{height:32px;padding:0 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.13);background:transparent;color:rgba(255,255,255,0.6);font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap;transition:border-color .12s,color .12s,background .12s}
 .u-nada:hover{border-color:rgba(255,255,255,0.32);color:#fff;background:rgba(255,255,255,0.05)}
 .u-res{font-size:12px;font-weight:700;line-height:1.25;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 @media(max-width:980px){.ups-fila{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px}.ups-fila>.u-ult{grid-column:1/-1}.ups-fila>.u-res{grid-column:1/-1}.ups-fila>.u-res:empty{display:none}.u-tit,.u-sub{white-space:normal}}
 `}</style>
-    <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1140,maxHeight:"90vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#12264A 0%,#0D1B36 100%)",border:"1px solid rgba(255,255,255,0.12)",borderRadius:18,boxShadow:"0 24px 60px rgba(0,0,0,0.5)",overflow:"hidden"}}>
+    <div id="ups-mov" onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1140,maxHeight:"90vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#12264A 0%,#0D1B36 100%)",border:"1px solid rgba(255,255,255,0.12)",borderRadius:18,boxShadow:"0 24px 60px rgba(0,0,0,0.5)",overflow:"hidden"}}>
       <div style={{padding:"18px 20px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)"}}>
         <div style={{display:"flex",alignItems:"center",gap:14}}>
           {logo&&<span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",height:40,width:44,borderRadius:11,background:logo.bg,flexShrink:0}}><svg viewBox={logo.vb} style={{height:27,width:"auto",display:"block"}} role="img" aria-label="UPS"><path d={logo.d} fill={logo.fill}/></svg></span>}
