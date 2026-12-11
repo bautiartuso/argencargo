@@ -51,5 +51,6 @@ export function middleware(req) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image).*)"],
+  // El mapa del reparto se pide de a pedacitos (muchos pedidos chicos): no hace falta que pasen por acá.
+  matcher: ["/((?!_next/static|_next/image|reparto/mapa/).*)"],
 };

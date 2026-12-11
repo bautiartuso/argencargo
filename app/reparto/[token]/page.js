@@ -6,6 +6,8 @@
 // plata que le dio la oficina. Se ven en violeta, no se cobra nada y se confirman con "Retirado".
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { comprimirImagen } from "../../../lib/img";
+import { cargarMapa, estiloMapa } from "../../../lib/mapa-reparto";
+import "maplibre-gl/dist/maplibre-gl.css";
 
 // Los colores salen de variables de tema (claro / oscuro), definidas en <Pantalla>.
 const TINTA = "var(--tinta)", GRIS = "var(--gris)", LINEA = "var(--linea)", FONDO = "var(--fondo)", CARTA = "var(--carta)", VERDE = "#16A34A", AMBAR = "var(--ambar)", ROJO = "var(--rojo)";
@@ -77,7 +79,8 @@ const I = {
   cuentas: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
 };
 
-// ── Mapa (Leaflet, cargado desde el CDN solo en esta pantalla) ──
+// ── Mapa anterior (Leaflet + mosaicos de OpenStreetMap): queda solo de respaldo, para el teléfono
+//    que no pueda dibujar el mapa propio. ──
 let leafletListo = null;
 function cargarLeaflet() {
   if (typeof window === "undefined") return Promise.reject();
@@ -98,7 +101,7 @@ function cargarLeaflet() {
 // puntos: [{ id, lat, lng, texto, color, apagado }]  ·  linea: [[lat,lng]…]  ·  oficina: {lat,lng}
 // Hay un solo mapa para Cargar y Ruta: al cambiar de solapa se le cambian los puntos, no se arma de nuevo
 // (armarlo de cero volvía a bajar el fondo cada vez). `oculto` lo esconde sin desarmarlo.
-function Mapa({ puntos, linea, oficina, alto = 220, onTocar, oculto }) {
+function MapaViejo({ puntos, linea, oficina, alto = 220, onTocar, oculto }) {
   const caja = useRef(null), mapa = useRef(null), capa = useRef(null), teselas = useRef(null), limites = useRef([]);
   const tocar = useRef(onTocar);
   tocar.current = onTocar;
@@ -162,6 +165,102 @@ function Mapa({ puntos, linea, oficina, alto = 220, onTocar, oculto }) {
       {credito && <div style={{ position: "absolute", right: 34, bottom: 8, zIndex: 1100, padding: "3px 8px", borderRadius: 8, background: "rgba(17,24,39,.8)", color: "#fff", fontSize: 11, fontWeight: 600 }}>© OpenStreetMap</div>}
     </div>
   );
+}
+
+// ── Mapa propio (lib/mapa-reparto): solo la zona de reparto, estilo tipo Waze ──
+// Mismos datos que el anterior. Chico queda quieto (arrastrar encima baja la pantalla); agrandado se
+// mueve y se acerca con los dedos. Si no se puede dibujar, avisa con onFalla.
+const marcaOficina = `<div style="width:26px;height:26px;border-radius:8px;background:#111827;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font:800 11px system-ui">OF</div>`;
+const marcaParada = (p) => `<div style="min-width:30px;height:30px;padding:0 6px;box-sizing:border-box;border-radius:15px;background:${p.apagado ? "#9CA3AF" : p.color};border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;color:#fff;font:800 13px system-ui;cursor:pointer">${p.texto}</div>`;
+function MapaPropio({ puntos, linea, oficina, alto = 220, onTocar, oculto, onFalla }) {
+  const caja = useRef(null), mapa = useRef(null), indice = useRef(null), marcas = useRef([]), limites = useRef([]), ruta = useRef(null);
+  const tocar = useRef(onTocar), falla = useRef(onFalla);
+  tocar.current = onTocar; falla.current = onFalla;
+  const [grande, setGrande] = useState(false);
+  const [credito, setCredito] = useState(false);
+  const esGrande = useRef(false);
+  esGrande.current = grande;
+  const encuadrar = () => {
+    const m = mapa.current, l = limites.current;
+    if (!m || !l.length) return;
+    if (l.length === 1) { m.jumpTo({ center: l[0], zoom: 13 }); return; }
+    const xs = l.map((p) => p[0]), ys = l.map((p) => p[1]);
+    m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 38, maxZoom: 15, animate: false });
+  };
+  const mover = (m, si) => {
+    const f = si ? "enable" : "disable";
+    m.dragPan[f](); m.scrollZoom[f](); m.doubleClickZoom[f](); m.touchZoomRotate[f]();
+    if (si) m.touchZoomRotate.disableRotation();
+  };
+  const firma = JSON.stringify([puntos.map((p) => [p.id, p.lat, p.lng, p.texto, p.color, p.apagado]), linea?.length, linea?.[1], linea?.[(linea?.length || 0) >> 1], oficina?.lat]);
+  useEffect(() => {
+    if (oculto) return;
+    let vivo = true;
+    cargarMapa().then(({ ml, idx }) => {
+      if (!vivo || !caja.current) return;
+      indice.current = idx;
+      ruta.current = linea?.length > 1 ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: linea.map(([la, lo]) => [lo, la]) } } : null;
+      if (!mapa.current) {
+        const [w, s, e, n] = idx.limites;
+        const m = new ml.Map({
+          container: caja.current, style: estiloMapa(idx, document.documentElement.getAttribute("data-rp-tema") === "oscuro", ruta.current),
+          center: [oficina?.lng ?? -58.44, oficina?.lat ?? -34.6], zoom: 10.5, minZoom: 8, maxZoom: 18,
+          maxBounds: [[w - 0.3, s - 0.25], [e + 0.3, n + 0.25]],
+          attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, keyboard: false, boxZoom: false, fadeDuration: 0,
+        });
+        mover(m, esGrande.current);
+        mapa.current = m;
+      } else {
+        const m = mapa.current, dato = ruta.current || { type: "FeatureCollection", features: [] };
+        if (m.getSource("ruta")) m.getSource("ruta").setData(dato);
+        else m.once("load", () => m.getSource("ruta")?.setData(ruta.current || { type: "FeatureCollection", features: [] }));
+      }
+      marcas.current.forEach((x) => x.remove());
+      marcas.current = [];
+      const l = [];
+      const poner = (lat, lng, html, alTocar) => {
+        const molde = document.createElement("div");
+        molde.innerHTML = html;
+        const nodo = molde.firstChild;
+        if (alTocar) nodo.addEventListener("click", (ev) => { ev.stopPropagation(); alTocar(); });
+        marcas.current.push(new ml.Marker({ element: nodo }).setLngLat([lng, lat]).addTo(mapa.current));
+        l.push([lng, lat]);
+      };
+      if (oficina?.lat != null) poner(oficina.lat, oficina.lng, marcaOficina);
+      for (const p of puntos) if (p.lat != null && p.lng != null) poner(p.lat, p.lng, marcaParada(p), () => tocar.current?.(p.id));
+      limites.current = l;
+      mapa.current.resize();
+      encuadrar();
+      setTimeout(() => { if (mapa.current) { mapa.current.resize(); encuadrar(); } }, 60);
+    }).catch(() => vivo && falla.current?.());
+    return () => { vivo = false; };
+  }, [firma, oculto]);
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m) return;
+    mover(m, grande);
+    const t = setTimeout(() => { m.resize(); encuadrar(); }, 260);
+    return () => clearTimeout(t);
+  }, [grande]);
+  // Claro / oscuro: el mapa se vuelve a pintar con los colores del tema.
+  useEffect(() => {
+    const ob = new MutationObserver(() => { if (mapa.current && indice.current) mapa.current.setStyle(estiloMapa(indice.current, document.documentElement.getAttribute("data-rp-tema") === "oscuro", ruta.current)); });
+    ob.observe(document.documentElement, { attributes: true, attributeFilter: ["data-rp-tema"] });
+    return () => ob.disconnect();
+  }, []);
+  useEffect(() => () => { marcas.current.forEach((x) => x.remove()); if (mapa.current) { mapa.current.remove(); mapa.current = null; } }, []);
+  return (
+    <div className={grande ? "rp-mapa" : "rp-mapa rp-mapa-quieto"} style={{ display: oculto ? "none" : "block", position: "relative", height: grande ? "72dvh" : alto, borderRadius: 16, overflow: "hidden", background: LINEA, border: `1px solid ${LINEA}`, zIndex: 0, transition: "height 220ms ease" }}>
+      <div ref={caja} style={{ position: "absolute", inset: 0 }} />
+      <button onClick={() => setGrande((g) => !g)} aria-label={grande ? "Achicar el mapa" : "Agrandar el mapa"} className="rp-tocar" style={{ position: "absolute", top: 10, right: 10, zIndex: 5, width: 42, height: 42, borderRadius: 12, border: "none", background: CARTA, color: TINTA, boxShadow: "0 2px 8px rgba(0,0,0,.3)", display: "flex", alignItems: "center", justifyContent: "center" }}><Ic d={grande ? I.achicar : I.ampliar} s={19} /></button>
+      <button onClick={() => setCredito((c) => !c)} aria-label="Créditos del mapa" className="rp-tocar" style={{ position: "absolute", right: 8, bottom: 8, zIndex: 5, width: 20, height: 20, borderRadius: 10, border: "none", padding: 0, background: "rgba(17,24,39,.4)", color: "#fff", fontSize: 11, fontWeight: 800, fontFamily: "inherit" }}>i</button>
+      {credito && <div style={{ position: "absolute", right: 34, bottom: 8, zIndex: 5, padding: "3px 8px", borderRadius: 8, background: "rgba(17,24,39,.8)", color: "#fff", fontSize: 11, fontWeight: 600 }}>© OpenStreetMap</div>}
+    </div>
+  );
+}
+function Mapa(props) {
+  const [viejo, setViejo] = useState(false);
+  return viejo ? <MapaViejo {...props} /> : <MapaPropio {...props} onFalla={() => setViejo(true)} />;
 }
 
 // ── Piezas ──
@@ -815,6 +914,9 @@ function Pantalla({ children }) {
         html[data-rp-tema="oscuro"] .leaflet-tile-pane{filter:grayscale(1) invert(1) contrast(.82) brightness(1.15)}
         html,body{background:${FONDO}}
         .leaflet-container{touch-action:pan-y}
+        .rp-mapa .maplibregl-canvas{outline:none}
+        .rp-mapa-quieto .maplibregl-canvas-container,.rp-mapa-quieto .maplibregl-canvas{touch-action:pan-y!important;cursor:default}
+        .rp-mapa .maplibregl-marker{z-index:2}
 
         input::placeholder{color:var(--gris);opacity:.8}
         .rp-tocar{cursor:pointer;transition:transform 90ms ease,opacity 120ms ease;-webkit-user-select:none;user-select:none;touch-action:manipulation}

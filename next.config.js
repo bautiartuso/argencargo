@@ -33,6 +33,11 @@ const nextConfig = {
         { key: 'Cross-Origin-Embedder-Policy', value: 'credentialless' },
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
       ],
+    }, {
+      // Mapa propio del reparto: los archivos llevan la versión en el nombre (mapa-v1…), así que el
+      // teléfono los guarda para siempre. Si se regenera el mapa, se sube con otro número de versión.
+      source: '/reparto/mapa/:path*',
+      headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
     }];
   },
   images: {
