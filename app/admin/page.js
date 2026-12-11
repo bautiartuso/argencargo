@@ -952,6 +952,19 @@ function recortarHistorialUps(text){
 }
 const guiasUpsEn=(text)=>[...new Set(String(text||"").toUpperCase().match(/\b1Z[0-9A-Z]{16}\b/g)||[])];
 const normGuia=(g)=>String(g||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
+// Llegada estimada que UPS muestra arriba del historial ("Estimated delivery" y abajo "Wednesday, December 16
+// by End of Day"). Solo viene cuando se copia la página entera. No trae el año: se toma el más cercano a hoy.
+const UPS_MESES=["january","february","march","april","may","june","july","august","september","october","november","december"];
+const etaUpsEn=(texto)=>{
+  const m=String(texto||"").match(/(?:estimated|scheduled)\s+delivery[^\n]*\n\s*(?:[a-z]+,\s*)?([a-z]+)\s+(\d{1,2})\b/i);
+  if(!m)return "";
+  const mes=UPS_MESES.indexOf(m[1].toLowerCase()),dia=Number(m[2]);
+  if(mes<0||!(dia>=1&&dia<=31))return "";
+  const hoy=Date.now(),y=new Date().getFullYear();
+  const d=[y-1,y,y+1].map(a=>new Date(a,mes,dia,12)).filter(x=>x.getMonth()===mes).sort((a,b)=>Math.abs(a-hoy)-Math.abs(b-hoy))[0];
+  if(!d)return "";
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+};
 // Revisado hoy (11/12/2026): se pegaron movimientos o se marcó "No hubo movimientos" (flights.ups_revisado_at).
 const upsRevisadoHoy=(f)=>!!f?.ups_revisado_at&&isoAR(f.ups_revisado_at)===hoyAR();
 const vueloUpsActivo=(f)=>f.status!=="recibido"&&!f.extraviado_at&&carrierKey(f.international_carrier)==="ups"&&!!normGuia(f.international_tracking);
@@ -10244,6 +10257,7 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
       const fos=(porVuelo[f.id]||[]).filter(fo=>fo.operation_id&&fo.operations?.status!=="cancelada");
       return {f,guia:normGuia(f.international_tracking),ops:[...new Set(fos.map(fo=>fo.operation_id))],
         clientes:[...new Set(fos.map(fo=>fo.operations?.clients?.client_code).filter(Boolean))],
+        eta:fos.map(fo=>fo.operations?.eta).filter(Boolean).map(e=>String(e).slice(0,10)).sort()[0]||"",
         entregado:fos.length>0&&fos.every(fo=>["entregada","operacion_cerrada"].includes(fo.operations?.status))};
     }).sort((a,b)=>String(a.f.dispatched_at||"").localeCompare(String(b.f.dispatched_at||""))||String(a.f.flight_code).localeCompare(String(b.f.flight_code),undefined,{numeric:true}));
   },[flights,flightOps]);
@@ -10263,6 +10277,24 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
   };
   useEffect(()=>{let vivo=true;filasRef.current.forEach(x=>{leerVuelo(x).then(d=>{if(vivo&&d)setEst(p=>p[x.f.id]?p:{...p,[x.f.id]:d});});});return()=>{vivo=false;};},[]);
   const marcar=(fid,r)=>setRes(p=>({...p,[fid]:r}));
+  // Llegada estimada (11/12/2026): UPS no la informa sola, se copia de su página. Queda en todas las
+  // operaciones del vuelo, igual que desde el detalle del vuelo.
+  const [etas,setEtas]=useState({});
+  const etasRef=useRef(etas);etasRef.current=etas;
+  const etaDe=(x)=>etasRef.current[x.f.id]!==undefined?etasRef.current[x.f.id]:x.eta;
+  const ponerEta=async(x,v)=>{
+    const r=await dq("operations",{method:"PATCH",token,filters:`?id=in.(${x.ops.join(",")})`,body:{eta:v||null},headers:{Prefer:"return=minimal"}});
+    if(r&&r.message)return false;
+    setEtas(p=>({...p,[x.f.id]:v||""}));cambios.current=true;
+    return true;
+  };
+  const guardarEta=async(x,v)=>{
+    const fid=x.f.id;setActual(fid);
+    if(!x.ops.length){marcar(fid,{t:"error",msg:"El vuelo no tiene operaciones"});return;}
+    if((v||"")===etaDe(x))return;
+    marcar(fid,{t:"guardando"});
+    marcar(fid,(await ponerEta(x,v))?{t:"eta",v:v||""}:{t:"error",msg:"No se pudo guardar la ETA"});
+  };
   // Deja anotado que el vuelo se revisó ahora: al pegar o al tocar "No hubo movimientos".
   const revisar=async(fid)=>{
     const iso=new Date().toISOString();
@@ -10292,6 +10324,7 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
     const evs=parseUpsTracking(recortarHistorialUps(texto));
     if(!evs.length){marcar(fid,{t:"vacio"});return;}
     if(!x.ops.length){marcar(fid,{t:"error",msg:"El vuelo no tiene operaciones"});return;}
+    const etaTxt=etaUpsEn(texto);
     ocupado.current.add(fid);marcar(fid,{t:"guardando"});
     try{
       const d=estRef.current[fid]||await leerVuelo(x);
@@ -10326,8 +10359,9 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
       const ultimo=nuevas.length&&(!d.ultimo||new Date(tope.occurred_at)>new Date(d.ultimo.occurred_at))?{title:sinUps(tope.title),location:sinUps(tope.location),occurred_at:tope.occurred_at}:d.ultimo;
       setEst(p=>({...p,[fid]:{ya,ultimo}}));
       if(rec)cambios.current=true;
+      const eta=etaTxt&&etaTxt!==etaDe(x)&&(await ponerEta(x,etaTxt))?etaTxt:"";
       await revisar(fid);
-      marcar(fid,nuevas.length||rec?{t:"ok",n,rec}:{t:"igual"});
+      marcar(fid,nuevas.length||rec||eta?{t:"ok",n,rec,eta}:{t:"igual"});
     }catch(e){marcar(fid,{t:"error",msg:e.message});}
     finally{ocupado.current.delete(fid);}
   };
@@ -10355,8 +10389,8 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
     const cuando=fu?`${p2(fu.getDate())}/${p2(fu.getMonth()+1)} ${p2(fu.getHours())}:${p2(fu.getMinutes())}`:"";
     const hecho=u&&/^\s*(delivered|entregad[oa])\s*\.?\s*$/i.test(String(u.title||""));
     const fr=listo?new Date(x.f.ups_revisado_at):null;
-    const txtRes=r?(r.t==="guardando"?"Guardando…":r.t==="igual"?"✓ Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):"✓ "+[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:""].filter(Boolean).join(" · ")):fr?`✓ ${p2(fr.getHours())}:${p2(fr.getMinutes())}`:"";
-    const colRes=r?(r.t==="ok"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":r.t==="igual"?"rgba(134,239,172,0.8)":"rgba(255,255,255,0.5)"):"rgba(134,239,172,0.65)";
+    const txtRes=r?(r.t==="guardando"?"Guardando…":r.t==="igual"?"✓ Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):r.t==="eta"?(r.v?`✓ ETA ${ddmm(r.v)}`:"✓ ETA quitada"):"✓ "+[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:"",r.eta?`ETA ${ddmm(r.eta)}`:""].filter(Boolean).join(" · ")):fr?`✓ ${p2(fr.getHours())}:${p2(fr.getMinutes())}`:"";
+    const colRes=r?(r.t==="ok"||r.t==="eta"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":r.t==="igual"?"rgba(134,239,172,0.8)":"rgba(255,255,255,0.5)"):"rgba(134,239,172,0.65)";
     return <div key={fid} data-ups-fila={fid} className={"ups-fila"+(on?" on":"")+(listo&&!on?" listo":"")} onClick={()=>setActual(fid)}>
       <div className="u-quien">
         <span className="u-cli">{x.clientes.join(" · ")||"—"}</span>
@@ -10369,6 +10403,7 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
       <div className="u-ult" title={u?[u.title,u.location,cuando].filter(Boolean).join(" · "):""}>
         {!d?<span className="u-sub">…</span>:u?<><span className="u-tit" style={{color:hecho?"#4ade80":"#fff"}}>{u.title}</span><span className="u-sub">{[u.location,cuando].filter(Boolean).join(" · ")}</span></>:<span className="u-sub">Sin movimientos</span>}
       </div>
+      <div className="u-eta"><span>ETA</span><div><DatePicker small value={etaDe(x)} onChange={v=>guardarEta(x,v)} placeholder="—"/></div></div>
       <input className="u-caja" ref={el=>{cajas.current[fid]=el;}} value="" onChange={()=>{}} onFocus={()=>setActual(fid)} placeholder="Pegar" data-enter-libre="1" aria-label={`Pegar movimientos de ${x.f.flight_code}`}/>
       <button type="button" className="u-nada" onClick={e=>{e.stopPropagation();sinNovedades(x);}}>No hubo movimientos</button>
       <span className="u-res" style={{color:colRes}}>{txtRes}</span>
@@ -10376,10 +10411,14 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
   };
   return <div onClick={cerrar} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
     <style>{`
-.ups-fila{display:grid;grid-template-columns:120px 190px minmax(0,1fr) 104px 152px 120px;align-items:center;gap:14px;padding:11px 14px;border-top:1px solid rgba(255,255,255,0.06);transition:background .12s}
+.ups-fila{display:grid;grid-template-columns:120px 190px minmax(0,1fr) 158px 104px 152px 120px;align-items:center;gap:14px;padding:11px 14px;border-top:1px solid rgba(255,255,255,0.06);transition:background .12s}
 .ups-fila:hover{background:rgba(255,255,255,0.025)}
 .ups-fila.on{background:rgba(232,208,152,0.07);box-shadow:inset 2px 0 0 #E8D098}
 .ups-fila.listo>.u-quien,.ups-fila.listo>.u-guia,.ups-fila.listo>.u-ult{opacity:.5}
+.u-eta{display:flex;align-items:center;gap:8px;min-width:0}
+.u-eta>span{font-size:10.5px;font-weight:800;letter-spacing:.08em;color:rgba(255,255,255,0.4)}
+.u-eta>div{flex:1;min-width:0;max-width:128px}
+.u-eta button{height:32px;padding-top:0!important;padding-bottom:0!important;border-width:1px!important;border-radius:9px!important}
 .u-quien,.u-ult{display:flex;flex-direction:column;gap:2px;min-width:0}
 .u-cli{font-size:13px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .u-fl{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;color:#E8D098}
@@ -10394,9 +10433,9 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
 .u-nada{height:32px;padding:0 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.13);background:transparent;color:rgba(255,255,255,0.6);font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap;transition:border-color .12s,color .12s,background .12s}
 .u-nada:hover{border-color:rgba(255,255,255,0.32);color:#fff;background:rgba(255,255,255,0.05)}
 .u-res{font-size:12px;font-weight:700;line-height:1.25;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-@media(max-width:980px){.ups-fila{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px}.ups-fila>.u-ult{grid-column:1/-1}.ups-fila>.u-res{grid-column:1/-1}.ups-fila>.u-res:empty{display:none}.u-tit,.u-sub{white-space:normal}}
+@media(max-width:1180px){.ups-fila{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px}.ups-fila>.u-ult,.ups-fila>.u-eta{grid-column:1/-1}.ups-fila>.u-res{grid-column:1/-1}.ups-fila>.u-res:empty{display:none}.u-tit,.u-sub{white-space:normal}}
 `}</style>
-    <div id="ups-mov" onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1140,maxHeight:"90vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#12264A 0%,#0D1B36 100%)",border:"1px solid rgba(255,255,255,0.12)",borderRadius:18,boxShadow:"0 24px 60px rgba(0,0,0,0.5)",overflow:"hidden"}}>
+    <div id="ups-mov" onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1280,maxHeight:"90vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#12264A 0%,#0D1B36 100%)",border:"1px solid rgba(255,255,255,0.12)",borderRadius:18,boxShadow:"0 24px 60px rgba(0,0,0,0.5)",overflow:"hidden"}}>
       <div style={{padding:"18px 20px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)"}}>
         <div style={{display:"flex",alignItems:"center",gap:14}}>
           {logo&&<span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",height:40,width:44,borderRadius:11,background:logo.bg,flexShrink:0}}><svg viewBox={logo.vb} style={{height:27,width:"auto",display:"block"}} role="img" aria-label="UPS"><path d={logo.d} fill={logo.fill}/></svg></span>}
