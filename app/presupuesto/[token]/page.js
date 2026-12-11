@@ -1,5 +1,6 @@
 "use client";
 import { useState, useEffect } from "react";
+import { INTERNOS_QUE_ES } from "../../../lib/internos";
 
 // Cotización del admin vista por el cliente, sin login. Compara las alternativas que se le ofrecen
 // (aéreo, marítimo LCL/FCL, marítimo integral) con sus tiempos y precios, y elige una. La elección
@@ -25,12 +26,16 @@ const EXPLICA_CERT = {
   inal: "El INAL es el certificado que exige el Estado para importar productos que tocan alimentos, como utensilios de cocina. El certificado cuesta $850.000 y dura 5 años: mientras esté vigente, tus próximas importaciones no lo vuelven a pagar. Además, cada importación paga USD 1.200 fijos por la intervención. Ya está incluido en el total.",
   seg: "La certificación de seguridad eléctrica es obligatoria para importar productos que se enchufan o usan electricidad. Cuesta $1.500.000 por certificado. Ya está incluida en el total.",
 };
-const textoCert = (l) => { const m = String(l || "").match(/^(.+?)\s*\((\d+)\s*certificados?\)\s*$/i); if (!m) return null; return /inal/i.test(m[1]) ? EXPLICA_CERT.inal : /el[eé]ctric/i.test(m[1]) ? EXPLICA_CERT.seg : null; };
+// Impuestos internos (11/12/2026): renglón propio del desglose, con el mismo "?" desplegable.
+const esInternos = (l) => /^impuestos internos/i.test(String(l || ""));
+const textoCert = (l) => { if (esInternos(l)) return INTERNOS_QUE_ES; const m = String(l || "").match(/^(.+?)\s*\((\d+)\s*certificados?\)\s*$/i); if (!m) return null; return /inal/i.test(m[1]) ? EXPLICA_CERT.inal : /el[eé]ctric/i.test(m[1]) ? EXPLICA_CERT.seg : null; };
 function EtiquetaLinea({ l, abierto, onToggle }) {
   const m = String(l || "").match(/^(.+?)\s*\((\d+)\s*certificados?\)\s*$/i);
-  if (!m) return <span>{l}</span>;
-  const n = Number(m[2]);
   const texto = textoCert(l);
+  if (!m) return texto && onToggle
+    ? <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>{l}<button type="button" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-label={`Qué es: ${l}`} aria-expanded={!!abierto} style={{ flex: "none", width: 22, height: 22, minWidth: 22, minHeight: 0, maxHeight: 22, boxSizing: "border-box", alignSelf: "center", borderRadius: "50%", border: "1px solid rgba(26,26,26,0.25)", background: abierto ? "#0A1628" : "#fff", color: abierto ? "#E8D098" : "#1a1a1a", fontSize: 12, fontWeight: 800, lineHeight: "20px", cursor: "pointer", padding: 0, textAlign: "center", fontFamily: "inherit" }}>?</button></span>
+    : <span>{l}</span>;
+  const n = Number(m[2]);
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
       <span style={{ display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 8px", borderRadius: 999, background: "#1F3B2D", color: "#E8F5E9", fontSize: 10.5, fontWeight: 900, letterSpacing: "0.08em", textTransform: "uppercase", lineHeight: 1.5 }}>✓ Certificación</span>

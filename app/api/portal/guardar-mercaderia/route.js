@@ -117,8 +117,11 @@ export async function POST(req) {
   // Reemplazo completo de la mercadería (la op está pre-vuelo, no hay nada facturado sobre estos ítems).
   await svc(`/rest/v1/operation_items?operation_id=eq.${opId}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
   for (const it of items) {
-    const ins = await svc(`/rest/v1/operation_items`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: opId, ...it }) });
+    const ins = await svc(`/rest/v1/operation_items?select=internos_rate`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ operation_id: opId, ...it }) });
     if (!ins.ok) return Response.json({ error: "no_se_guardo", detail: ins.data }, { status: 500 });
+    // Impuestos internos: la tasa la pone la base según la posición (no se le cree al navegador) y
+    // vuelve acá para que la cotización de abajo ya los incluya.
+    it.internos_rate = Array.isArray(ins.data) ? ins.data[0]?.internos_rate ?? null : null;
   }
   const description = items.length > 3 ? "Consolidado" : items.map((it) => it.description).join(", ").slice(0, 200);
   const patch = { description };

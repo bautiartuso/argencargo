@@ -412,8 +412,31 @@ function textoMedida(a) {
   const tipo = TIPO_MEDIDA[a.medida_tipo] || a.medida_tipo;
   return tipo ? `${monto} (${tipo})` : monto;
 }
+// Impuestos internos (11/12/2026, tabla impuestos_internos_ncm): si la posición está en la lista, la
+// respuesta trae internos_rate (tasa nominal que se suma al cálculo; 0 si la fila es "solo aviso") e
+// internos: { producto, tasa, nota, solo_aviso } para mostrar el cartel. Viaja pegado al antidumping
+// porque sale por los mismos caminos. Best effort: si falla la consulta no frena la clasificación.
+let _intCache = { at: 0, rows: [] };
+async function internosDeNcm(ncm) {
+  try {
+    const d = String(ncm || "").replace(/\D/g, "");
+    if (d.length < 4) return null;
+    if (Date.now() - _intCache.at > 5 * 60000) {
+      const r = await fetch(`${SB_URL}/rest/v1/impuestos_internos_ncm?activo=eq.true&select=ncm_prefix,producto,tasa,nota,solo_aviso`, { cache: "no-store", headers: { apikey: SB_KEY } });
+      _intCache = { at: Date.now(), rows: r.ok ? await r.json() : _intCache.rows };
+    }
+    const hit = _intCache.rows.map((a) => ({ ...a, p: String(a.ncm_prefix).replace(/\D/g, "") })).filter((a) => a.p && d.startsWith(a.p)).sort((a, b) => b.p.length - a.p.length)[0];
+    return hit ? { producto: hit.producto, tasa: Number(hit.tasa), nota: hit.nota || "", solo_aviso: !!hit.solo_aviso } : null;
+  } catch { return null; }
+}
+async function addInternos(obj) {
+  if (!obj?.ncm_code) return obj;
+  const i = await internosDeNcm(obj.ncm_code);
+  return i ? { ...obj, internos_rate: i.solo_aviso ? 0 : i.tasa, internos: i } : { ...obj, internos_rate: 0 };
+}
 let _adCache = { at: 0, rows: [] };
-async function addAntidumping(obj) {
+async function addAntidumping(obj0) {
+  const obj = await addInternos(obj0);
   try {
     if (!obj?.ncm_code) return obj;
     if (Date.now() - _adCache.at > 5 * 60000) {
@@ -525,7 +548,7 @@ export async function POST(req) {
       let ia = {}, iaOk = true;
       if (paraIA.length) { try { const r = await intervencionesPorDescripcion(paraIA); for (const [k, v] of Object.entries(r)) ia[paraIA[Number(k)].i] = v; } catch (e) { iaOk = false; console.error("check_items IA:", e?.message); } }
       // También el antidumping de la posición que tiene AHORA cada producto (03/12/2026).
-      const items = await Promise.all(lista.map(async (x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i], antidumping: x.ncm ? (await addAntidumping({ ncm_code: x.ncm })).antidumping || null : null })));
+      const items = await Promise.all(lista.map(async (x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i], antidumping: x.ncm ? (await addAntidumping({ ncm_code: x.ncm })).antidumping || null : null, internos: x.ncm ? await internosDeNcm(x.ncm) : null })));
       return Response.json({ items, ia: iaOk });
     }
 

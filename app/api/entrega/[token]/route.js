@@ -4,7 +4,7 @@
 import { fetchDolar } from "../../../../lib/dolar";
 import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta, consultaRetiroEspecial, mapaRetiroEspecial, claveLugar, esHoraExacta, horarioTxt } from "../../../../lib/retiro-lugar";
 import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
-import { franquiciaDe, baseConFranquicia } from "../../../../lib/calc";
+import { franquiciaDe, baseConFranquicia, tasaInternos } from "../../../../lib/calc";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
@@ -186,7 +186,7 @@ export async function GET(req, { params }) {
   const [pkgsRes, settingsRes, itemsRes, { cfg, localities }, hermanas, pagosOp, factRes] = await Promise.all([
     sbFetch(`/operation_packages?operation_id=eq.${op.id}&select=package_number,quantity,gross_weight_kg,length_cm,width_cm,height_cm,national_tracking&order=package_number.asc`),
     sbFetch(`/gi_settings?select=office_address,office_locality,office_hours,office_phone,payment_titular,payment_alias,payment_crypto_wallet&limit=1`),
-    sbFetch(`/operation_items?operation_id=eq.${op.id}&select=description,quantity,unit_price_usd,import_duty_rate,statistics_rate,iva_rate,iva_additional_rate,iigg_rate,iibb_rate&order=created_at.asc`),
+    sbFetch(`/operation_items?operation_id=eq.${op.id}&select=description,quantity,unit_price_usd,import_duty_rate,statistics_rate,iva_rate,internos_rate,iva_additional_rate,iigg_rate,iibb_rate&order=created_at.asc`),
     loadDeliveryPricing(),
     loadHermanas(op).catch(() => []),
     pagosParciales([op.id]).catch(() => ({})),
@@ -254,7 +254,7 @@ export async function GET(req, { params }) {
     const tdD = op.budget_tax_detail && typeof op.budget_tax_detail === "object" ? op.budget_tax_detail : null;
     if (tdD?.confirmado && Array.isArray(tdD.items) && tdD.items.length) {
       const r2 = (v) => Math.round(Number(v || 0) * 100) / 100;
-      const productos = tdD.items.map((x) => ({ name: x.description || "Producto", rows: [["Derechos importación", r2(x.derechos)], ["Tasa estadística", r2(x.tasaE)], ["IVA de Importación", r2(x.iva)]].filter(([, v]) => v > 0.005) }));
+      const productos = tdD.items.map((x) => ({ name: x.description || "Producto", rows: [["Derechos importación", r2(x.derechos)], ["Tasa estadística", r2(x.tasaE)], ["IVA de Importación", r2(x.iva)], ["Impuestos internos", r2(x.internos)]].filter(([, v]) => v > 0.005) }));
       const des = Number(tdD.desembolso || 0), ivaDes = Number(tdD.ivaDesembolso || 0);
       const extras = [["Desaduanaje", r2(des)], ["IVA 21% sobre desaduanaje", r2(ivaDes)]].filter(([, v]) => v > 0.005);
       taxDetail = { productos, extras, confirmado: true };
@@ -290,7 +290,10 @@ export async function GET(req, { params }) {
         if (die > 0.005) rows.push([`Derechos importación (${pct1(dr * 100)}%${fq})`, r2(die)]);
         if (tasa > 0.005) rows.push([`Tasa estadística (${pct1(te * 100)}%${fq})`, r2(tasa)]);
         if (iva > 0.005) rows.push([`IVA de Importación (${pct1(ivaR * 100)}%)`, r2(iva)]);
-        suma += die + tasa + iva;
+        // Impuestos internos (11/12/2026): renglón propio, misma base que el IVA.
+        const internos = bi * tasaInternos(it.internos_rate);
+        if (internos > 0.005) rows.push(["Impuestos internos", r2(internos)]);
+        suma += die + tasa + iva + internos;
         // Desaduanaje cargado a mano en el presupuesto (budget_tax_detail.desembolso_manual) pisa la tabla.
         if (isAereoCh) { desembTot += (op.budget_tax_detail?.desembolso_manual ? Number(op.budget_tax_detail.desembolso || 0) : getDes(cif)) * pct; }
         else {
@@ -324,7 +327,7 @@ export async function GET(req, { params }) {
         const r2 = (v) => Math.round(Number(v || 0) * 100) / 100;
         const des = Number(td.desembolso || 0);
         const ivaDes = td.ivaDesembolso != null ? Number(td.ivaDesembolso) : des * 0.21;
-        const filas = [["Derechos de importación", td.derechos], ["Tasa estadística", td.tasaE], ["IVA de importación", td.iva], ["Desaduanaje", des], ["IVA 21% sobre desaduanaje", ivaDes]]
+        const filas = [["Derechos de importación", td.derechos], ["Tasa estadística", td.tasaE], ["IVA de importación", td.iva], ["Impuestos internos", td.internos], ["Desaduanaje", des], ["IVA 21% sobre desaduanaje", ivaDes]]
           .map(([l, v]) => [l, r2(v)]).filter(([, v]) => v > 0.005);
         const suma = filas.reduce((a, [, v]) => a + v, 0);
         if (Math.abs(suma - bTaxes) <= 0.05) taxDetail = { productos: [], extras: filas };

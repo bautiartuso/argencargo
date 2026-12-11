@@ -3,7 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { ToastStack, toast, Skeleton, SkeletonTable, EmptyState, WhatsAppFab, confirmDialog, DialogHost } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import { PROVINCIAS } from "../../lib/provincias";
-import { applyAntidumpingFloor, calcOpBudget, costoPuestoEnArgentina, minKgAereoDe, bateriaUsdKg, recargoItems, tarifaAplica, tablaDesaduanaje, esPkBd, svcAereoDe, SVC_PK_BD, TARIFA_PK_BD , TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, seguroCarga } from "../../lib/calc";
+import { applyAntidumpingFloor, calcOpBudget, costoPuestoEnArgentina, minKgAereoDe, bateriaUsdKg, recargoItems, tarifaAplica, tablaDesaduanaje, esPkBd, svcAereoDe, SVC_PK_BD, TARIFA_PK_BD , TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, seguroCarga, tasaInternos } from "../../lib/calc";
+import QueEs from "../components/QueEs";
 import HolidayBanner from "../components/HolidayBanner";
 import NuevasTarifas from "./components/NuevasTarifas";
 import MaritimeCargoCards from "./components/MaritimeCargoCards";
@@ -913,7 +914,7 @@ function MercaderiaEditor({op,pkgs,items,token,client,onSaved}){
   const SMALL_GOLD={...SMALL_GHOST,border:"1px solid rgba(232,208,152,0.55)",background:"rgba(184,149,106,0.16)",color:GOLD_LIGHT};
   const usd=v=>`USD ${Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
   const numIn=({value,onChange,placeholder})=><input type="text" inputMode="decimal" value={value??""} onChange={e=>{const v=e.target.value;if(v===""||/^\d*[.,]?\d*$/.test(v))onChange(v);}} placeholder={placeholder} style={INP} onFocus={onF} onBlur={onB}/>;
-  const fromItem=it=>({id:it.id,description:it.description||"",unit_price:it.unit_price_usd!=null?String(it.unit_price_usd).replace(".",","):"",quantity:it.quantity!=null?String(it.quantity):"1",ncm_hint:"",ncm:it.ncm_code||it.import_duty_rate!=null?{ncm_code:it.ncm_code||"MANUAL",import_duty_rate:Number(it.import_duty_rate??0),statistics_rate:Number(it.statistics_rate??0),iva_rate:Number(it.iva_rate??21),
+  const fromItem=it=>({id:it.id,description:it.description||"",unit_price:it.unit_price_usd!=null?String(it.unit_price_usd).replace(".",","):"",quantity:it.quantity!=null?String(it.quantity):"1",ncm_hint:"",ncm:it.ncm_code||it.import_duty_rate!=null?{ncm_code:it.ncm_code||"MANUAL",import_duty_rate:Number(it.import_duty_rate??0),statistics_rate:Number(it.statistics_rate??0),iva_rate:Number(it.iva_rate??21),internos_rate:Number(it.internos_rate||0),
     // Reconstruir el aviso de antidumping desde lo guardado: si no, el ⚠ y el texto
     // solo se veían en la sesión en la que se clasificó el producto y desaparecían al recargar.
     ...(it.antidumping_note?{antidumping:{producto:String(it.antidumping_note).split(" · ")[0],medidaTexto:String(it.antidumping_note).split(" · ").slice(1).join(" · ")||""}}:{})}:null,ncmLoading:false,ncmError:false,package_ids:Array.isArray(it.package_ids)?it.package_ids:[]});
@@ -992,6 +993,7 @@ function MercaderiaEditor({op,pkgs,items,token,client,onSaved}){
             </div>
             {n?.hint_verdict==="diff"&&<p style={{fontSize:12,color:"#fbbf24",margin:"6px 0 0",lineHeight:1.5}}>Tu posición sugerida ({n.hint_code}) no corresponde para esta mercadería{n.hint_note?`: ${n.hint_note}`:"."}</p>}
             {n?.hint_verdict==="ok"&&<p style={{fontSize:12,color:"#4ade80",margin:"6px 0 0"}}>{t("merc.hsMatch")}</p>}
+            {(n?.internos||Number(n?.internos_rate)>0)&&<p style={{fontSize:12,color:"#fbbf24",margin:"6px 0 0",lineHeight:1.5}}>⚠ {t(n.internos?.solo_aviso?"internos.may":"internos.carries")} ({String(n.internos?.tasa??n.internos_rate).replace(".",",")} %)<QueEs titulo={t("internos.title")}>{t("internos.que")}</QueEs></p>}
             {n?.antidumping&&<p style={{fontSize:12,color:"#f87171",margin:"6px 0 0",lineHeight:1.5}}>⚠ Este producto tiene medidas antidumping para origen China ({n.antidumping.producto}{n.antidumping.medidaTexto?` · ${n.antidumping.medidaTexto}`:""}). El costo es estimativo: el equipo lo revisa antes de confirmar.</p>}
             {p.ncmError&&<div style={{marginTop:8,padding:"10px 12px",borderRadius:10,border:"1px solid rgba(255,107,107,0.35)",background:"rgba(255,107,107,0.08)"}}>
               <p style={{fontSize:12.5,color:"#ff8a8a",margin:"0 0 8px",fontWeight:600}}>No pudimos clasificar “{p.description}” automáticamente</p>
@@ -1163,7 +1165,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
   // presupuesto ya confirmado: antes vivía dentro de showEstimate, así que el cliente lo veía
   // mientras era un estimado y lo perdía justo cuando Argencargo confirmaba y tenía que pagar,
   // que es cuando más quiere saber de dónde sale cada peso.
-  const subImp=(x)=>Number(x.derechos||0)+Number(x.tasaE||0)+Number(x.iva||0)+Number(x.gastoDoc||0);
+  const subImp=(x)=>Number(x.derechos||0)+Number(x.tasaE||0)+Number(x.iva||0)+Number(x.internos||0)+Number(x.gastoDoc||0);
   const desgloseImpuestos=(label,monto,td,muted)=>{
     const detItems=Array.isArray(td?.items)?td.items.filter(x=>subImp(x)>0.005):[];
     if(detItems.length===0)return fila(label,usd(monto),{muted});
@@ -1174,6 +1176,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
     const ivaDes=Number(td.ivaDesembolso||0);
     const pctIvaDes=des>0.005?Math.round(ivaDes/des*1000)/10:null;
     const otros=Number(td.ivaAdic||0)+Number(td.iigg||0)+Number(td.iibb||0);
+    const internos=Number(td.internos||0);
     const COLS="minmax(130px,1fr) 92px 92px 92px 96px";
     const cel={fontSize:11.5,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",textAlign:"right"};
     const pctTxt=(n)=>`${Number(n||0).toLocaleString("es-AR",{maximumFractionDigits:1})}%`;
@@ -1195,7 +1198,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
           <span style={{...LBL,fontSize:9,textAlign:"right"}}>{t("imp.colSubtotal")}</span>
         </div>
         {detItems.map((x,j)=><div key={j} style={{display:"grid",gridTemplateColumns:COLS,gap:8,alignItems:"baseline",padding:"7px 0",borderBottom:j<detItems.length-1?"1px solid rgba(255,255,255,0.045)":"none"}}>
-          <span style={{fontSize:12,color:"rgba(255,255,255,0.8)",overflow:"hidden",textOverflow:"ellipsis"}}>{x.description||`${t("imp.colProduct")} ${j+1}`}</span>
+          <span style={{fontSize:12,color:"rgba(255,255,255,0.8)",overflow:"hidden",textOverflow:"ellipsis"}}>{x.description||`${t("imp.colProduct")} ${j+1}`}{Number(x.internos||0)>0.005&&<span style={{display:"block",marginTop:2,fontSize:10.5,fontWeight:700,color:"#fbbf24",whiteSpace:"nowrap"}}>+ {t("internos.title")} {usd(x.internos)}</span>}</span>
           {celda(x.derechos,td.confirmado?null:x.drPct)}
           {celda(x.tasaE,td.confirmado?null:x.tePct)}
           {celda(x.iva,td.confirmado?null:x.ivaPct)}
@@ -1205,6 +1208,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
         {!td.confirmado&&Number(td.franquicia||0)>0&&<p style={{margin:"8px 0 0",fontSize:11,color:"#4ade80"}}>✓ {t("imp.franchiseNote").replace("{n}",usd(td.franquicia))}</p>}
         {des>0.005&&pie(t("op.customsClearance"),des)}
         {ivaDes>0.005&&pie(pctIvaDes!=null?`${t("op.customsClearanceIva")} (${String(pctIvaDes).replace(".",",")}%)`:t("op.customsClearanceIva"),ivaDes)}
+        {internos>0.005&&pie(<>{t("internos.title")}<QueEs titulo={t("internos.title")}>{t("internos.que")}</QueEs></>,internos)}
         {otros>0.005&&pie(t("op.otherTaxes"),otros)}
         <div style={{display:"flex",justifyContent:"space-between",gap:12,marginTop:8,paddingTop:8,borderTop:"1px solid rgba(255,255,255,0.14)"}}>
           <span style={{fontSize:11.5,fontWeight:800,color:"#fff"}}>{t("common.total")}</span>
@@ -1220,7 +1224,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
     if(!(bTax>0))return null;
     for(const e of [op.budget_tax_detail,est?.taxDetail]){
       if(!e||!Array.isArray(e.items)||!e.items.length)continue;
-      const suma=Number(e.derechos||0)+Number(e.tasaE||0)+Number(e.iva||0)+Number(e.ivaAdic||0)+Number(e.iigg||0)+Number(e.iibb||0)+Number(e.desembolso||0)+Number(e.ivaDesembolso||0);
+      const suma=Number(e.derechos||0)+Number(e.tasaE||0)+Number(e.iva||0)+Number(e.internos||0)+Number(e.ivaAdic||0)+Number(e.iigg||0)+Number(e.iibb||0)+Number(e.desembolso||0)+Number(e.ivaDesembolso||0);
       if(!(suma>0))continue;
       const k=bTax/suma;
       // Cuando Bautista fija el presupuesto a mano (bonifica impuestos, por ejemplo), el detalle
@@ -1230,8 +1234,8 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
       if(Math.abs(k-1)>0.02)continue;
       if(Math.abs(k-1)<0.0005)return e;
       const esc=(v)=>Number(v||0)*k;
-      return {...e,derechos:esc(e.derechos),tasaE:esc(e.tasaE),iva:esc(e.iva),ivaAdic:esc(e.ivaAdic),iigg:esc(e.iigg),iibb:esc(e.iibb),desembolso:esc(e.desembolso),ivaDesembolso:esc(e.ivaDesembolso),
-        items:e.items.map(x=>({...x,derechos:esc(x.derechos),tasaE:esc(x.tasaE),iva:esc(x.iva),gastoDoc:esc(x.gastoDoc)}))};
+      return {...e,derechos:esc(e.derechos),tasaE:esc(e.tasaE),iva:esc(e.iva),internos:esc(e.internos),ivaAdic:esc(e.ivaAdic),iigg:esc(e.iigg),iibb:esc(e.iibb),desembolso:esc(e.desembolso),ivaDesembolso:esc(e.ivaDesembolso),
+        items:e.items.map(x=>({...x,derechos:esc(x.derechos),tasaE:esc(x.tasaE),iva:esc(x.iva),...(x.internos?{internos:esc(x.internos)}:{}),gastoDoc:esc(x.gastoDoc)}))};
     }
     return null;
   })();
@@ -1303,7 +1307,7 @@ function OperationDetail({op:opProp,token,client,onBack,vuelo=null,fotosBateria=
           {showEstimate&&(()=>{const td=est.taxDetail||{};const bat=Number(est.battExtra||0);const itx=Number(est.itemsExtra||0);
             // Impuestos y gasto documental en una sola fila, con el desglose por producto adentro:
             // antes el desaduanaje iba en una fila aparte Y se repetía adentro del desglose.
-            const impYGastos=Number(td.derechos||0)+Number(td.tasaE||0)+Number(td.iva||0)+Number(td.ivaAdic||0)+Number(td.iigg||0)+Number(td.iibb||0)+Number(td.desembolso||0)+Number(td.ivaDesembolso||0);
+            const impYGastos=Number(td.derechos||0)+Number(td.tasaE||0)+Number(td.iva||0)+Number(td.internos||0)+Number(td.ivaAdic||0)+Number(td.iigg||0)+Number(td.iibb||0)+Number(td.desembolso||0)+Number(td.ivaDesembolso||0);
             const rows=[
               [t("op.airFreight"),Number(est.flete||0)-bat-itx,{}],
               [t("op.batterySurcharge"),bat,{}],
@@ -1697,7 +1701,7 @@ function CalculatorPage({token,client,preset}){
     const ops=await dq("operations",{token,filters:`?client_id=eq.${client.id}&select=id,operation_code,description,created_at&order=created_at.desc&limit=10`});
     if(!Array.isArray(ops)||ops.length===0)return;
     const opIds=ops.map(o=>o.id).join(",");
-    const items=await dq("operation_items",{token,filters:`?operation_id=in.(${opIds})&select=description,unit_price_usd,quantity,ncm_code,import_duty_rate,statistics_rate,iva_rate,operation_id&order=created_at.desc`});
+    const items=await dq("operation_items",{token,filters:`?operation_id=in.(${opIds})&select=description,unit_price_usd,quantity,ncm_code,import_duty_rate,statistics_rate,iva_rate,internos_rate,operation_id&order=created_at.desc`});
     if(!Array.isArray(items))return;
     // Dedup por descripción, último uso primero
     const seen={};const dedup=[];
@@ -1705,7 +1709,7 @@ function CalculatorPage({token,client,preset}){
     setProductHistory(dedup.slice(0,8));
   })();},[client?.id,token]);
   const addFromHistorical=(it)=>{
-    setProducts(p=>[...p,{type:"general",description:it.description||"",unit_price:String(it.unit_price_usd||""),quantity:String(it.quantity||"1"),ncm:it.ncm_code?{ncm_code:it.ncm_code,ncm_description:it.description,import_duty_rate:it.import_duty_rate??35,statistics_rate:it.statistics_rate??3,iva_rate:it.iva_rate??21}:null,ncmLoading:false,ncmError:false}]);
+    setProducts(p=>[...p,{type:"general",description:it.description||"",unit_price:String(it.unit_price_usd||""),quantity:String(it.quantity||"1"),ncm:it.ncm_code?{ncm_code:it.ncm_code,ncm_description:it.description,import_duty_rate:it.import_duty_rate??35,statistics_rate:it.statistics_rate??3,iva_rate:it.iva_rate??21,internos_rate:Number(it.internos_rate||0)}:null,ncmLoading:false,ncmError:false}]);
   };
 
   const addProduct=()=>setProducts(p=>[...p,{type:"general",description:"",unit_price:"",quantity:"1",ncm:null,ncmLoading:false,ncmError:false,ncm_hint:""}]);
@@ -1862,10 +1866,12 @@ function CalculatorPage({token,client,preset}){
       const itemCertFl=certFleteTotal*pct;const itemSeg=(itemFobTax+itemCertFl)*0.01;const itemCif=itemFobTax+itemCertFl+itemSeg;
       const dr=Number(p.ncm?.import_duty_rate||0)/100;const te=Number(p.ncm?.statistics_rate||0)/100;const ivaR=Number(p.ncm?.iva_rate??21)/100;
       const derechos=itemCif*dr;const tasa_e=itemCif*te;const baseImp=itemCif+derechos+tasa_e;const iva=baseImp*ivaR;
-      let totalImp=derechos+tasa_e+iva;let extras={};
+      // Impuestos internos (11/12/2026): misma base que el IVA; concepto aparte (espejo de lib/calc.js).
+      const internos=baseImp*tasaInternos(p.ncm?.internos_rate);
+      let totalImp=derechos+tasa_e+iva+internos;let extras={};
       if(isMaritimo){const ivaAdic=baseImp*0.20;const iigg=baseImp*0.06;const iibb=baseImp*0.05;totalImp+=ivaAdic+iigg+iibb;extras={ivaAdic,iigg,iibb};}
       else{const fullTasa=getDesembolso(totalCif);const propTasa=fullTasa*pct;const ivaD=propTasa*0.21;totalImp+=propTasa+ivaD;extras={desembolso:propTasa,ivaDesemb:ivaD};}
-      return{desc:p.description||"Producto",fob:itemFob,cif:itemCif,seguro:itemSeg,derechos,tasa_e,iva,totalImp,drPct:p.ncm?.import_duty_rate||0,tePct:p.ncm?.statistics_rate||0,ivaPct:p.ncm?.iva_rate??21,...extras};
+      return{desc:p.description||"Producto",fob:itemFob,cif:itemCif,seguro:itemSeg,derechos,tasa_e,iva,internos,intPct:Number(p.ncm?.internos_rate||0),totalImp,drPct:p.ncm?.import_duty_rate||0,tePct:p.ncm?.statistics_rate||0,ivaPct:p.ncm?.iva_rate??21,...extras};
     };
 
     // Aéreo Courier Comercial (canal A) — peso facturable (max bruto/vol).
@@ -1961,7 +1967,7 @@ function CalculatorPage({token,client,preset}){
   const saveChainRef=useRef(Promise.resolve());
   // Desglose línea por línea de cada vía (se guarda en channel_alternatives.detail: lo lee Mis cotizaciones y el link público).
   const detailOf=(ch)=>{const its=ch.items||[];const sm=f=>its.reduce((a,it)=>a+Number(f(it)||0),0);const d=[];
-    if(ch.isBlanco){d.push(["Flete internacional",Number(ch.flete||0)]);if(Number(ch.battExtra)>0)d.push(["Recargo por baterías",Number(ch.battExtra)]);if(Number(ch.itemsExtra)>0)d.push(["Recargo por ítems de factura",Number(ch.itemsExtra)]);if(Number(ch.overweightSurcharge)>0)d.push(["Recargo por sobrepeso",Number(ch.overweightSurcharge)]);d.push(["Seguro",Number(ch.seguro||0)]);d.push(["Derechos de importación",sm(it=>it.derechos)]);d.push(["Tasa estadística",sm(it=>it.tasa_e)]);d.push(["IVA",sm(it=>it.iva)]);if(ch.isMar){d.push([`IVA adicional (${Math.round(TASA_IVA_ADICIONAL*100)}%)`,sm(it=>it.ivaAdic||0)]);d.push([`Ganancias · IIGG (${Math.round(TASA_IIGG*100)}%)`,sm(it=>it.iigg||0)]);d.push([`Ingresos brutos · IIBB (${Math.round(TASA_IIBB*100)}%)`,sm(it=>it.iibb||0)]);}else{d.push(["Gasto documental",sm(it=>it.desembolso)]);if(sm(it=>it.ivaDesemb)>0)d.push(["IVA sobre gasto documental",sm(it=>it.ivaDesemb)]);}}
+    if(ch.isBlanco){d.push(["Flete internacional",Number(ch.flete||0)]);if(Number(ch.battExtra)>0)d.push(["Recargo por baterías",Number(ch.battExtra)]);if(Number(ch.itemsExtra)>0)d.push(["Recargo por ítems de factura",Number(ch.itemsExtra)]);if(Number(ch.overweightSurcharge)>0)d.push(["Recargo por sobrepeso",Number(ch.overweightSurcharge)]);d.push(["Seguro",Number(ch.seguro||0)]);d.push(["Derechos de importación",sm(it=>it.derechos)]);d.push(["Tasa estadística",sm(it=>it.tasa_e)]);d.push(["IVA",sm(it=>it.iva)]);if(sm(it=>it.internos)>0.005)d.push(["Impuestos internos",sm(it=>it.internos)]);if(ch.isMar){d.push([`IVA adicional (${Math.round(TASA_IVA_ADICIONAL*100)}%)`,sm(it=>it.ivaAdic||0)]);d.push([`Ganancias · IIGG (${Math.round(TASA_IIGG*100)}%)`,sm(it=>it.iigg||0)]);d.push([`Ingresos brutos · IIBB (${Math.round(TASA_IIBB*100)}%)`,sm(it=>it.iibb||0)]);}else{d.push(["Gasto documental",sm(it=>it.desembolso)]);if(sm(it=>it.ivaDesemb)>0)d.push(["IVA sobre gasto documental",sm(it=>it.ivaDesemb)]);}}
     else{d.push([ch.key==="maritimo_a_china"?"Servicio marítimo de importación":"Servicio integral de importación",Number(ch.flete||0)+Number(ch.surcharge||0)]);if(Number(ch.battExtra)>0)d.push(["Recargo por baterías",Number(ch.battExtra)]);if(Number(ch.overweightSurcharge)>0)d.push(["Recargo por sobrepeso",Number(ch.overweightSurcharge)]);}
     return d.map(([l,v])=>[l,Math.round(v*100)/100]);};
   const buildQuoteBody=(channels,chosen)=>{
@@ -2147,6 +2153,7 @@ function CalculatorPage({token,client,preset}){
         {line(its.length===1?`Derechos de importación (${its[0].drPct}%)`:"Derechos de importación",sum(its,it=>it.derechos),{h:t("calc.help.res.derechos")})}
         {line(its.length===1?`${t("merc.statRate")} (${its[0].tePct}%)`:t("merc.statRate"),sum(its,it=>it.tasa_e),{h:t("calc.help.res.te")})}
         {line(its.length===1?`IVA (${its[0].ivaPct}%)`:"IVA",sum(its,it=>it.iva),{h:t("calc.help.res.iva")})}
+        {sum(its,it=>it.internos)>0.005&&line(<>{t("internos.title")}<QueEs titulo={t("internos.title")}>{t("internos.que")}</QueEs></>,sum(its,it=>it.internos))}
         {ch.isMar?<>{line(`IVA adicional (${Math.round(TASA_IVA_ADICIONAL*100)}%)`,sum(its,it=>it.ivaAdic||0),{h:t("calc.help.res.ivaAdic")})}{line(`Ganancias · IIGG (${Math.round(TASA_IIGG*100)}%)`,sum(its,it=>it.iigg||0),{h:t("calc.help.res.iigg")})}{line(`Ingresos brutos · IIBB (${Math.round(TASA_IIBB*100)}%)`,sum(its,it=>it.iibb||0),{h:t("calc.help.res.iibb")})}</>:<>{line("Gasto documental",sum(its,it=>it.desembolso),{h:t("calc.help.res.doc")})}{sum(its,it=>it.ivaDesemb)>0&&line("IVA sobre gasto documental",sum(its,it=>it.ivaDesemb),{h:t("calc.help.res.ivaDoc")})}</>}
         {delivCost>0&&line(t("op.homeDelivery"),delivCost,{h:t("calc.help.res.delivery")})}
       </>:<>
@@ -2290,6 +2297,7 @@ function CalculatorPage({token,client,preset}){
               {n?.ncm_code&&<div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:6}}>{[[t("quotes.duties"),n.import_duty_rate],[t("merc.statRate"),n.statistics_rate],["IVA",n.iva_rate]].map(([l,v])=><span key={l} style={{display:"inline-flex",alignItems:"center",gap:8,height:30,padding:"0 12px",borderRadius:8,border:HAIR,background:"rgba(255,255,255,0.07)"}}><span style={{fontSize:10,fontWeight:700,letterSpacing:"0.08em",textTransform:"uppercase",color:SKY}}>{l}</span><span style={{fontSize:13,fontWeight:800,color:"#fff",fontVariantNumeric:"tabular-nums"}}>{v}%</span></span>)}{n?.iva_nota&&<span title="Bien de capital con IVA reducido (planilla anexa art. 28 inc. e)" style={{display:"inline-flex",alignItems:"center",height:30,padding:"0 10px",borderRadius:8,border:"1px solid rgba(251,191,36,0.35)",background:"rgba(251,191,36,0.08)",fontSize:11.5,fontWeight:600,color:"#fcd34d"}}>IVA 10,5% · {n.iva_nota}</span>}</div>}
               {n?.hint_verdict==="diff"&&<p style={{fontSize:12,color:"#fbbf24",margin:"6px 0 0",lineHeight:1.5}}>Tu posición sugerida ({n.hint_code}) no corresponde para esta mercadería{n.hint_note?`: ${n.hint_note}`:"."}</p>}
               {n?.hint_verdict==="ok"&&<p style={{fontSize:12,color:"#4ade80",margin:"6px 0 0"}}>{t("merc.hsMatch")}</p>}
+              {(n?.internos||Number(n?.internos_rate)>0)&&<p style={{fontSize:12,color:"#fbbf24",margin:"6px 0 0",lineHeight:1.5}}>⚠ {t(n.internos?.solo_aviso?"internos.may":"internos.carries")} ({String(n.internos?.tasa??n.internos_rate).replace(".",",")} %)<QueEs titulo={t("internos.title")}>{t("internos.que")}</QueEs></p>}
               {n?.antidumping&&<p style={{fontSize:12,color:"#f87171",margin:"6px 0 0",lineHeight:1.5}}>⚠ Este producto tiene medidas antidumping para origen China ({n.antidumping.producto}{n.antidumping.medidaTexto?` · ${n.antidumping.medidaTexto}`:""}). La cotización es estimativa: el equipo la revisa antes de confirmar.</p>}
               {p.ncmError&&<div style={{marginTop:8,padding:"10px 12px",borderRadius:10,border:"1px solid rgba(255,107,107,0.35)",background:"rgba(255,107,107,0.08)"}}>
                 <p style={{fontSize:12.5,color:"#ff8a8a",margin:"0 0 8px",fontWeight:600}}>No pudimos clasificar “{p.description}” automáticamente</p>
@@ -2442,7 +2450,7 @@ function QuotesPage({token,client,onEdit,onOpenOp}){
                 {on?pill("Elegida",GOLD_LIGHT):btn(t("quotes.pickThisWay"),()=>choose(q,a),"ghost",expired)}
               </div>
               {dOpen&&<div style={{margin:"0 16px 14px",padding:"6px 16px 10px",borderRadius:10,background:"rgba(11,22,40,0.85)",border:HAIR}}>
-                {detail.map(([l,v],k)=><div key={k} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"7px 0",borderBottom:"1px solid rgba(255,255,255,0.08)"}}><span style={{fontSize:13,color:"#fff",opacity:0.92}}>{l}</span><span style={{fontSize:13.5,fontWeight:600,color:"#fff",fontVariantNumeric:"tabular-nums"}}>{usd(v)}</span></div>)}
+                {detail.map(([l,v],k)=><div key={k} style={{display:"flex",justifyContent:"space-between",gap:12,padding:"7px 0",borderBottom:"1px solid rgba(255,255,255,0.08)"}}><span style={{fontSize:13,color:"#fff",opacity:0.92}}>{/^impuestos internos/i.test(String(l))?<>{t("internos.title")}<QueEs titulo={t("internos.title")}>{t("internos.que")}</QueEs></>:l}</span><span style={{fontSize:13.5,fontWeight:600,color:"#fff",fontVariantNumeric:"tabular-nums"}}>{usd(v)}</span></div>)}
                 <div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"12px 0 2px"}}><span style={{fontSize:14,fontWeight:700,color:"#fff"}}>Total</span><span style={{fontSize:18,fontWeight:800,color:GOLD_LIGHT,fontVariantNumeric:"tabular-nums"}}>{usd(a.totalAbonar)}</span></div>
                 {a.isBlanco===false&&<p style={{fontSize:12,color:SKY,margin:"8px 0 0"}}>{t("quotes.allInShort")}</p>}
               </div>}

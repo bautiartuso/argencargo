@@ -12,6 +12,7 @@
 // POST { action:"probar", descripcion, ncm } → consulta suelta, sin vuelo y sin guardar nada
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText } from "../../../../lib/anthropic";
+import { tasaInternos } from "../../../../lib/internos.js";
 
 export const maxDuration = 120;
 export const dynamic = "force-dynamic";
@@ -29,6 +30,24 @@ const UUID = /^[0-9a-f-]{36}$/i;
 
 const conPuntos = (hs) => { const c = String(hs || "").replace(/\D/g, ""); return c.length >= 8 ? `${c.slice(0, 4)}.${c.slice(4, 6)}.${c.slice(6, 8)}` : null; };
 const normDesc = (d) => String(d || "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 300);
+
+// Impuestos internos (11/12/2026, pedido de Bautista): una posición puede pagar menos derechos y sumar
+// impuestos internos (celulares, monitores, audio y video…). No se esconde: cada alternativa avisa si los
+// lleva, cuánto serían y cuánto queda de ahorro neto. solo_aviso = la Aduana no siempre los cobra ahí.
+async function tablaInternos() {
+  const filas = arr(await sb(`/impuestos_internos_ncm?activo=eq.true&select=ncm_prefix,producto,tasa,nota,solo_aviso`)).map((a) => ({ ...a, p: String(a.ncm_prefix || "").replace(/\D/g, "") })).filter((a) => a.p);
+  return (ncm) => { const d = String(ncm || "").replace(/\D/g, ""); const h = filas.filter((a) => d.startsWith(a.p)).sort((x, y) => y.p.length - x.p.length)[0]; return h ? { tasa: Number(h.tasa), producto: h.producto, solo_aviso: !!h.solo_aviso } : null; };
+}
+// Misma vara que ahorro_usd: sobre el valor declarado (sin flete ni seguro), más derechos y estadística.
+const r2 = (v) => Math.round(v * 100) / 100;
+const internosUsd = (valor, c, i) => (i ? r2(valor * (1 + (c.die + c.te) / 100) * tasaInternos(i.tasa)) : 0);
+// Completa una alternativa con el aviso y el neto: ahorro de derechos − internos nuevos + internos que hoy paga.
+function conInternos(a, valor, actual, internosDe) {
+  const i = internosDe(a.ncm), hoy = internosDe(actual.ncm);
+  const ahorro = Math.round(valor * (actual.die + actual.te - a.die - a.te)) / 100;
+  const extra = i ? internosUsd(valor, a, i) : 0, deHoy = hoy && !hoy.solo_aviso ? internosUsd(valor, actual, hoy) : 0;
+  return { ...a, ahorro_usd: ahorro, ...(i ? { internos: { ...i, usd: extra } } : {}), neto_usd: r2(ahorro - (i && !i.solo_aviso ? extra : 0) + deHoy) };
+}
 
 // Agrupa las filas del nomenclador por código: { ncm, die, te, textos[] } (alícuota = la más alta del código).
 function porCodigo(filas) {
@@ -196,6 +215,7 @@ async function analizarVuelo(flightId, soloRapido = false) {
   // sumaría la medida.
   const adPref = arr(await sb(`/antidumping_ncm?activo=eq.true&select=ncm_prefix`)).map((a) => String(a.ncm_prefix || "").replace(/\D/g, "")).filter(Boolean);
   const conAntidumping = (ncm) => { const d = String(ncm || "").replace(/\D/g, ""); return adPref.some((p) => d.startsWith(p)); };
+  const internosDe = await tablaInternos();
 
   const out = [];
   lista.forEach((g) => {
@@ -205,10 +225,11 @@ async function analizarVuelo(flightId, soloRapido = false) {
     if (!r && !mias.length) return;
     g.items.forEach((it) => {
       const valor = Number(it.quantity || 0) * Number(it.unit_price_declared_usd || 0);
-      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].filter((a) => !conAntidumping(a.ncm)).map((a) => ({ ...a, ahorro_usd: Math.round(valor * (actual.die + actual.te - a.die - a.te)) / 100 }));
+      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].filter((a) => !conAntidumping(a.ncm)).map((a) => conInternos(a, valor, { ...actual, ncm: g.hs }, internosDe));
       const aplicada = it.hs_original ? conPuntos(it.hs_code) : null;
       if (!alternativas.length && !aplicada) return;
-      out.push({ item_id: it.id, actual: { ncm: g.hs, die: actual.die, te: actual.te }, alternativas, decision: r?.decision || null, aplicada });
+      const intHoy = internosDe(g.hs), intApl = aplicada ? internosDe(aplicada) : null;
+      out.push({ item_id: it.id, actual: { ncm: g.hs, die: actual.die, te: actual.te, ...(intHoy ? { internos: { ...intHoy, usd: internosUsd(valor, actual, intHoy) } } : {}) }, alternativas, decision: r?.decision || null, aplicada, ...(intApl ? { aplicada_internos: intApl } : {}) });
     });
   });
   return { items: out, pendientes: Math.max(0, faltan.length - tanda.length) };
@@ -261,7 +282,9 @@ export async function POST(req) {
       const alts = await analizar(desc, actual, candidatos, cods);
       const out = [];
       for (const a of alts) { let c = candidatos.find((x) => x.ncm === a.ncm); if (!c) c = (await partida(a.ncm.slice(0, 4))).get(a.ncm) || null; if (c && c.die + c.te < carga) out.push({ ...a, die: c.die, te: c.te, texto: c.textos.slice(0, 2).join(" · ") }); }
-      return json({ actual, candidatos: candidatos.length, alternativas: out });
+      // Consulta suelta: sin valor declarado, así que solo va el aviso (tasa y producto), sin montos.
+      const internosDe = await tablaInternos(), intHoy = internosDe(hs);
+      return json({ actual: { ...actual, ...(intHoy ? { internos: intHoy } : {}) }, candidatos: candidatos.length, alternativas: out.map((a) => { const i = internosDe(a.ncm); return i ? { ...a, internos: i } : a; }) });
     } catch (e) { return json({ error: String(e?.message || e).slice(0, 300) }, 502); }
   }
   if (!UUID.test(String(b.flight_id || ""))) return json({ error: "Vuelo inválido" }, 400);

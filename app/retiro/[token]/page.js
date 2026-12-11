@@ -1,6 +1,10 @@
 "use client";
 import { useState, useEffect } from "react";
 import { lugarRetiro } from "../../../lib/retiro-lugar";
+import { INTERNOS_QUE_ES } from "../../../lib/internos";
+import QueEs from "../../components/QueEs";
+// Impuestos internos (11/12/2026): el renglón lleva un "?" que explica qué son.
+const etqImp = (l) => /^impuestos internos/i.test(String(l || "")) ? <>{l}<QueEs claro titulo="Impuestos internos">{INTERNOS_QUE_ES}</QueEs></> : l;
 
 const LOGO = "https://nhfslvixhlbiyfmedmbr.supabase.co/storage/v1/object/public/assets/logo_argencargo.png";
 const NAVY = "#0A1628";
@@ -337,9 +341,9 @@ export default function EntregaPublica({ params }) {
               {taxOpen && data.tax_detail && <div style={{ padding: "8px 0 8px 12px", borderLeft: `2px solid ${LINE}`, margin: "4px 0" }}>
                 {data.tax_detail.productos.map((pr, i) => <div key={i} style={{ marginBottom: 8 }}>
                   <p style={{ fontSize: 11, fontWeight: 800, color: INK, margin: "0 0 3px" }}>{pr.name}</p>
-                  {pr.rows.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: MUTED, padding: "2px 0" }}><span>{l}</span><span style={{ fontWeight: 600, color: "#5c5646" }}>{fmt(v)}</span></div>)}
+                  {pr.rows.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: MUTED, padding: "2px 0" }}><span>{etqImp(l)}</span><span style={{ fontWeight: 600, color: "#5c5646" }}>{fmt(v)}</span></div>)}
                 </div>)}
-                {data.tax_detail.extras.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: MUTED, padding: "2px 0" }}><span>{l}</span><span style={{ fontWeight: 600, color: "#5c5646" }}>{fmt(v)}</span></div>)}
+                {data.tax_detail.extras.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: MUTED, padding: "2px 0" }}><span>{etqImp(l)}</span><span style={{ fontWeight: 600, color: "#5c5646" }}>{fmt(v)}</span></div>)}
               </div>}
             </>}
             {op.budget_seguro > 0 && <div style={{ ...rowStyle(), borderBottom: "none" }}><span>Seguro de Carga</span><span style={rowValStyle()}>{fmt(op.budget_seguro)}</span></div>}
@@ -861,9 +865,9 @@ function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBla
             {op.budget_taxes > 0 && op.taxes_billed_by_argencargo !== false && <div style={rowS}><span style={{ color: MUTED }}>Impuestos &amp; Aduana</span><span style={{ fontWeight: 700 }}>{fmt(op.budget_taxes)}</span></div>}
             {taxDetail && taxDetail.productos.map((pr, i2) => <div key={i2} style={{ padding: "4px 0 4px 12px", borderLeft: `2px solid ${LINE}` }}>
               <p style={{ fontSize: 10.5, fontWeight: 800, margin: "0 0 2px" }}>{pr.name}</p>
-              {pr.rows.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: MUTED, padding: "1px 0" }}><span>{l}</span><span>{fmt(v)}</span></div>)}
+              {pr.rows.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: MUTED, padding: "1px 0" }}><span>{etqImp(l)}</span><span>{fmt(v)}</span></div>)}
             </div>)}
-            {taxDetail && taxDetail.extras.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: MUTED, padding: "1px 0 1px 12px" }}><span>{l}</span><span>{fmt(v)}</span></div>)}
+            {taxDetail && taxDetail.extras.map(([l, v], k) => <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: MUTED, padding: "1px 0 1px 12px" }}><span>{etqImp(l)}</span><span>{fmt(v)}</span></div>)}
             {op.budget_seguro > 0 && <div style={rowS}><span style={{ color: MUTED }}>Seguro de carga</span><span style={{ fontWeight: 700 }}>{fmt(op.budget_seguro)}</span></div>}
             {Number(op.delivery_cost_usd || 0) > 0 && <div style={rowS}><span style={{ color: MUTED }}>Envío a domicilio</span><span style={{ fontWeight: 700 }}>{fmt(op.delivery_cost_usd)}</span></div>}
           </div>}

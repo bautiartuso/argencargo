@@ -2,7 +2,7 @@
 // Cotizador de Gestión Integral. Rediseñado el 13/10/2026 (una pantalla) y el 20/10/2026: origen a nivel
 // cotización, bultos propios con asignación de productos, varias fotos, Enter entre campos, autoguardado.
 import { useState, useEffect, useRef } from "react";
-import { calcOpBudget, applyAntidumpingFloor, tasaODefault, TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, tablaDesaduanaje } from "../../lib/calc";
+import { calcOpBudget, applyAntidumpingFloor, tasaODefault, TASA_IVA_ADICIONAL, TASA_IIGG, TASA_IIBB, tablaDesaduanaje, tasaInternos } from "../../lib/calc";
 import { alertDialog, toast } from "../../lib/ui";
 import { clienteDe } from "../../lib/gi-prospecto";
 import { dq, ensureFresh, uploadProductPhoto, fmtDate, fmtUSD, usd0, hace, buildQuoteWaMessage, cleanWaNumber, useMovil, C, MONO, inp, Btn, Titulo, Volver, Dato, GOLD, GOLD_LIGHT, GOLD_DEEP, GOLD_GRADIENT, P, Papel, DatoP, PillP, inpP, BtnP, Interruptor } from "./_base";
@@ -81,6 +81,11 @@ export function CotizadorWizard({token,requestId,profileId,onBack,rol}){
   // Cotizaciones viejas: el embalaje venía en cada producto. Se convierte a bultos (uno por producto).
   const paquetesLegacy=(prods)=>prods.map((p,i)=>Number(p.pkg_count||0)>0&&p.pkg_length_cm?{_id:undefined,count:String(p.pkg_count),l:String(p.pkg_length_cm),w:String(p.pkg_width_cm||""),h:String(p.pkg_height_cm||""),kg:String(p.pkg_weight_kg||""),prods:[i]}:null).filter(Boolean);
 
+  // Impuestos internos (11/12/2026): posiciones que los llevan y su tasa (tabla impuestos_internos_ncm).
+  // Acá la tasa sale de la posición del producto; las filas "solo aviso" no se suman a la cuenta.
+  const [internosTabla,setInternosTabla]=useState([]);
+  useEffect(()=>{let vivo=true;dq("impuestos_internos_ncm",{token,filters:"?activo=eq.true&select=ncm_prefix,tasa,solo_aviso"}).then(r=>{if(vivo&&Array.isArray(r))setInternosTabla(r);}).catch(()=>{});return()=>{vivo=false;};},[token]);
+  const internosDe=(ncm)=>{const d=String(ncm||"").replace(/\D/g,"");if(d.length<8)return 0;const h=internosTabla.map(a=>({...a,p:String(a.ncm_prefix).replace(/\D/g,"")})).filter(a=>a.p&&!a.solo_aviso&&d.startsWith(a.p)).sort((x,y)=>y.p.length-x.p.length)[0];return h?Number(h.tasa):0;};
   // Cargar todo: si hay un quote draft existente para este request, usarlo (con sus productos parciales).
   // Sino, usar los productos crudos del request (lo que pidió el admin) como base.
   useEffect(()=>{(async()=>{
@@ -261,6 +266,7 @@ export function CotizadorWizard({token,requestId,profileId,onBack,rol}){
       import_duty_rate:p.import_duty_rate?Number(p.import_duty_rate):0,
       statistics_rate:p.statistics_rate?Number(p.statistics_rate):0,
       iva_rate:p.iva_rate?Number(p.iva_rate):21,
+      internos_rate:internosDe(p.ncm_code)||null,
       ncm_code:p.ncm_code||null,
     }));
     const op={channel:channelKey,origin:origin==="usa"?"USA":"China",has_battery:false,has_phones:false,shipping_to_door:false,shipping_cost:0,merchandise_value_usd:items.reduce((s,it)=>s+it.unit_price_usd*it.quantity,0)};
@@ -374,13 +380,13 @@ export function CotizadorWizard({token,requestId,profileId,onBack,rol}){
     packages={packages} setPackages={setPackages}
     totalFob={totalFob} visibleChannels={visibleChannels} hiddenChannels={hiddenChannels} onToggleChannel={toggleChannel} someUSA={someUSA} honorariosPct={honorariosPct} setHonorariosPct={setHonorariosPct}
     paymentPlan={paymentPlan} setPaymentPlan={setPaymentPlan} supplierDepositPct={supplierDepositPct} setSupplierDepositPct={setSupplierDepositPct}
-    desglose={(i)=>desgloseItem({products,packages,origin,productIdx:i,visibleChannels,tariffs,config,client,totalFob})}
+    desglose={(i)=>desgloseItem({products,packages,origin,productIdx:i,visibleChannels,tariffs,config,client,totalFob,internosDe})}
     minimos={minimos} verGanancia={verGanancia} faltante={faltante} masBarato={masBarato} saving={saving} onGenerar={generar} yaEnviada={!!draftQuoteId&&lastSentStatus!=="draft"}/>;
 }
 
 // Desglose impositivo de un producto por canal A, igual que lib/calc.js. El flete certificado se
 // reparte según los bultos en que viaja cada producto (si un bulto lleva varios, por FOB entre ellos).
-function desgloseItem({products,packages,origin,productIdx,visibleChannels,tariffs,config,client,totalFob}){
+function desgloseItem({products,packages,origin,productIdx,visibleChannels,tariffs,config,client,totalFob,internosDe=()=>0}){
     const out={};
     if(!visibleChannels||!tariffs)return out;
     const p=products[productIdx];
@@ -431,7 +437,8 @@ function desgloseItem({products,packages,origin,productIdx,visibleChannels,tarif
       const te=p.statistics_rate===""||p.statistics_rate==null?0:Number(p.statistics_rate)/100;
       const ivaR=p.iva_rate===""||p.iva_rate==null?0.21:Number(p.iva_rate)/100;
       const die=iCif*dr;const tasa=iCif*te;const bi=iCif+die+tasa;const iva=bi*ivaR;
-      let total=die+tasa+iva;let desemb=0,ivaAdic=0,iigg=0,iibb=0;
+      const internos=bi*tasaInternos(internosDe(p.ncm_code));
+      let total=die+tasa+iva+internos;let desemb=0,ivaAdic=0,iigg=0,iibb=0;
       if(isMaritimo){
         const ivaAdR=tasaODefault(p.iva_additional_rate,TASA_IVA_ADICIONAL);
         const iiggR=tasaODefault(p.iigg_rate,TASA_IIGG);
@@ -442,7 +449,7 @@ function desgloseItem({products,packages,origin,productIdx,visibleChannels,tarif
         let d=120;for(const [m,a] of tbl){if(cifTotal<m){d=a;break;}}
         desemb=(d*pct)*1.21;total+=desemb;
       }
-      out[ch.key]={fob:itemFob,certFl:iCert,seguro:iSeg,cif:iCif,die,te:tasa,iva,desemb,ivaAdic,iigg,iibb,total};
+      out[ch.key]={fob:itemFob,certFl:iCert,seguro:iSeg,cif:iCif,die,te:tasa,iva,internos,desemb,ivaAdic,iigg,iibb,total};
     });
     return out;
   }
@@ -588,7 +595,7 @@ function ProductoCard({i,p,total,origin,onUpdate,onRemove,onClassify,token,desgl
       {verImp&&blancos.length>0&&<div style={{display:"grid",gridTemplateColumns:`repeat(${blancos.length},minmax(0,1fr))`,gap:8,marginTop:8}}>
         {blancos.map(([k,v])=><div key={k} style={{padding:"10px 12px",borderRadius:10,background:P.soft,border:`1px solid ${P.line}`,fontSize:12,fontVariantNumeric:"tabular-nums"}}>
           <p style={{margin:"0 0 6px",fontWeight:800,color:P.blue,fontSize:11.5}}>{k==="aereo_blanco"?"Aéreo":"Marítimo LCL/FCL"}</p>
-          {[["CIF",v.cif],["Derechos",v.die],["Tasa",v.te],["IVA",v.iva],["Desaduanaje",v.desemb],["IVA adic.",v.ivaAdic],["Ganancias",v.iigg],["IIBB",v.iibb]].filter(([,x])=>x>0).map(([l,x])=><div key={l} style={{display:"flex",justifyContent:"space-between",color:P.sub}}><span>{l}</span><span>{n2(x)}</span></div>)}
+          {[["CIF",v.cif],["Derechos",v.die],["Tasa",v.te],["IVA",v.iva],["Imp. internos",v.internos],["Desaduanaje",v.desemb],["IVA adic.",v.ivaAdic],["Ganancias",v.iigg],["IIBB",v.iibb]].filter(([,x])=>x>0).map(([l,x])=><div key={l} style={{display:"flex",justifyContent:"space-between",color:P.sub}}><span>{l}</span><span>{n2(x)}</span></div>)}
           <div style={{display:"flex",justifyContent:"space-between",marginTop:5,paddingTop:5,borderTop:`1px solid ${P.line}`,fontWeight:800,color:P.txt}}><span>Impuestos</span><span>USD {n2(v.total)}</span></div>
         </div>)}
       </div>}
