@@ -11915,6 +11915,9 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           <FeDato label="Facturable" value={kg(tFact)} color={GOLD_LIGHT} sub={`agente ↑ ${kg(tFactAg)}${tFactAg>tFact?` (+${n2(tFactAg-tFact)})`:""}`} title="Máx. bruto vs volumétrico con el divisor del agente. El agente redondea cada bulto al medio kilo para arriba."/>
           <FeDato label="/6000 ↑" value={kg(tFact6)} color="#93c5fd" title="Facturable con volumétrico a /6000 y redondeo ↑ por bulto (lo que suele cobrar el courier)"/>
           <FeDato label="Valor declarado" value={usd(totalDeclaredUSD)} sub={`${items.length} ítem${items.length!==1?"s":""} en factura`}/>
+          {/* Courier pedido al agente: con el vuelo en preparación se ve en las opciones de abajo; después queda acá. */}
+          {(()=>{const ped=flight.status!=="preparando"?parsePedido(flight.requested_carrier):null;if(!ped)return null;
+            return <div style={{gridColumn:"span 2",display:"grid",minWidth:0}}><FeDato label="Courier pedido" value={ped.viejo?ped.carrierNombre:ped.servicio.nombre} sub={`${ped.origen==="HK"?"Hong Kong":"China Mainland"}${ped.div?` · ÷${ped.div}`:""}`} title={nombrePedido(ped)}/></div>;})()}
           {flight.international_carrier&&<FeDato label="Courier" value={flight.international_carrier} sub={flight.international_tracking||null} mono/>}
           {!esEmpleado()&&Number(flight.total_cost_usd||0)>0&&<FeDato label="Costo agente" value={usd(flight.total_cost_usd)} color="#4ade80" sub={Number(flight.total_weight_kg||0)>0?`${Number(flight.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg · ${usd(Number(flight.total_cost_usd)/Number(flight.total_weight_kg))}/kg`:null}/>}
         </div>
