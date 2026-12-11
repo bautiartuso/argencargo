@@ -14,6 +14,9 @@ import { enviarPush, hayPush } from "../../../../lib/push-web";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
+// Las dos bases están en San Pablo: corriendo ahí, cada consulta tarda milésimas en vez de cruzar a
+// Estados Unidos y volver (eran más de veinte por acción, una atrás de la otra).
+export const preferredRegion = "gru1";
 
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
@@ -25,10 +28,11 @@ async function repartidorDe(token) {
   return filas(await ac(`/repartidores?token=eq.${token}&activo=eq.true&select=*&limit=1`))[0] || null;
 }
 
+// El viaje abierto con sus paradas, en una sola consulta.
 async function viajeAbierto(rep) {
-  const v = filas(await ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.abierto&select=*&order=created_at.desc&limit=1`))[0];
+  const v = filas(await ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.abierto&select=*,paradas:reparto_paradas(*)&order=created_at.desc&limit=1`))[0];
   if (!v) return null;
-  v.paradas = filas(await ac(`/reparto_paradas?viaje_id=eq.${v.id}&select=*&order=orden.asc,cargado_at.asc`));
+  v.paradas = (Array.isArray(v.paradas) ? v.paradas : []).sort((a, b) => Number(a.orden) - Number(b.orden) || String(a.cargado_at).localeCompare(String(b.cargado_at)));
   return v;
 }
 
@@ -42,10 +46,13 @@ async function replanificar(viaje, { reordenar }) {
     faltan = ordenar(faltan.map((p) => ({ ...p, franja: p.datos?.franja })), desde).map((p) => viaje.paradas.find((x) => x.id === p.id));
   }
   const lista = [...hechas, ...faltan];
-  await Promise.all(lista.map((p, i) => (p.orden === i ? null : ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ orden: i }) }))));
-  lista.forEach((p, i) => { p.orden = i; });
   const ubicadas = lista.filter((p) => p.lat != null && p.lng != null);
-  const m = await medir([oficina, ...ubicadas]);
+  // Se numeran las paradas y se mide el recorrido al mismo tiempo.
+  const [m] = await Promise.all([
+    medir([oficina, ...ubicadas]),
+    ...lista.map((p, i) => (p.orden === i ? null : ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ orden: i }) }))),
+  ]);
+  lista.forEach((p, i) => { p.orden = i; });
   const llegada = {};
   ubicadas.forEach((p, i) => { if (m.tramos[i]) llegada[p.id] = m.tramos[i]; });
   const ruta = { llegada, dibujo: m.dibujo, metros: m.metros, estimado: m.estimado };
@@ -81,30 +88,33 @@ const sumaRendir = (paradas) => {
   return t;
 };
 
+// Todo lo que muestra la app. Las lecturas que no dependen una de otra salen juntas.
 async function estado(rep) {
-  const viaje = await viajeAbierto(rep);
-  const [envios, cargadas, viejos] = await Promise.all([
+  const [viaje, envios, cargadas, viejos, oficina] = await Promise.all([
+    viajeAbierto(rep).then(async (v) => { await alDia(v, rep); return v; }),
     cargarEnvios(rep.prueba ? "prueba" : "pendientes"),
     ac(`/reparto_paradas?estado=eq.cargado&select=base,operation_id`),
     ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,reparto_paradas(base,estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
+    origenOficina(),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
   // En prueba, lo que ya pasó por el viaje abierto no vuelve a ofrecerse.
   if (rep.prueba) for (const p of viaje?.paradas || []) enAuto.add(`${p.base}:${p.operation_id}`);
-  const pendientes = await ubicar(envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`)));
-  // Intentos anteriores que no se pudieron entregar.
-  if (pendientes.length && !rep.prueba) {
-    const fall = filas(await ac(`/reparto_paradas?estado=eq.no_entregado&operation_id=in.(${pendientes.map((e) => e.id).join(",")})&select=operation_id,motivo,resuelto_at&order=resuelto_at.desc`));
-    for (const e of pendientes) { const f = fall.find((x) => x.operation_id === e.id); if (f) e.intento = { motivo: MOTIVOS[f.motivo] || f.motivo, fecha: f.resuelto_at }; }
-  }
-  await alDia(viaje, rep);
+  const sinCargar = envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`));
+  // Se ubican en el mapa y, a la vez, se buscan los intentos anteriores que no se pudieron entregar.
+  const [pendientes, intentos] = await Promise.all([
+    ubicar(sinCargar),
+    sinCargar.length && !rep.prueba ? ac(`/reparto_paradas?estado=eq.no_entregado&operation_id=in.(${sinCargar.map((e) => e.id).join(",")})&select=operation_id,motivo,resuelto_at&order=resuelto_at.desc`) : null,
+  ]);
+  const fall = filas(intentos);
+  for (const e of pendientes) { const f = fall.find((x) => x.operation_id === e.id); if (f) e.intento = { motivo: MOTIVOS[f.motivo] || f.motivo, fecha: f.resuelto_at }; }
   const terminados = filas(viejos);
   const rendir = sumaRendir([...(viaje?.paradas || []), ...terminados.flatMap((v) => v.reparto_paradas || [])]);
   return {
     ok: true,
     hoy: hoyAR(),
     repartidor: { nombre: rep.nombre, tarifa_km_ars: Number(rep.tarifa_km_ars || 0), prueba: !!rep.prueba },
-    oficina: await origenOficina(),
+    oficina,
     mybox: hayMyBox(),
     pendientes,
     viaje: viaje ? { id: viaje.id, fecha: viaje.fecha, ruta: viaje.ruta || null, paradas: viaje.paradas.map((p) => ({ id: p.id, base: p.base, codigo: p.operation_code, orden: p.orden, estado: p.estado, lat: p.lat, lng: p.lng, datos: p.datos, cobros: p.cobros, pagos: p.pagos, cajas: p.cajas, motivo: p.motivo, resuelto_at: p.resuelto_at, foto: !!p.foto_path, cambio: !!p.cambio })) } : null,
@@ -155,11 +165,11 @@ export async function POST(req, { params }) {
       viaje.paradas = [];
     }
     let ocupados = 0;
-    for (const e of envios) {
+    const altas = await Promise.all(envios.map((e) => {
       const { lat, lng, id, base, codigo, vigente, ...datos } = e;
-      const ins = await ac("/reparto_paradas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: viaje.id, base, operation_id: id, operation_code: codigo || null, orden: 999, datos, lat, lng }) });
-      if (filas(ins)[0]) viaje.paradas.push(filas(ins)[0]); else ocupados++;
-    }
+      return ac("/reparto_paradas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: viaje.id, base, operation_id: id, operation_code: codigo || null, orden: 999, datos, lat, lng }) });
+    }));
+    for (const ins of altas) { if (filas(ins)[0]) viaje.paradas.push(filas(ins)[0]); else ocupados++; }
     if (!viaje.paradas.length) { await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" }); return error("Ya los cargó otro repartidor", 409); }
     await replanificar(viaje, { reordenar: true });
     return json({ ...(await estado(rep)), aviso: ocupados ? `${ocupados} ya ${ocupados === 1 ? "lo" : "los"} había cargado otro repartidor` : null });

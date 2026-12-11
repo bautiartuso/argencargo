@@ -42,6 +42,10 @@ const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 const cuenta = (lista) => { const r = lista.filter((e) => e.base === "retiro").length, e = lista.length - r; return [e || !r ? cuantos(e, "envío", "envíos") : "", r ? cuantos(r, "retiro", "retiros") : ""].filter(Boolean).join(" · "); };
 const metodoTxt = (m) => (m === "transferencia" ? "transferencia" : m === "crypto" || m === "cripto" ? "cripto" : m === "efectivo" ? "efectivo" : "");
 
+// Metros en línea recta entre dos puntos { lat, lng }.
+const recta = (a, b) => { const g = Math.PI / 180, x = (b.lat - a.lat) * g, y = (b.lng - a.lng) * g, h = Math.sin(x / 2) ** 2 + Math.cos(a.lat * g) * Math.cos(b.lat * g) * Math.sin(y / 2) ** 2; return 6371000 * 2 * Math.asin(Math.sqrt(h)); };
+const ubicada = (p) => !!p && p.lat != null && p.lng != null;
+
 // Clave pública de las notificaciones (la misma del resto del sistema).
 const CLAVE_PUSH = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "";
 const claveBinaria = (b64) => { const t = (b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); };
@@ -92,8 +96,12 @@ function cargarLeaflet() {
 }
 
 // puntos: [{ id, lat, lng, texto, color, apagado }]  ·  linea: [[lat,lng]…]  ·  oficina: {lat,lng}
-function Mapa({ puntos, linea, oficina, alto = 230, onTocar }) {
+// Hay un solo mapa para Cargar y Ruta: al cambiar de solapa se le cambian los puntos, no se arma de nuevo
+// (armarlo de cero volvía a bajar el fondo cada vez). `oculto` lo esconde sin desarmarlo.
+function Mapa({ puntos, linea, oficina, alto = 220, onTocar, oculto }) {
   const caja = useRef(null), mapa = useRef(null), capa = useRef(null), teselas = useRef(null), limites = useRef([]);
+  const tocar = useRef(onTocar);
+  tocar.current = onTocar;
   const [falla, setFalla] = useState(false);
   const [grande, setGrande] = useState(false);
   const [credito, setCredito] = useState(false);
@@ -103,8 +111,9 @@ function Mapa({ puntos, linea, oficina, alto = 230, onTocar }) {
     if (l.length > 1) m.fitBounds(l, { padding: [34, 34], maxZoom: 15, animate: false });
     else if (l.length === 1) m.setView(l[0], 13, { animate: false });
   };
-  const firma = JSON.stringify([puntos.map((p) => [p.id, p.lat, p.lng, p.texto, p.color, p.apagado]), linea?.length, oficina?.lat]);
+  const firma = JSON.stringify([puntos.map((p) => [p.id, p.lat, p.lng, p.texto, p.color, p.apagado]), linea?.length, linea?.[1], linea?.[(linea?.length || 0) >> 1], oficina?.lat]);
   useEffect(() => {
+    if (oculto) return;
     let vivo = true;
     cargarLeaflet().then((L) => {
       if (!vivo || !caja.current) return;
@@ -124,15 +133,16 @@ function Mapa({ puntos, linea, oficina, alto = 230, onTocar }) {
       for (const p of puntos) {
         if (p.lat == null || p.lng == null) continue;
         const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "", html: `<div style="min-width:30px;height:30px;padding:0 6px;box-sizing:border-box;border-radius:15px;background:${p.apagado ? "#9CA3AF" : p.color};border:2.5px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;color:#fff;font:800 13px system-ui">${p.texto}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(capa.current);
-        if (onTocar) m.on("click", () => onTocar(p.id));
+        m.on("click", () => tocar.current?.(p.id));
         l.push([p.lat, p.lng]);
       }
       limites.current = l;
+      mapa.current.invalidateSize({ animate: false });
       encuadrar();
       setTimeout(() => mapa.current && mapa.current.invalidateSize(), 60);
     }).catch(() => vivo && setFalla(true));
     return () => { vivo = false; };
-  }, [firma]);
+  }, [firma, oculto]);
   useEffect(() => {
     const m = mapa.current;
     if (!m) return;
@@ -145,7 +155,7 @@ function Mapa({ puntos, linea, oficina, alto = 230, onTocar }) {
   useEffect(() => () => { if (mapa.current) { mapa.current.remove(); mapa.current = null; } }, []);
   if (falla) return null;
   return (
-    <div style={{ position: "relative", height: grande ? "72dvh" : alto, borderRadius: 16, overflow: "hidden", background: LINEA, border: `1px solid ${LINEA}`, zIndex: 0, transition: "height 220ms ease" }}>
+    <div style={{ display: oculto ? "none" : "block", position: "relative", height: grande ? "72dvh" : alto, borderRadius: 16, overflow: "hidden", background: LINEA, border: `1px solid ${LINEA}`, zIndex: 0, transition: "height 220ms ease" }}>
       <div ref={caja} style={{ position: "absolute", inset: 0 }} />
       <button onClick={() => setGrande((g) => !g)} aria-label={grande ? "Achicar el mapa" : "Agrandar el mapa"} className="rp-tocar" style={{ position: "absolute", top: 10, right: 10, zIndex: 1100, width: 42, height: 42, borderRadius: 12, border: "none", background: CARTA, color: TINTA, boxShadow: "0 2px 8px rgba(0,0,0,.3)", display: "flex", alignItems: "center", justifyContent: "center" }}><Ic d={grande ? I.achicar : I.ampliar} s={19} /></button>
       <button onClick={() => setCredito((c) => !c)} aria-label="Créditos del mapa" className="rp-tocar" style={{ position: "absolute", right: 8, bottom: 8, zIndex: 1100, width: 20, height: 20, borderRadius: 10, border: "none", padding: 0, background: "rgba(17,24,39,.4)", color: "#fff", fontSize: 11, fontWeight: 800, fontFamily: "inherit" }}>i</button>
@@ -324,55 +334,77 @@ function HojaNoPude({ parada, onCerrar, onGuardar, onQuitar, ocupado }) {
 }
 
 // Lista de paradas que faltan. La próxima está desplegada; las demás se abren al tocarlas. Para cambiar
-// el orden se arrastra desde las dos rayitas de la derecha.
-function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, onReordenar }) {
+// el orden se arrastra desde las dos rayitas de la derecha: la parada sigue al dedo y las demás le hacen
+// lugar. Mientras dura el arrastre la lista no se reacomoda por dentro (solo se corre a la vista) y el
+// gesto se escucha en toda la pantalla: así termina siempre, se suelte donde se suelte. Antes se
+// escuchaba en las rayitas y, si se soltaba fuera de ellas, la lista quedaba agarrada y nada se abría.
+function Paradas({ faltan, llegadas, hoy, quien, ocupado, fijo, onEntregar, onNoPude, onReordenar }) {
   const [abierta, setAbierta] = useState(null);
-  const [orden, setOrden] = useState(null); // ids en el orden que se está armando al arrastrar
-  const [agarrada, setAgarrada] = useState(null);
+  const [arrastre, setArrastre] = useState(null); // { id, desde, hasta, dy, paso }
   const filas = useRef({});
-  const lista = orden ? orden.map((id) => faltan.find((p) => p.id === id)).filter(Boolean) : faltan;
-  const idAbierta = orden ? null : abierta && lista.some((p) => p.id === abierta) ? abierta : lista[0]?.id;
+  const gesto = useRef(null);
+  const vigente = useRef(onReordenar);
+  vigente.current = onReordenar;
+  const elegida = abierta && faltan.some((p) => p.id === abierta) ? abierta : faltan[0]?.id;
+  const idAbierta = arrastre && arrastre.id === elegida ? null : elegida; // la que se arrastra viaja cerrada
+
+  const terminar = useCallback((aplicar) => {
+    const g = gesto.current;
+    if (!g) return;
+    gesto.current = null;
+    g.soltar();
+    setArrastre(null);
+    if (!aplicar || g.hasta === g.desde) return;
+    const ids = [...g.ids];
+    ids.splice(g.hasta, 0, ...ids.splice(g.desde, 1));
+    setAbierta(null);
+    vigente.current(ids);
+  }, []);
+  useEffect(() => () => { if (gesto.current) { gesto.current.soltar(); gesto.current = null; } }, []);
+  // Si la lista cambia sola a mitad del arrastre (la oficina sacó una parada), se suelta sin mover nada.
+  const idsAhora = faltan.map((p) => p.id).join();
+  useEffect(() => { if (gesto.current && gesto.current.ids.join() !== idsAhora) terminar(false); }, [idsAhora, terminar]);
 
   const empezar = (e, id) => {
-    if (ocupado) return;
+    if (fijo || gesto.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const ids = faltan.map((p) => p.id), desde = ids.indexOf(id);
+    if (desde < 0) return;
     e.preventDefault();
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
-    setAgarrada(id);
-    setOrden(lista.map((p) => p.id));
-  };
-  const mover = (e) => {
-    if (!agarrada) return;
-    const y = e.clientY;
-    setOrden((o) => {
-      if (!o) return o;
-      const desde = o.indexOf(agarrada);
-      let hasta = desde;
-      o.forEach((id, k) => {
-        const r = filas.current[id]?.getBoundingClientRect();
-        if (!r) return;
-        const medio = r.top + r.height / 2;
-        if (k < desde && y < medio) hasta = Math.min(hasta, k);
-        if (k > desde && y > medio) hasta = Math.max(hasta, k);
+    const mover = (ev) => {
+      const g = gesto.current;
+      if (!g || ev.pointerId !== g.puntero) return;
+      if (!g.medidas) {
+        // Se mide en el primer movimiento: para entonces la parada agarrada ya se cerró.
+        g.medidas = g.ids.map((x) => { const r = filas.current[x]?.getBoundingClientRect(); return r ? { arriba: r.top + window.scrollY, alto: r.height } : null; });
+        if (g.medidas.some((m) => !m)) return terminar(false);
+      }
+      const y = ev.clientY + window.scrollY, propia = g.medidas[g.desde], ultima = g.medidas[g.medidas.length - 1];
+      let hasta = g.desde;
+      g.medidas.forEach((m, k) => {
+        const medio = m.arriba + m.alto / 2;
+        if (k < g.desde && y < medio) hasta = Math.min(hasta, k);
+        if (k > g.desde && y > medio) hasta = Math.max(hasta, k);
       });
-      if (hasta === desde) return o;
-      const n = [...o];
-      n.splice(desde, 1);
-      n.splice(hasta, 0, agarrada);
-      return n;
-    });
-    if (y < 110) window.scrollBy(0, -14); else if (y > window.innerHeight - 160) window.scrollBy(0, 14);
-  };
-  const soltar = async () => {
-    if (!agarrada) return;
-    setAgarrada(null);
-    const o = orden;
-    if (o && o.join() !== faltan.map((p) => p.id).join()) await onReordenar(o);
-    setOrden(null);
-    setAbierta(null);
+      g.hasta = hasta;
+      const dy = Math.max(g.medidas[0].arriba - propia.arriba, Math.min(ultima.arriba + ultima.alto - propia.arriba - propia.alto, y - g.y0));
+      setArrastre({ id, desde: g.desde, hasta, dy, paso: propia.alto + 10 });
+      if (ev.clientY < 110) window.scrollBy(0, -14); else if (ev.clientY > window.innerHeight - 160) window.scrollBy(0, 14);
+    };
+    const subir = (ev) => { if (ev.pointerId === gesto.current?.puntero) terminar(true); };
+    const cancelar = (ev) => { if (ev.type === "blur" || ev.pointerId === gesto.current?.puntero) terminar(false); };
+    const escuchar = (f) => { window[f]("pointermove", mover); window[f]("pointerup", subir); window[f]("pointercancel", cancelar); window[f]("blur", cancelar); };
+    escuchar("addEventListener");
+    gesto.current = { id, ids, desde, hasta: desde, y0: e.clientY + window.scrollY, puntero: e.pointerId, medidas: null, soltar: () => escuchar("removeEventListener") };
+    setArrastre({ id, desde, hasta: desde, dy: 0, paso: 0 });
   };
 
-  return lista.map((p, i) => {
+  return faltan.map((p, i) => {
     const x = p.datos, eta = llegadas[p.id], fin = finFranja(x.franja), tarde = fin != null && eta > fin, abierto = idAbierta === p.id;
+    // Durante el arrastre: la agarrada sigue al dedo y las que quedan en el medio se corren un lugar.
+    const a = arrastre, mia = a?.id === p.id;
+    const corre = !a || mia ? 0 : a.desde < a.hasta && i > a.desde && i <= a.hasta ? -1 : a.hasta < a.desde && i >= a.hasta && i < a.desde ? 1 : 0;
+    const lugar = mia ? a.hasta : i + corre;
     const tel = soloNumeros(x.telefono);
     const destino = encodeURIComponent([x.calle, x.localidad, "Buenos Aires"].filter(Boolean).join(", "));
     const desde = Math.round((eta || 0) / 5) * 5;
@@ -380,10 +412,10 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, 
     const aviso = ret ? `¡Hola! Soy ${quien}.\n\nEstoy yendo a retirar la carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`
       : `¡Hola ${String(x.cliente || "").split(" ")[0]}! Soy ${quien}, de ${p.base === "mybox" ? "MyBox" : "Argencargo"}.\n\nEstoy yendo a tu domicilio con tu carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`;
     return (
-      <article key={p.id} id={`parada-${p.id}`} ref={(el) => { filas.current[p.id] = el; }} style={{ background: CARTA, borderRadius: 18, marginBottom: 10, boxShadow: agarrada === p.id ? "0 10px 28px rgba(0,0,0,.28)" : "var(--sombra)", border: `2px solid ${abierto || agarrada === p.id ? TINTA : "transparent"}`, position: "relative", zIndex: agarrada === p.id ? 5 : "auto" }}>
+      <article key={p.id} id={`parada-${p.id}`} ref={(el) => { filas.current[p.id] = el; }} style={{ background: CARTA, borderRadius: 18, marginBottom: 10, boxShadow: mia ? "0 10px 28px rgba(0,0,0,.28)" : "var(--sombra)", border: `2px solid ${abierto || mia ? TINTA : "transparent"}`, position: "relative", zIndex: mia ? 5 : "auto", transform: mia ? `translateY(${a.dy}px)` : corre ? `translateY(${corre * a.paso}px)` : undefined, transition: a && !mia ? "transform 160ms ease" : undefined }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "12px 8px 12px 14px" }}>
           <button onClick={() => setAbierta(abierto ? null : p.id)} aria-expanded={abierto} className="rp-tocar" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 12, background: "none", border: "none", padding: 0, textAlign: "left", fontFamily: "inherit", color: TINTA }}>
-            <span style={{ width: 40, height: 40, borderRadius: 20, background: colorZona(x.zona), color: "#fff", fontSize: 18, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{i + 1}</span>
+            <span style={{ width: 40, height: 40, borderRadius: 20, background: colorZona(x.zona), color: "#fff", fontSize: 18, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{lugar + 1}</span>
             <span style={{ flex: 1, minWidth: 0 }}>
               <span style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 19, fontWeight: 800, color: tarde ? ROJO : TINTA, fontVariantNumeric: "tabular-nums", lineHeight: 1.15 }}>≈ {hhmm(eta)}</span>
@@ -396,7 +428,7 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, 
             </span>
             {!abierto && !ret && noCobra(x) && <span style={{ width: 28, height: 28, borderRadius: 14, ...OK, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ic d={I.ok} s={15} w={3} /></span>}
           </button>
-          {lista.length > 1 && <span role="button" tabIndex={-1} aria-label="Arrastrar para cambiar el orden" onPointerDown={(e) => empezar(e, p.id)} onPointerMove={mover} onPointerUp={soltar} onPointerCancel={soltar} style={{ width: 44, height: 48, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: GRIS, touchAction: "none", cursor: "grab", userSelect: "none", WebkitUserSelect: "none" }}><Ic d={I.agarre} s={24} w={2.4} /></span>}
+          {faltan.length > 1 && <span role="button" tabIndex={-1} aria-label="Arrastrar para cambiar el orden" onPointerDown={(e) => empezar(e, p.id)} style={{ width: 44, height: 48, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: GRIS, touchAction: "none", cursor: mia ? "grabbing" : "grab", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}><Ic d={I.agarre} s={24} w={2.4} /></span>}
         </div>
         {abierto && (
           <div style={{ padding: "2px 16px 16px" }}>
@@ -437,6 +469,8 @@ export default function Reparto({ params }) {
   const [aviso, setAviso] = useState("");
   const [reloj, setReloj] = useState(() => Date.now());
   const primera = useRef(true);
+  const cola = useRef({ enviando: false, proximo: null }); // cambios de orden: de a uno, el último gana
+  const [ordenando, setOrdenando] = useState(false);
   // Claro u oscuro: lo elige el repartidor y queda guardado en su teléfono (si nunca eligió, sigue al sistema).
   const [tema, setTema] = useState("claro");
   useEffect(() => {
@@ -475,6 +509,7 @@ export default function Reparto({ params }) {
       const r = await fetch(`/api/reparto/${token}`, { cache: "no-store" });
       const j = await r.json();
       if (!r.ok) { setError(j.error === "link_invalido" ? "Este link ya no sirve. Pedile uno nuevo a la oficina." : "No se pudo cargar"); return; }
+      if (cola.current.enviando) return; // hay un cambio de orden en camino: su respuesta trae lo último
       setError(""); setD(j);
       if (primera.current) { primera.current = false; if (j.viaje?.paradas?.length) setTab("ruta"); }
     } catch { if (!d) setError("Sin conexión. Probá de nuevo."); }
@@ -499,6 +534,47 @@ export default function Reparto({ params }) {
       if (j.aviso) avisar(j.aviso);
       return j;
     } catch { avisar("Sin conexión"); return null; } finally { setOcupado(false); }
+  };
+
+  // Cambiar el orden a mano. La pantalla se acomoda en el momento (lista, números del mapa, horarios
+  // estimados en línea recta) y el recorrido exacto por calles llega con la respuesta del servidor.
+  // Los cambios se mandan de a uno: si se arrastra otra vez antes de la respuesta, se manda después y
+  // solo se muestra la última (dos a la vez podían dejar el orden mezclado).
+  const reordenar = (ids) => {
+    setD((x) => {
+      const v = x?.viaje;
+      if (!v) return x;
+      const hechasV = v.paradas.filter((p) => p.estado !== "cargado").sort((a, b) => String(a.resuelto_at).localeCompare(String(b.resuelto_at)));
+      const nuevas = ids.map((id) => v.paradas.find((p) => p.id === id && p.estado === "cargado")).filter(Boolean);
+      if (nuevas.length !== v.paradas.length - hechasV.length) return x;
+      const llegada = {};
+      let desde = [...hechasV].reverse().find(ubicada) || x.oficina;
+      for (const p of nuevas) {
+        if (!ubicada(p)) continue;
+        if (ubicada(desde)) { const m = Math.round(recta(desde, p) * 1.35); llegada[p.id] = { m, s: Math.round(m / (22000 / 3600)) }; }
+        desde = p;
+      }
+      const dibujo = [x.oficina, ...hechasV, ...nuevas].filter(ubicada).map((p) => [p.lat, p.lng]);
+      return { ...x, viaje: { ...v, paradas: [...hechasV, ...nuevas], ruta: { ...(v.ruta || {}), llegada, dibujo } } };
+    });
+    cola.current.proximo = ids;
+    if (!cola.current.enviando) despacharOrden();
+  };
+  const despacharOrden = async () => {
+    const c = cola.current;
+    c.enviando = true; setOrdenando(true);
+    let ultimo = null, falla = "";
+    while (c.proximo) {
+      const ids = c.proximo;
+      c.proximo = null;
+      try {
+        const r = await fetch(`/api/reparto/${token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accion: "reordenar", ids }) });
+        const j = await r.json();
+        if (r.ok) ultimo = j; else { ultimo = null; falla = j.error || "No se pudo cambiar el orden"; c.proximo = null; }
+      } catch { ultimo = null; falla = "Sin conexión: el orden no se guardó"; c.proximo = null; }
+    }
+    c.enviando = false; setOrdenando(false);
+    if (ultimo) setD(ultimo); else { avisar(falla); traer(); }
   };
 
   const paradas = d?.viaje?.paradas || [];
@@ -542,6 +618,10 @@ export default function Reparto({ params }) {
   const kmRuta = (d.viaje?.ruta?.metros || 0) / 1000;
   const ultimaLlegada = faltan.length ? llegadas[faltan[faltan.length - 1].id] : null;
   const irAParada = (id) => { const el = document.getElementById(`parada-${id}`); if (el) el.scrollIntoView({ behavior: "smooth", block: "center" }); };
+  // El mapa es uno solo para Cargar y Ruta: cada solapa le pasa sus puntos.
+  const mapa = tab === "cargar" && pend.length ? { puntos: pendVista.map((e) => ({ id: clave(e), lat: e.lat, lng: e.lng, texto: sel.has(clave(e)) ? "✓" : e.base === "retiro" ? "R" : "", color: colorZona(e.zona) })), onTocar: (id) => { const e = pend.find((x) => clave(x) === id); if (e) tildar(e); } }
+    : tab === "ruta" && paradas.length ? { linea: d.viaje.ruta?.dibujo, puntos: paradas.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, texto: p.estado === "cargado" ? String(faltan.indexOf(p) + 1) : p.estado === "entregado" ? "✓" : "✕", color: colorZona(p.datos.zona), apagado: p.estado !== "cargado" })), onTocar: irAParada }
+    : null;
 
   return (
     <Pantalla>
@@ -558,13 +638,13 @@ export default function Reparto({ params }) {
       </header>
 
       <main style={{ padding: "4px 14px calc(150px + env(safe-area-inset-bottom))" }}>
+        <Mapa oculto={!mapa} oficina={d.oficina} linea={mapa?.linea} puntos={mapa?.puntos || []} onTocar={mapa?.onTocar} />
         {tab === "cargar" && (
           <>
             {pend.length === 0 ? (
               <Vacio titulo="No hay envíos para cargar" sub="Cuando un cliente coordine un envío a domicilio aparece acá." />
             ) : (
               <>
-                <Mapa alto={210} oficina={d.oficina} puntos={pendVista.map((e) => ({ id: clave(e), lat: e.lat, lng: e.lng, texto: sel.has(clave(e)) ? "✓" : e.base === "retiro" ? "R" : "", color: colorZona(e.zona) }))} onTocar={(id) => { const e = pend.find((x) => clave(x) === id); if (e) tildar(e); }} />
                 {zonasHay.length > 1 && (
                   <div style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 2px 2px", margin: "0 -2px" }} className="rp-sinbarra">
                     <button onClick={() => setZona(null)} className="rp-tocar rp-chip" style={{ background: !zona ? FUERTE : CARTA, color: !zona ? SOBRE : TINTA, borderColor: !zona ? FUERTE : LINEA }}>Todas {pend.length}</button>
@@ -609,15 +689,14 @@ export default function Reparto({ params }) {
               <Vacio titulo="Todavía no cargaste nada" sub="Marcá lo que subiste al auto y te armo la ruta." boton="Ver qué hay para cargar" onBoton={() => setTab("cargar")} />
             ) : (
               <>
-                <Mapa alto={230} oficina={d.oficina} linea={d.viaje.ruta?.dibujo} puntos={paradas.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, texto: p.estado === "cargado" ? String(faltan.indexOf(p) + 1) : p.estado === "entregado" ? "✓" : "✕", color: colorZona(p.datos.zona), apagado: p.estado !== "cargado" }))} onTocar={irAParada} />
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "12px 4px 12px" }}>
                   <div style={{ fontSize: 14.5, fontWeight: 700, color: TINTA, fontVariantNumeric: "tabular-nums" }}>
                     {faltan.length ? `${faltan.length} ${faltan.length === 1 ? "parada" : "paradas"}` : paradas.some((p) => p.base === "retiro") ? "Todo hecho" : "Todo entregado"}{kmRuta > 0 ? ` · ${plata(kmRuta, 1)} km` : ""}{ultimaLlegada != null ? ` · terminás ≈ ${hhmm(ultimaLlegada)}` : ""}
                   </div>
-                  {faltan.length > 1 && <button disabled={ocupado} onClick={() => accion({ accion: "ordenar" })} className="rp-tocar rp-chip" style={{ background: CARTA, color: TINTA, borderColor: LINEA }}><Ic d={I.orden} s={15} />Ordenar</button>}
+                  {faltan.length > 1 && <button disabled={ocupado || ordenando} onClick={() => accion({ accion: "ordenar" })} className="rp-tocar rp-chip" style={{ background: CARTA, color: TINTA, borderColor: LINEA }}><Ic d={I.orden} s={15} />Ordenar</button>}
                 </div>
 
-                <Paradas faltan={faltan} llegadas={llegadas} hoy={d.hoy} quien={d.repartidor.nombre} ocupado={ocupado} onEntregar={(p) => setHoja({ tipo: "entregar", parada: p })} onNoPude={(p) => setHoja({ tipo: "nopude", parada: p })} onReordenar={(ids) => accion({ accion: "reordenar", ids })} />
+                <Paradas faltan={faltan} llegadas={llegadas} hoy={d.hoy} quien={d.repartidor.nombre} ocupado={ocupado || ordenando} fijo={ocupado} onEntregar={(p) => setHoja({ tipo: "entregar", parada: p })} onNoPude={(p) => setHoja({ tipo: "nopude", parada: p })} onReordenar={reordenar} />
 
                 {faltan.length === 0 && (
                   <button disabled={ocupado} onClick={async () => { const j = await accion({ accion: "terminar" }); if (j?.cierre) { setHoja({ tipo: "cierre", cierre: j.cierre }); setTab("plata"); } }} className="rp-tocar" style={{ width: "100%", height: 60, borderRadius: 16, border: "none", background: FUERTE, color: SOBRE, fontSize: 18, fontWeight: 800, fontFamily: "inherit", marginBottom: 14 }}>{ocupado ? "Cerrando…" : "Terminar viaje"}</button>
