@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 // Las dos bases están en San Pablo: corriendo ahí, cada consulta tarda milésimas en vez de cruzar a
 // Estados Unidos y volver (eran más de veinte por acción, una atrás de la otra).
-export const preferredRegion = "gru1";
+// Región: San Pablo, al lado de las dos bases. Se fija en vercel.json (functions → app/api/reparto/**).
 
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });

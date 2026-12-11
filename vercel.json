@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "app/api/reparto/**/*": {
+      "regions": ["gru1"]
+    }
+  },
   "crons": [
     {
       "path": "/api/tracking/sync",

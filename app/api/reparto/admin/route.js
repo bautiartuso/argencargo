@@ -9,7 +9,6 @@ import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto } from "../../../../li
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
 
 export const dynamic = "force-dynamic";
-export const preferredRegion = "gru1"; // al lado de las bases (San Pablo)
 
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
