@@ -2,7 +2,8 @@
 // GET  → repartidores, viajes de los últimos 60 días con sus paradas y lo que falta cargar en algún auto.
 // POST → { accion }: repartidor (alta/edición) · tarifa (solo el valor por km) · borrar_repartidor ·
 //        link (link nuevo) · km (corregir kilómetros) · pagado (viaje pagado sí/no) ·
-//        rendido (la plata del viaje ya se rindió) · borrar_viaje.
+//        rendido (la plata del viaje ya se rindió) · borrar_viaje ·
+//        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto } from "../../../../lib/reparto";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
@@ -12,17 +13,29 @@ export const dynamic = "force-dynamic";
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
 const num = (v) => Number(String(v ?? "").replace(/\./g, "").replace(",", ".")) || 0;
+const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+// "9", "930", "9:30", "14.30" → "09:00", "09:30", "14:30". Vacío → "". Si no se entiende → null.
+const horaDe = (t) => {
+  const s = String(t || "").trim();
+  if (!s) return "";
+  const m = s.match(/^(\d{1,2})(?:[:.h ]?(\d{2}))?$/);
+  if (!m) return null;
+  const h = Number(m[1]), mi = Number(m[2] || 0);
+  return h > 23 || mi > 59 ? null : `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`;
+};
 const esId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ""));
 
 async function panel() {
   const desde = new Date(Date.now() - 60 * 86400e3).toISOString().slice(0, 10);
-  const [reps, viajes, envios, cargadas] = await Promise.all([
+  const [reps, viajes, envios, cargadas, rets] = await Promise.all([
     ac("/repartidores?select=*&order=activo.desc,nombre.asc"),
-    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo)&order=created_at.desc&limit=200`),
+    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo,pagos,cajas)&order=created_at.desc&limit=200`),
     cargarEnvios("pendientes"),
     ac("/reparto_paradas?estado=eq.cargado&select=base,operation_id"),
+    ac("/reparto_retiros?estado=eq.pendiente&select=id,nombre,direccion,localidad,telefono,dia,franja,bultos,llevar_usd,llevar_ars,notas"),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
+  const retiro = Object.fromEntries(filas(rets).map((r) => [r.id, r]));
   return {
     ok: true,
     mybox: hayMyBox(),
@@ -31,7 +44,7 @@ async function panel() {
       const km = Number(v.km_manual ?? v.km ?? 0);
       return { ...v, km_final: km, pago_final: v.km_manual != null ? Math.round(km * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0), paradas: (v.reparto_paradas || []).sort((a, b) => a.orden - b.orden), reparto_paradas: undefined };
     }),
-    sin_cargar: envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`)).map((e) => ({ base: e.base, codigo: e.codigo, cliente: e.cliente, localidad: e.localidad, dia: e.dia, franja: e.franja })),
+    sin_cargar: envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`)).map((e) => ({ base: e.base, codigo: e.codigo, cliente: e.cliente, localidad: e.localidad, dia: e.dia, franja: e.franja, ...(e.base === "retiro" ? { id: e.id, calle: e.calle, bultos: e.bultos, llevar: e.llevar, retiro: retiro[e.id] || null } : {}) })),
   };
 }
 
@@ -79,24 +92,29 @@ export async function POST(req) {
     const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&select=id,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,repartidores(nombre,prueba),reparto_paradas(id,base,operation_id,operation_code,costo)`))[0];
     if (!v) return error("Ese viaje no existe", 404);
     const paradas = v.reparto_paradas || [];
+    // El flete local se anota en las operaciones: los retiros no tienen dónde anotarlo, así que el viaje
+    // entero se reparte entre las entregas. Un viaje de solo retiros se paga sin anotar costo en ninguna.
+    const deOps = paradas.filter((p) => p.base !== "retiro");
+    let aviso = null;
     if (b.si && !v.pagado_at) {
       const metodo = b.metodo === "transferencia" ? "transferencia" : "efectivo";
       const pago = v.km_manual != null ? Math.round(Number(v.km_manual) * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0);
-      if (!v.repartidores?.prueba && pago > 0 && paradas.length) {
+      if (!v.repartidores?.prueba && pago > 0 && deOps.length) {
         let hecho;
-        try { hecho = await anotarCostoViaje({ paradas, pagoArs: pago, metodo, quien: v.repartidores?.nombre || "repartidor" }); } catch (e) { return error(e.message, 502); }
+        try { hecho = await anotarCostoViaje({ paradas: deOps, pagoArs: pago, metodo, quien: v.repartidores?.nombre || "repartidor" }); } catch (e) { return error(e.message, 502); }
         await Promise.all(hecho.map((h) => ac(`/reparto_paradas?id=eq.${h.parada_id}`, { method: "PATCH", body: JSON.stringify({ costo: h.costo }) })));
-      }
+      } else if (!v.repartidores?.prueba && pago > 0 && paradas.length) aviso = "Pagado. Fue un viaje de solo retiros: el costo no quedó anotado en ninguna operación.";
       await ac(`/reparto_viajes?id=eq.${v.id}`, { method: "PATCH", body: JSON.stringify({ pagado_at: ahora, pago_metodo: metodo }) });
     } else if (!b.si && v.pagado_at) {
       await quitarCostoViaje(paradas);
       await ac(`/reparto_paradas?viaje_id=eq.${v.id}`, { method: "PATCH", body: JSON.stringify({ costo: null }) });
       await ac(`/reparto_viajes?id=eq.${v.id}`, { method: "PATCH", body: JSON.stringify({ pagado_at: null, pago_metodo: null }) });
     }
+    if (aviso) return json({ ...(await panel()), aviso });
   } else if (b.accion === "anotar") {
     // Reintenta anotar un cobro que no se pudo anotar, o lo da por cargado a mano.
     const p = filas(await ac(`/reparto_paradas?id=eq.${b.parada_id}&select=id,base,operation_id,cobros,anotado,reparto_viajes(repartidores(nombre,prueba))`))[0];
-    if (!p || p.anotado?.ok) return json(await panel());
+    if (!p || p.anotado?.ok || p.base === "retiro") return json(await panel());
     const r = b.a_mano ? { ok: true, a_mano: true } : p.reparto_viajes?.repartidores?.prueba ? null : await anotarCobro({ base: p.base, opId: p.operation_id, cobros: p.cobros, quien: p.reparto_viajes?.repartidores?.nombre || "repartidor" });
     if (r) await ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ anotado: r }) });
     if (r && !r.ok) return json({ ...(await panel()), aviso: r.motivo });
@@ -119,6 +137,34 @@ export async function POST(req) {
     if (!v) return error("Ese viaje no existe", 404);
     if (!v.repartidores?.prueba && (v.reparto_paradas || []).some((p) => p.estado === "entregado")) return error("Ese viaje tiene entregas hechas");
     await ac(`/reparto_viajes?id=eq.${v.id}`, { method: "DELETE" });
+  } else if (b.accion === "retiro") {
+    // Alta o corrección de un retiro: mandar al flete a una dirección, en un horario, a buscar cajas y/o
+    // a dejar plata. Una vez hecho ya no se corrige (queda en el viaje).
+    if (b.id && !esId(b.id)) return error("Falta el retiro");
+    const nombre = String(b.nombre || "").trim().slice(0, 80), direccion = String(b.direccion || "").trim().slice(0, 160);
+    if (!nombre) return error("Falta dónde o a quién se le retira");
+    if (!direccion || !/\d/.test(direccion)) return error("Falta la dirección con la altura");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.dia || ""))) return error("Falta el día");
+    const desde = horaDe(b.desde), hasta = horaDe(b.hasta);
+    if (desde == null || hasta == null) return error("Revisá el horario");
+    if (!!desde !== !!hasta) return error("Poné desde y hasta qué hora");
+    if (desde && hasta <= desde) return error("El horario termina antes de empezar");
+    const fila = {
+      nombre, direccion, dia: b.dia, franja: desde ? `${desde} a ${hasta}` : null,
+      localidad: String(b.localidad || "").trim().slice(0, 80) || null, telefono: String(b.telefono || "").trim().slice(0, 40) || null,
+      bultos: Math.min(9999, Math.max(0, Math.round(num(b.bultos)))) || null,
+      llevar_usd: Math.max(0, r2(num(b.llevar_usd))), llevar_ars: Math.max(0, r2(num(b.llevar_ars))),
+      notas: String(b.notas || "").trim().slice(0, 300) || null,
+    };
+    const r = b.id
+      ? await ac(`/reparto_retiros?id=eq.${b.id}&estado=eq.pendiente`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(fila) })
+      : await ac("/reparto_retiros", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(fila) });
+    if (!filas(r)[0]) return error("No se pudo guardar", 500);
+  } else if (b.accion === "borrar_retiro") {
+    // Si alguna vez estuvo en un viaje queda cancelado (para no dejar paradas huérfanas); si no, se borra.
+    if (!esId(b.id)) return error("Falta el retiro");
+    const usado = filas(await ac(`/reparto_paradas?base=eq.retiro&operation_id=eq.${b.id}&select=id&limit=1`)).length > 0;
+    await ac(`/reparto_retiros?id=eq.${b.id}&estado=eq.pendiente`, usado ? { method: "PATCH", body: JSON.stringify({ estado: "cancelado" }) } : { method: "DELETE" });
   } else return error("Acción desconocida");
 
   return json(await panel());

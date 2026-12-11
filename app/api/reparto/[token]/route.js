@@ -5,6 +5,8 @@
 // Al entregar se marca la operación como entregada en su sistema y queda una nota con lo que cobró; el
 // cobro lo registra la oficina (no se toca la plata de la operación desde acá). Los repartidores de
 // prueba ven entregas ya hechas y no escriben nada en las operaciones.
+// Retiros (11/12/2026): paradas con base "retiro" que no son una operación (ir a buscar cajas y/o dejar
+// plata). Al confirmarlo se guarda cuántas cajas trajo y si dejó la plata; no se toca ninguna operación.
 import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, ordenar, medir, subirFoto } from "../../../../lib/reparto";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro } from "../../../../lib/reparto-plata";
@@ -16,7 +18,7 @@ export const maxDuration = 30;
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
 const EN_CAMINO = ["pendiente", "en_deposito_origen", "en_preparacion", "en_transito", "arribo_argentina", "en_aduana"];
-const MOTIVOS = { no_estaba: "no había nadie", direccion: "la dirección está mal", rechazo: "no lo quiso recibir", sin_pago: "no tenía el pago", otro: "otro motivo" };
+const MOTIVOS = { no_estaba: "no había nadie", direccion: "la dirección está mal", rechazo: "no lo quiso recibir", sin_pago: "no tenía el pago", sin_carga: "no tenían la carga lista", otro: "otro motivo" };
 
 async function repartidorDe(token) {
   if (!/^[a-f0-9]{16,64}$/.test(String(token || ""))) return null;
@@ -59,11 +61,16 @@ async function alDia(viaje, rep) {
   if (!viaje || rep.prueba) return;
   const carg = viaje.paradas.filter((p) => p.estado === "cargado");
   if (!carg.length) return;
-  const vivos = await cargarEnvios({ ids: { argencargo: carg.filter((p) => p.base === "argencargo").map((p) => p.operation_id), mybox: carg.filter((p) => p.base === "mybox").map((p) => p.operation_id) } });
+  const de = (base) => carg.filter((p) => p.base === base).map((p) => p.operation_id);
+  const vivos = await cargarEnvios({ ids: { argencargo: de("argencargo"), mybox: de("mybox"), retiro: de("retiro") } });
   for (const p of carg) {
     const e = vivos.find((x) => x.base === p.base && x.id === p.operation_id);
     if (!e) continue;
-    p.datos = { ...p.datos, saldo: e.saldo, pagado: e.pagado, metodo: e.metodo, telefono: e.telefono || p.datos.telefono, llega_con: e.llega_con, franja: e.franja || p.datos.franja };
+    if (p.base === "retiro") {
+      // Un retiro lo puede corregir la oficina con el auto ya en la calle: se muestra lo último que cargó.
+      const { id, base, codigo, vigente, ...vivo } = e;
+      p.datos = { ...p.datos, ...vivo };
+    } else p.datos = { ...p.datos, saldo: e.saldo, pagado: e.pagado, metodo: e.metodo, telefono: e.telefono || p.datos.telefono, llega_con: e.llega_con, franja: e.franja || p.datos.franja };
     p.cambio = !e.vigente;
   }
 }
@@ -79,7 +86,7 @@ async function estado(rep) {
   const [envios, cargadas, viejos] = await Promise.all([
     cargarEnvios(rep.prueba ? "prueba" : "pendientes"),
     ac(`/reparto_paradas?estado=eq.cargado&select=base,operation_id`),
-    ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,reparto_paradas(estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
+    ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,reparto_paradas(base,estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
   // En prueba, lo que ya pasó por el viaje abierto no vuelve a ofrecerse.
@@ -100,12 +107,12 @@ async function estado(rep) {
     oficina: await origenOficina(),
     mybox: hayMyBox(),
     pendientes,
-    viaje: viaje ? { id: viaje.id, fecha: viaje.fecha, ruta: viaje.ruta || null, paradas: viaje.paradas.map((p) => ({ id: p.id, base: p.base, codigo: p.operation_code, orden: p.orden, estado: p.estado, lat: p.lat, lng: p.lng, datos: p.datos, cobros: p.cobros, motivo: p.motivo, resuelto_at: p.resuelto_at, foto: !!p.foto_path, cambio: !!p.cambio })) } : null,
+    viaje: viaje ? { id: viaje.id, fecha: viaje.fecha, ruta: viaje.ruta || null, paradas: viaje.paradas.map((p) => ({ id: p.id, base: p.base, codigo: p.operation_code, orden: p.orden, estado: p.estado, lat: p.lat, lng: p.lng, datos: p.datos, cobros: p.cobros, pagos: p.pagos, cajas: p.cajas, motivo: p.motivo, resuelto_at: p.resuelto_at, foto: !!p.foto_path, cambio: !!p.cambio })) } : null,
     plata: {
       rendir,
       viajes: terminados.map((v) => {
         const km = Number(v.km_manual ?? v.km ?? 0);
-        return { id: v.id, fecha: v.fecha, km, pago: v.km_manual != null ? Math.round(km * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0), pagado: !!v.pagado_at, entregas: (v.reparto_paradas || []).filter((p) => p.estado === "entregado").length };
+        return { id: v.id, fecha: v.fecha, km, pago: v.km_manual != null ? Math.round(km * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0), pagado: !!v.pagado_at, entregas: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base !== "retiro").length, retiros: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base === "retiro").length };
       }),
     },
   };
@@ -150,7 +157,7 @@ export async function POST(req, { params }) {
     let ocupados = 0;
     for (const e of envios) {
       const { lat, lng, id, base, codigo, vigente, ...datos } = e;
-      const ins = await ac("/reparto_paradas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: viaje.id, base, operation_id: id, operation_code: codigo, orden: 999, datos, lat, lng }) });
+      const ins = await ac("/reparto_paradas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: viaje.id, base, operation_id: id, operation_code: codigo || null, orden: 999, datos, lat, lng }) });
       if (filas(ins)[0]) viaje.paradas.push(filas(ins)[0]); else ocupados++;
     }
     if (!viaje.paradas.length) { await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" }); return error("Ya los cargó otro repartidor", 409); }
@@ -206,14 +213,26 @@ export async function POST(req, { params }) {
     await alDia(viaje, rep);
     const ahora = new Date().toISOString();
     const entregado = b.accion === "entregar";
-    const cobros = entregado ? (Array.isArray(b.cobros) ? b.cobros : []).map((c) => ({ monto: Math.round(Number(String(c.monto).replace(",", ".")) * 100) / 100, moneda: c.moneda === "ARS" ? "ARS" : "USD", metodo: "efectivo" })).filter((c) => c.monto > 0).slice(0, 4) : [];
+    const esRetiro = p.base === "retiro";
+    // Retiro: la plata que llevaba para dejar ahí se la dio la oficina. Si la dejó queda en `pagos`; si no
+    // la dejó (o no pudo retirar) la sigue teniendo él: va en `cobros` con devuelve y entra en lo que
+    // tiene para rendir. No hay nada que cobrar.
+    const llevaba = esRetiro ? ["USD", "ARS"].map((moneda) => ({ monto: Math.round(Number(p.datos?.llevar?.[moneda] || 0) * 100) / 100, moneda })).filter((c) => c.monto > 0) : [];
+    if (esRetiro && entregado && llevaba.length && typeof b.dejo !== "boolean") return error("Marcá si dejaste la plata");
+    const dejo = esRetiro && entregado && llevaba.length > 0 && b.dejo === true;
+    const cobros = esRetiro ? (dejo ? [] : llevaba.map((c) => ({ ...c, metodo: "efectivo", devuelve: true })))
+      : entregado ? (Array.isArray(b.cobros) ? b.cobros : []).map((c) => ({ monto: Math.round(Number(String(c.monto).replace(",", ".")) * 100) / 100, moneda: c.moneda === "ARS" ? "ARS" : "USD", metodo: "efectivo" })).filter((c) => c.monto > 0).slice(0, 4) : [];
+    const cajas = esRetiro && entregado ? Math.max(0, Math.min(9999, Math.round(Number(String(b.cajas ?? "").replace(/\D/g, "")) || 0))) : null;
     const motivo = entregado ? null : MOTIVOS[b.motivo] ? b.motivo : "otro";
     const nota = String(b.nota || "").trim().slice(0, 300) || null;
     const foto_path = entregado && b.foto ? await subirFoto(`${viaje.id}/${p.id}.jpg`, b.foto) : null;
-    const upd = await ac(`/reparto_paradas?id=eq.${p.id}&estado=eq.cargado`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ estado: entregado ? "entregado" : "no_entregado", cobros: cobros.length ? cobros : null, motivo, nota, resuelto_at: ahora, datos: p.datos, foto_path }) });
+    const upd = await ac(`/reparto_paradas?id=eq.${p.id}&estado=eq.cargado`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ estado: entregado ? "entregado" : "no_entregado", cobros: cobros.length ? cobros : null, pagos: dejo ? llevaba : null, cajas, motivo, nota, resuelto_at: ahora, datos: p.datos, foto_path }) });
     if (!filas(upd)[0]) return error("No se pudo guardar", 500);
     Object.assign(p, filas(upd)[0]);
-    if (!rep.prueba) {
+    if (!rep.prueba && esRetiro) {
+      // El retiro queda hecho; si no se pudo, sigue pendiente y vuelve a aparecer para cargar.
+      if (entregado) await ac(`/reparto_retiros?id=eq.${p.operation_id}&estado=eq.pendiente`, { method: "PATCH", body: JSON.stringify({ estado: "hecho", hecho_at: ahora }) });
+    } else if (!rep.prueba) {
       const cobroTxt = cobros.length ? `Cobró en efectivo ${cobros.map((c) => `${c.moneda} ${c.monto.toLocaleString("es-AR")}`).join(" + ")}` : p.datos?.pagado ? "Ya estaba paga" : "No cobró nada";
       // 1) La operación queda entregada en su sistema.
       if (entregado && p.base === "argencargo") {

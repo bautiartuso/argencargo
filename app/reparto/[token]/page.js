@@ -2,6 +2,8 @@
 // App de los repartidores (13/11/2026) — pensada solo para el teléfono.
 // Tres pantallas: Cargar (lo que hay para repartir, por zona), Ruta (paradas en orden, con mapa, hora
 // estimada y cobro) y Plata (lo que tiene para rendir y lo que se le debe por kilómetro).
+// Retiros (11/12/2026): paradas con base "retiro" que no son un envío: ir a buscar cajas y/o dejar la
+// plata que le dio la oficina. Se ven en violeta, no se cobra nada y se confirman con "Retirado".
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { comprimirImagen } from "../../../lib/img";
 
@@ -13,6 +15,9 @@ const ZONAS = { CABA: "#2563EB", Norte: "#0D9488", Oeste: "#D97706", Sur: "#DB27
 const colorZona = (z) => ZONAS[z] || "#6B7280";
 const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const MOTIVOS = [["no_estaba", "No había nadie"], ["direccion", "La dirección está mal"], ["rechazo", "No lo quiso recibir"], ["sin_pago", "No tenía el pago"], ["otro", "Otro motivo"]];
+const MOTIVOS_RETIRO = [["no_estaba", "No había nadie"], ["direccion", "La dirección está mal"], ["sin_carga", "No tenían la carga lista"], ["otro", "Otro motivo"]];
+const motivoTxt = (k) => ([...MOTIVOS, ...MOTIVOS_RETIRO].find((m) => m[0] === k) || [0, "otro motivo"])[1].toLowerCase();
+const RETIRO = { background: "var(--ret-f)", color: "var(--ret-t)" };
 
 const plata = (n, dec = 0) => Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
 const usd = (n) => `USD ${plata(n, Number(n) % 1 ? 2 : 0)}`;
@@ -27,6 +32,14 @@ const diaTxt = (iso, hoy) => {
   const f = `${DIAS[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
   return dif === 0 ? `Hoy · ${f}` : dif === 1 ? `Mañana · ${f}` : dif < 0 ? `Atrasado · ${f}` : f.charAt(0).toUpperCase() + f.slice(1);
 };
+// "USD 500 + $ 20.000": la plata de un retiro (la que tiene que dejar, la que dejó o con la que vuelve).
+// Cada importe con espacio duro, para que el renglón no corte "USD" de su número.
+const montos = (lista) => (lista || []).filter((c) => Number(c.monto) > 0).map((c) => (c.moneda === "ARS" ? `$ ${plata(c.monto)}` : usd(c.monto)).replace(/ /g, "\u00A0")).join(" + ");
+const llevarTxt = (l) => montos([{ monto: l?.USD, moneda: "USD" }, { monto: l?.ARS, moneda: "ARS" }]);
+const cajasTxt = (n) => `${n} ${Number(n) === 1 ? "caja" : "cajas"}`;
+const cuantos = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
+// "3 envíos · 1 retiro"
+const cuenta = (lista) => { const r = lista.filter((e) => e.base === "retiro").length, e = lista.length - r; return [e || !r ? cuantos(e, "envío", "envíos") : "", r ? cuantos(r, "retiro", "retiros") : ""].filter(Boolean).join(" · "); };
 const metodoTxt = (m) => (m === "transferencia" ? "transferencia" : m === "crypto" || m === "cripto" ? "cripto" : m === "efectivo" ? "efectivo" : "");
 
 // Clave pública de las notificaciones (la misma del resto del sistema).
@@ -142,7 +155,9 @@ function Mapa({ puntos, linea, oficina, alto = 230, onTocar }) {
 }
 
 // ── Piezas ──
-const Marca = ({ base, codigo }) => (
+const Marca = ({ base, codigo }) => base === "retiro" ? (
+  <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.04em", padding: "2px 5px", borderRadius: 5, ...RETIRO, whiteSpace: "nowrap" }}>RETIRO</span>
+) : (
   <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700, color: GRIS, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
     <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: "0.04em", padding: "2px 5px", borderRadius: 5, background: base === "mybox" ? "#0F3D4C" : "#0F1E3D", color: base === "mybox" ? "#8BEA3A" : "#E8D098" }}>{base === "mybox" ? "MYBOX" : "ARGENCARGO"}</span>
     {codigo}
@@ -174,26 +189,12 @@ function Hoja({ titulo, onCerrar, children }) {
   );
 }
 
-// ── Hoja "Entregado" ──
-// El repartidor solo cobra efectivo: carga cuánto recibió en dólares y/o en pesos, o marca que no cobró
-// nada. Si el cliente paga por transferencia no hay nada que cobrarle (arranca en "No cobré nada").
-// La foto de la entrega queda como comprobante.
-function HojaEntregar({ parada, onCerrar, onGuardar, ocupado }) {
-  const d = parada.datos;
-  const sinCobro = noCobra(d);
-  const [usdTxt, setUsdTxt] = useState("");
-  const [arsTxt, setArsTxt] = useState("");
-  const [nada, setNada] = useState(false);
-  const [nota, setNota] = useState("");
+// Foto de comprobante (de la entrega o del retiro): se achica en el teléfono antes de mandarla.
+function useFoto(texto) {
   const [foto, setFoto] = useState(null); // { vista, base64 }
   const [leyendo, setLeyendo] = useState(false);
   const archivo = useRef(null);
-  const num = (t) => Number(String(t).replace(/\./g, "").replace(",", ".")) || 0;
-  const nUsd = num(usdTxt), nArs = num(arsTxt);
-  const cobros = sinCobro || nada ? [] : [nUsd > 0 && { monto: nUsd, moneda: "USD", metodo: "efectivo" }, nArs > 0 && { monto: nArs, moneda: "ARS", metodo: "efectivo" }].filter(Boolean);
-  const puede = sinCobro || nada || cobros.length > 0;
-  const deMas = !sinCobro && !nada && nUsd > Number(d.saldo || 0) + Math.max(20, Number(d.saldo || 0) * 0.2);
-  const elegirFoto = async (e) => {
+  const elegir = async (e) => {
     const f = e.target.files?.[0];
     e.target.value = "";
     if (!f) return;
@@ -205,6 +206,73 @@ function HojaEntregar({ parada, onCerrar, onGuardar, ocupado }) {
     } catch { setFoto(null); }
     setLeyendo(false);
   };
+  const campo = (
+    <>
+      <input ref={archivo} type="file" accept="image/*" capture="environment" onChange={elegir} style={{ display: "none" }} tabIndex={-1} aria-hidden="true" />
+      {foto ? (
+        <div style={{ position: "relative", marginBottom: 12, borderRadius: 14, overflow: "hidden", border: `1.5px solid ${LINEA}` }}>
+          <img src={foto.vista} alt={texto} style={{ display: "block", width: "100%", maxHeight: 190, objectFit: "cover" }} />
+          <button onClick={() => archivo.current?.click()} className="rp-tocar" style={{ position: "absolute", right: 10, bottom: 10, height: 40, padding: "0 14px", borderRadius: 12, border: "none", background: "rgba(17,24,39,.8)", color: "#fff", fontSize: 14, fontWeight: 700, fontFamily: "inherit" }}>Sacar otra</button>
+        </div>
+      ) : (
+        <button onClick={() => archivo.current?.click()} disabled={leyendo} className="rp-tocar" style={{ width: "100%", height: 54, marginBottom: 12, borderRadius: 14, border: `1.5px dashed var(--linea2)`, background: "transparent", color: TINTA, fontSize: 16, fontWeight: 700, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.camara} s={20} />{leyendo ? "Preparando la foto…" : texto}</button>
+      )}
+    </>
+  );
+  return { foto, leyendo, campo };
+}
+const campoNota = (nota, setNota) => <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Nota para la oficina" aria-label="Nota para la oficina" style={{ width: "100%", height: 48, padding: "0 14px", fontSize: 16, border: `1.5px solid ${LINEA}`, borderRadius: 12, outline: "none", background: "var(--campo)", color: TINTA, fontFamily: "inherit", boxSizing: "border-box", marginBottom: 14 }} />;
+
+// ── Hoja "Retirado" ──
+// Un retiro no se cobra: se anota cuántas cajas se trajo y, si la oficina le dio plata para dejar ahí,
+// si la dejó o no (la que no dejó la tiene que devolver: entra en lo que tiene para rendir).
+function HojaRetirar({ parada, onCerrar, onGuardar, ocupado }) {
+  const d = parada.datos, lleva = llevarTxt(d.llevar);
+  const [cajas, setCajas] = useState(d.bultos ? String(d.bultos) : "");
+  const [dejo, setDejo] = useState(null); // true | false · null = todavía no eligió
+  const [nota, setNota] = useState("");
+  const { foto, leyendo, campo: campoFoto } = useFoto("Foto del retiro");
+  const puede = !lleva || dejo != null;
+  const opcion = (valor, texto) => <button onClick={() => setDejo(valor)} aria-pressed={dejo === valor} className="rp-tocar" style={{ flex: 1, height: 54, borderRadius: 14, border: `1.5px solid ${dejo === valor ? FUERTE : LINEA}`, background: dejo === valor ? FUERTE : CARTA, color: dejo === valor ? SOBRE : TINTA, fontSize: 16, fontWeight: 800, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>{dejo === valor && <Ic d={I.ok} s={18} w={3} />}{texto}</button>;
+  return (
+    <Hoja titulo={`Retiro en ${d.cliente}`} onCerrar={onCerrar}>
+      <label style={{ display: "flex", alignItems: "center", gap: 12, height: 62, padding: "0 16px", marginBottom: 14, border: `1.5px solid ${LINEA}`, borderRadius: 14, background: "var(--campo)" }}>
+        <span style={{ flex: 1, fontSize: 15, fontWeight: 700, color: GRIS }}>Cajas que retiraste</span>
+        <input value={cajas} onChange={(e) => setCajas(e.target.value.replace(/\D/g, "").slice(0, 4))} inputMode="numeric" placeholder="0" aria-label="Cajas que retiraste" style={{ width: 90, height: 56, fontSize: 24, fontWeight: 800, border: "none", outline: "none", background: "transparent", color: TINTA, fontFamily: "inherit", fontVariantNumeric: "tabular-nums", textAlign: "right" }} />
+      </label>
+      {lleva && (
+        <>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12, marginBottom: 10 }}>
+            <span style={{ fontSize: 14, color: GRIS, fontWeight: 700 }}>Plata para dejar</span>
+            <span style={{ fontSize: 24, fontWeight: 800, color: TINTA, fontVariantNumeric: "tabular-nums", textAlign: "right" }}>{lleva}</span>
+          </div>
+          <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>{opcion(true, "La dejé")}{opcion(false, "No la dejé")}</div>
+        </>
+      )}
+      {campoFoto}
+      {campoNota(nota, setNota)}
+      <button disabled={!puede || ocupado || leyendo} onClick={() => onGuardar({ cajas: Number(cajas) || 0, ...(lleva ? { dejo } : {}), nota, foto: foto?.base64 || null })} className="rp-tocar" style={{ width: "100%", height: 58, borderRadius: 16, border: "none", background: puede ? VERDE : APAGADO, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.ok} w={3} />{ocupado ? "Guardando…" : "Confirmar retiro"}</button>
+    </Hoja>
+  );
+}
+
+// ── Hoja "Entregado" ──
+// El repartidor solo cobra efectivo: carga cuánto recibió en dólares y/o en pesos, o marca que no cobró
+// nada. Si el cliente paga por transferencia no hay nada que cobrarle (arranca en "No cobré nada").
+// La foto de la entrega queda como comprobante.
+function HojaEntregar({ parada, onCerrar, onGuardar, ocupado }) {
+  const d = parada.datos;
+  const sinCobro = noCobra(d);
+  const [usdTxt, setUsdTxt] = useState("");
+  const [arsTxt, setArsTxt] = useState("");
+  const [nada, setNada] = useState(false);
+  const [nota, setNota] = useState("");
+  const { foto, leyendo, campo: campoFoto } = useFoto("Foto de la entrega");
+  const num = (t) => Number(String(t).replace(/\./g, "").replace(",", ".")) || 0;
+  const nUsd = num(usdTxt), nArs = num(arsTxt);
+  const cobros = sinCobro || nada ? [] : [nUsd > 0 && { monto: nUsd, moneda: "USD", metodo: "efectivo" }, nArs > 0 && { monto: nArs, moneda: "ARS", metodo: "efectivo" }].filter(Boolean);
+  const puede = sinCobro || nada || cobros.length > 0;
+  const deMas = !sinCobro && !nada && nUsd > Number(d.saldo || 0) + Math.max(20, Number(d.saldo || 0) * 0.2);
   const campo = (rotulo, signo, valor, set) => (
     <label style={{ display: "flex", alignItems: "center", gap: 12, height: 62, padding: "0 16px", marginBottom: 10, border: `1.5px solid ${LINEA}`, borderRadius: 14, background: "var(--campo)" }}>
       <span style={{ width: 70, flexShrink: 0, fontSize: 15, fontWeight: 700, color: GRIS }}>{rotulo}</span>
@@ -231,16 +299,8 @@ function HojaEntregar({ parada, onCerrar, onGuardar, ocupado }) {
         </>
       )}
       {deMas && <div role="alert" style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 12, ...MAL, fontSize: 14.5, fontWeight: 700 }}>Es más de lo que debe. Revisá el monto antes de confirmar.</div>}
-      <input ref={archivo} type="file" accept="image/*" capture="environment" onChange={elegirFoto} style={{ display: "none" }} tabIndex={-1} aria-hidden="true" />
-      {foto ? (
-        <div style={{ position: "relative", marginBottom: 12, borderRadius: 14, overflow: "hidden", border: `1.5px solid ${LINEA}` }}>
-          <img src={foto.vista} alt="Foto de la entrega" style={{ display: "block", width: "100%", maxHeight: 190, objectFit: "cover" }} />
-          <button onClick={() => archivo.current?.click()} className="rp-tocar" style={{ position: "absolute", right: 10, bottom: 10, height: 40, padding: "0 14px", borderRadius: 12, border: "none", background: "rgba(17,24,39,.8)", color: "#fff", fontSize: 14, fontWeight: 700, fontFamily: "inherit" }}>Sacar otra</button>
-        </div>
-      ) : (
-        <button onClick={() => archivo.current?.click()} disabled={leyendo} className="rp-tocar" style={{ width: "100%", height: 54, marginBottom: 12, borderRadius: 14, border: `1.5px dashed var(--linea2)`, background: "transparent", color: TINTA, fontSize: 16, fontWeight: 700, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.camara} s={20} />{leyendo ? "Preparando la foto…" : "Foto de la entrega"}</button>
-      )}
-      <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Nota para la oficina" aria-label="Nota para la oficina" style={{ width: "100%", height: 48, padding: "0 14px", fontSize: 16, border: `1.5px solid ${LINEA}`, borderRadius: 12, outline: "none", background: "var(--campo)", color: TINTA, fontFamily: "inherit", boxSizing: "border-box", marginBottom: 14 }} />
+      {campoFoto}
+      {campoNota(nota, setNota)}
       <button disabled={!puede || ocupado || leyendo} onClick={() => onGuardar({ cobros, nota, foto: foto?.base64 || null })} className="rp-tocar" style={{ width: "100%", height: 58, borderRadius: 16, border: "none", background: puede ? VERDE : APAGADO, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.ok} w={3} />{ocupado ? "Guardando…" : "Confirmar entrega"}</button>
     </Hoja>
   );
@@ -250,14 +310,15 @@ function HojaEntregar({ parada, onCerrar, onGuardar, ocupado }) {
 function HojaNoPude({ parada, onCerrar, onGuardar, onQuitar, ocupado }) {
   const [motivo, setMotivo] = useState("");
   const [nota, setNota] = useState("");
+  const ret = parada.base === "retiro";
   return (
-    <Hoja titulo={`No pude entregar a ${parada.datos.cliente}`} onCerrar={onCerrar}>
+    <Hoja titulo={ret ? `No pude retirar en ${parada.datos.cliente}` : `No pude entregar a ${parada.datos.cliente}`} onCerrar={onCerrar}>
       <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
-        {MOTIVOS.map(([k, l]) => <button key={k} onClick={() => setMotivo(k)} className="rp-tocar" style={{ height: 52, padding: "0 16px", textAlign: "left", borderRadius: 14, border: `1.5px solid ${motivo === k ? FUERTE : LINEA}`, background: motivo === k ? FUERTE : CARTA, color: motivo === k ? SOBRE : TINTA, fontSize: 16, fontWeight: 700, fontFamily: "inherit" }}>{l}</button>)}
+        {(ret ? MOTIVOS_RETIRO : MOTIVOS).map(([k, l]) => <button key={k} onClick={() => setMotivo(k)} className="rp-tocar" style={{ height: 52, padding: "0 16px", textAlign: "left", borderRadius: 14, border: `1.5px solid ${motivo === k ? FUERTE : LINEA}`, background: motivo === k ? FUERTE : CARTA, color: motivo === k ? SOBRE : TINTA, fontSize: 16, fontWeight: 700, fontFamily: "inherit" }}>{l}</button>)}
       </div>
       <input value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Nota para la oficina" aria-label="Nota para la oficina" style={{ width: "100%", height: 48, padding: "0 14px", fontSize: 16, border: `1.5px solid ${LINEA}`, borderRadius: 12, outline: "none", background: "var(--campo)", color: TINTA, fontFamily: "inherit", boxSizing: "border-box", marginBottom: 14 }} />
       <button disabled={!motivo || ocupado} onClick={() => onGuardar({ motivo, nota })} className="rp-tocar" style={{ width: "100%", height: 56, borderRadius: 16, border: "none", background: motivo ? FUERTE : APAGADO, color: motivo ? SOBRE : "#fff", fontSize: 17, fontWeight: 800, fontFamily: "inherit", marginBottom: 10 }}>{ocupado ? "Guardando…" : "Guardar"}</button>
-      <button disabled={ocupado} onClick={onQuitar} className="rp-tocar" style={{ width: "100%", height: 48, borderRadius: 14, border: "none", background: "transparent", color: GRIS, fontSize: 15, fontWeight: 700, fontFamily: "inherit" }}>No lo cargué: sacarlo de mi ruta</button>
+      <button disabled={ocupado} onClick={onQuitar} className="rp-tocar" style={{ width: "100%", height: 48, borderRadius: 14, border: "none", background: "transparent", color: GRIS, fontSize: 15, fontWeight: 700, fontFamily: "inherit" }}>{ret ? "Sacarlo de mi ruta" : "No lo cargué: sacarlo de mi ruta"}</button>
     </Hoja>
   );
 }
@@ -315,7 +376,9 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, 
     const tel = soloNumeros(x.telefono);
     const destino = encodeURIComponent([x.calle, x.localidad, "Buenos Aires"].filter(Boolean).join(", "));
     const desde = Math.round((eta || 0) / 5) * 5;
-    const aviso = `¡Hola ${String(x.cliente || "").split(" ")[0]}! Soy ${quien}, de ${p.base === "mybox" ? "MyBox" : "Argencargo"}.\n\nEstoy yendo a tu domicilio con tu carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`;
+    const ret = p.base === "retiro", lleva = ret ? llevarTxt(x.llevar) : "";
+    const aviso = ret ? `¡Hola! Soy ${quien}.\n\nEstoy yendo a retirar la carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`
+      : `¡Hola ${String(x.cliente || "").split(" ")[0]}! Soy ${quien}, de ${p.base === "mybox" ? "MyBox" : "Argencargo"}.\n\nEstoy yendo a tu domicilio con tu carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`;
     return (
       <article key={p.id} id={`parada-${p.id}`} ref={(el) => { filas.current[p.id] = el; }} style={{ background: CARTA, borderRadius: 18, marginBottom: 10, boxShadow: agarrada === p.id ? "0 10px 28px rgba(0,0,0,.28)" : "var(--sombra)", border: `2px solid ${abierto || agarrada === p.id ? TINTA : "transparent"}`, position: "relative", zIndex: agarrada === p.id ? 5 : "auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "12px 8px 12px 14px" }}>
@@ -328,9 +391,10 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, 
               </span>
               <span style={{ display: "block", fontSize: abierto ? 19 : 15.5, fontWeight: 800, lineHeight: 1.2, marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: abierto ? "normal" : "nowrap" }}>{x.cliente}</span>
               {!abierto && <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, color: GRIS, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.calle}{x.localidad ? ` · ${x.localidad}` : ""}</span>}
-              {!abierto && !noCobra(x) && <span style={{ display: "inline-block", marginTop: 5, fontSize: 13.5, fontWeight: 800, color: "var(--mal-t)", background: "var(--mal-f)", padding: "3px 9px", borderRadius: 8, fontVariantNumeric: "tabular-nums" }}>Cobrar {usd(x.saldo)}</span>}
+              {!abierto && !ret && !noCobra(x) && <span style={{ display: "inline-block", marginTop: 5, fontSize: 13.5, fontWeight: 800, color: "var(--mal-t)", background: "var(--mal-f)", padding: "3px 9px", borderRadius: 8, fontVariantNumeric: "tabular-nums" }}>Cobrar {usd(x.saldo)}</span>}
+              {!abierto && ret && <span style={{ display: "inline-block", marginTop: 5, fontSize: 13.5, fontWeight: 800, ...RETIRO, padding: "3px 9px", borderRadius: 8, fontVariantNumeric: "tabular-nums" }}>Retiro{lleva ? ` · dejar ${lleva}` : ""}</span>}
             </span>
-            {!abierto && noCobra(x) && <span style={{ width: 28, height: 28, borderRadius: 14, ...OK, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ic d={I.ok} s={15} w={3} /></span>}
+            {!abierto && !ret && noCobra(x) && <span style={{ width: 28, height: 28, borderRadius: 14, ...OK, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><Ic d={I.ok} s={15} w={3} /></span>}
           </button>
           {lista.length > 1 && <span role="button" tabIndex={-1} aria-label="Arrastrar para cambiar el orden" onPointerDown={(e) => empezar(e, p.id)} onPointerMove={mover} onPointerUp={soltar} onPointerCancel={soltar} style={{ width: 44, height: 48, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: GRIS, touchAction: "none", cursor: "grab", userSelect: "none", WebkitUserSelect: "none" }}><Ic d={I.agarre} s={24} w={2.4} /></span>}
         </div>
@@ -340,18 +404,20 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, onEntregar, onNoPude, 
               <div style={{ fontSize: 17, fontWeight: 700, color: TINTA, lineHeight: 1.3 }}>{x.calle}{x.piso ? <span style={{ color: GRIS, fontWeight: 600 }}> · {x.piso}</span> : null}</div>
               <Marca base={p.base} codigo={p.codigo} />
             </div>
-            <div style={{ fontSize: 14.5, color: GRIS, fontWeight: 600, marginTop: 2 }}>{[x.localidad, x.cp ? `CP ${x.cp}` : "", `${x.bultos} ${x.bultos === 1 ? "bulto" : "bultos"}`, x.kg ? `${plata(x.kg, x.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · ")}{p.lat == null ? " · sin ubicar en el mapa" : ""}</div>
+            <div style={{ fontSize: 14.5, color: GRIS, fontWeight: 600, marginTop: 2 }}>{[x.localidad, x.cp ? `CP ${x.cp}` : "", ret ? (x.bultos ? `retirar ${cajasTxt(x.bultos)}` : "") : `${x.bultos} ${x.bultos === 1 ? "bulto" : "bultos"}`, x.kg ? `${plata(x.kg, x.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · ")}{p.lat == null ? " · sin ubicar en el mapa" : ""}</div>
             {x.notas && <div style={{ marginTop: 10, padding: "10px 12px", borderRadius: 12, background: FONDO, fontSize: 15, fontWeight: 600, color: TINTA, lineHeight: 1.35 }}>{x.notas}</div>}
-            <div style={{ margin: "12px 0" }}><Cobro d={x} grande /></div>
+            {ret
+              ? <div style={{ margin: "12px 0" }}><span className="rp-pill" style={{ ...RETIRO, display: "flex", width: "100%", boxSizing: "border-box", justifyContent: "center", height: 50, borderRadius: 14, fontSize: 19 }}>{lleva ? `Dejar ${lleva}` : x.bultos ? `Retirar ${cajasTxt(x.bultos)}` : "Retirar la carga"}</span></div>
+              : <div style={{ margin: "12px 0" }}><Cobro d={x} grande /></div>}
             {!noCobra(x) && x.llega_con && <div style={{ marginBottom: 12, fontSize: 14, fontWeight: 700, color: AMBAR }}>Paga con {x.llega_con.moneda === "ARS" ? "$" : "USD"} {plata(x.llega_con.monto)}: llevá cambio</div>}
-            {p.cambio && <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 12, ...MAL, fontSize: 14.5, fontWeight: 700 }}>La oficina cambió este envío. Consultá antes de entregarlo.</div>}
+            {p.cambio && <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 12, ...MAL, fontSize: 14.5, fontWeight: 700 }}>{ret ? "La oficina canceló este retiro. Consultá antes de ir." : "La oficina cambió este envío. Consultá antes de entregarlo."}</div>}
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
               <a href={`https://www.google.com/maps/dir/?api=1&destination=${destino}`} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.mapa} s={21} /><span>Cómo llegar</span></a>
               {tel && <a href={`tel:+${tel}`} className="rp-tocar rp-link"><Ic d={I.tel} s={21} /><span>Llamar</span></a>}
               {tel && <a href={`https://wa.me/${tel}?text=${encodeURIComponent(aviso)}`} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.enviar} s={21} /><span>Avisar que voy</span></a>}
             </div>
-            <button disabled={ocupado} onClick={() => onEntregar(p)} className="rp-tocar" style={{ width: "100%", height: 56, borderRadius: 15, border: "none", background: VERDE, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.ok} w={3} />Entregado</button>
-            <button disabled={ocupado} onClick={() => onNoPude(p)} className="rp-tocar" style={{ width: "100%", height: 46, marginTop: 6, borderRadius: 14, border: "none", background: "transparent", color: GRIS, fontSize: 15, fontWeight: 700, fontFamily: "inherit" }}>No pude entregar</button>
+            <button disabled={ocupado} onClick={() => onEntregar(p)} className="rp-tocar" style={{ width: "100%", height: 56, borderRadius: 15, border: "none", background: VERDE, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}><Ic d={I.ok} w={3} />{ret ? "Retirado" : "Entregado"}</button>
+            <button disabled={ocupado} onClick={() => onNoPude(p)} className="rp-tocar" style={{ width: "100%", height: 46, marginTop: 6, borderRadius: 14, border: "none", background: "transparent", color: GRIS, fontSize: 15, fontWeight: 700, fontFamily: "inherit" }}>{ret ? "No pude retirar" : "No pude entregar"}</button>
           </div>
         )}
       </article>
@@ -498,7 +564,7 @@ export default function Reparto({ params }) {
               <Vacio titulo="No hay envíos para cargar" sub="Cuando un cliente coordine un envío a domicilio aparece acá." />
             ) : (
               <>
-                <Mapa alto={210} oficina={d.oficina} puntos={pendVista.map((e) => ({ id: clave(e), lat: e.lat, lng: e.lng, texto: sel.has(clave(e)) ? "✓" : "", color: colorZona(e.zona) }))} onTocar={(id) => { const e = pend.find((x) => clave(x) === id); if (e) tildar(e); }} />
+                <Mapa alto={210} oficina={d.oficina} puntos={pendVista.map((e) => ({ id: clave(e), lat: e.lat, lng: e.lng, texto: sel.has(clave(e)) ? "✓" : e.base === "retiro" ? "R" : "", color: colorZona(e.zona) }))} onTocar={(id) => { const e = pend.find((x) => clave(x) === id); if (e) tildar(e); }} />
                 {zonasHay.length > 1 && (
                   <div style={{ display: "flex", gap: 8, overflowX: "auto", padding: "12px 2px 2px", margin: "0 -2px" }} className="rp-sinbarra">
                     <button onClick={() => setZona(null)} className="rp-tocar rp-chip" style={{ background: !zona ? FUERTE : CARTA, color: !zona ? SOBRE : TINTA, borderColor: !zona ? FUERTE : LINEA }}>Todas {pend.length}</button>
@@ -507,7 +573,7 @@ export default function Reparto({ params }) {
                 )}
                 {dias.map((dia) => (
                   <section key={dia || "sin"}>
-                    <h3 style={{ margin: "20px 4px 10px", fontSize: 16, fontWeight: 800, color: dia && dia < d.hoy ? ROJO : TINTA, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}><span>{diaTxt(dia, d.hoy)}</span><span style={{ fontSize: 13, fontWeight: 700, color: GRIS }}>{porDia[dia].length} {porDia[dia].length === 1 ? "envío" : "envíos"}</span></h3>
+                    <h3 style={{ margin: "20px 4px 10px", fontSize: 16, fontWeight: 800, color: dia && dia < d.hoy ? ROJO : TINTA, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}><span>{diaTxt(dia, d.hoy)}</span><span style={{ fontSize: 13, fontWeight: 700, color: GRIS }}>{cuenta(porDia[dia])}</span></h3>
                     {porDia[dia].sort((a, b) => (inicioFranja(a.franja) ?? 9999) - (inicioFranja(b.franja) ?? 9999)).map((e) => {
                       const on = sel.has(clave(e));
                       return (
@@ -516,13 +582,13 @@ export default function Reparto({ params }) {
                           <span style={{ flex: 1, minWidth: 0 }}>
                             <span style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: "6px 8px", alignItems: "center", marginBottom: 8 }}>
                               <span className="rp-hora"><Ic d={I.reloj} s={16} w={2.4} />{e.franja ? `${franjaCorta(e.franja)} hs` : "Sin horario"}</span>
-                              <Cobro d={e} />
+                              {e.base === "retiro" ? (llevarTxt(e.llevar) ? <span className="rp-pill" style={RETIRO}>Llevar {llevarTxt(e.llevar)}</span> : null) : <Cobro d={e} />}
                             </span>
                             <span style={{ display: "block", fontSize: 16.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}</span>
                             <span style={{ display: "block", fontSize: 14.5, color: "var(--tinta2)", margin: "3px 0 8px", lineHeight: 1.35 }}>{e.calle}{e.localidad ? ` · ${e.localidad}` : ""}</span>
                             <span style={{ display: "flex", flexWrap: "wrap", gap: "6px 10px", alignItems: "center" }}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: colorZona(e.zona) }}><span style={{ width: 9, height: 9, borderRadius: 5, background: colorZona(e.zona) }} />{e.zona || "Sin ubicar"}</span>
-                              <span style={{ fontSize: 12.5, fontWeight: 600, color: GRIS }}>{e.bultos} {e.bultos === 1 ? "bulto" : "bultos"}{e.kg ? ` · ${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""}</span>
+                              <span style={{ fontSize: 12.5, fontWeight: 600, color: GRIS }}>{e.base === "retiro" ? (e.bultos ? `Retirar ${cajasTxt(e.bultos)}` : "Retirar la carga") : <>{e.bultos} {e.bultos === 1 ? "bulto" : "bultos"}{e.kg ? ` · ${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""}</>}</span>
                               <Marca base={e.base} codigo={e.codigo} />
                             </span>
                             {e.intento && <span style={{ display: "block", marginTop: 8, fontSize: 13, fontWeight: 700, color: AMBAR }}>Ya se intentó: {e.intento.motivo}</span>}
@@ -546,7 +612,7 @@ export default function Reparto({ params }) {
                 <Mapa alto={230} oficina={d.oficina} linea={d.viaje.ruta?.dibujo} puntos={paradas.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng, texto: p.estado === "cargado" ? String(faltan.indexOf(p) + 1) : p.estado === "entregado" ? "✓" : "✕", color: colorZona(p.datos.zona), apagado: p.estado !== "cargado" }))} onTocar={irAParada} />
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, margin: "12px 4px 12px" }}>
                   <div style={{ fontSize: 14.5, fontWeight: 700, color: TINTA, fontVariantNumeric: "tabular-nums" }}>
-                    {faltan.length ? `${faltan.length} ${faltan.length === 1 ? "parada" : "paradas"}` : "Todo entregado"}{kmRuta > 0 ? ` · ${plata(kmRuta, 1)} km` : ""}{ultimaLlegada != null ? ` · terminás ≈ ${hhmm(ultimaLlegada)}` : ""}
+                    {faltan.length ? `${faltan.length} ${faltan.length === 1 ? "parada" : "paradas"}` : paradas.some((p) => p.base === "retiro") ? "Todo hecho" : "Todo entregado"}{kmRuta > 0 ? ` · ${plata(kmRuta, 1)} km` : ""}{ultimaLlegada != null ? ` · terminás ≈ ${hhmm(ultimaLlegada)}` : ""}
                   </div>
                   {faltan.length > 1 && <button disabled={ocupado} onClick={() => accion({ accion: "ordenar" })} className="rp-tocar rp-chip" style={{ background: CARTA, color: TINTA, borderColor: LINEA }}><Ic d={I.orden} s={15} />Ordenar</button>}
                 </div>
@@ -563,7 +629,9 @@ export default function Reparto({ params }) {
                     <span style={{ width: 30, height: 30, borderRadius: 15, flexShrink: 0, ...(p.estado === "entregado" ? OK : MAL), display: "flex", alignItems: "center", justifyContent: "center" }}><Ic d={p.estado === "entregado" ? I.ok : I.x} s={16} w={3} /></span>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontSize: 15, fontWeight: 700, color: TINTA, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.datos.cliente}</div>
-                      <div style={{ fontSize: 13, fontWeight: 600, color: GRIS }}>{p.estado === "entregado" ? (p.cobros?.length ? `Cobraste ${p.cobros.map((c) => `${c.moneda === "ARS" ? "$" : "USD"} ${plata(c.monto, c.monto % 1 ? 2 : 0)}`).join(" + ")}` : p.datos.pagado ? "Ya estaba pago" : "Sin cobrar") : `No entregado: ${(MOTIVOS.find((m) => m[0] === p.motivo) || [0, "otro motivo"])[1].toLowerCase()}`}</div>
+                      <div style={{ fontSize: 13, fontWeight: 600, color: GRIS }}>{p.base === "retiro"
+                        ? [p.estado === "entregado" ? `Retiraste${p.cajas ? ` ${cajasTxt(p.cajas)}` : ""}` : `No retirado: ${motivoTxt(p.motivo)}`, p.pagos?.length ? `dejaste ${montos(p.pagos)}` : p.cobros?.length ? `volvés con ${montos(p.cobros)}` : ""].filter(Boolean).join(" · ")
+                        : p.estado === "entregado" ? (p.cobros?.length ? `Cobraste ${p.cobros.map((c) => `${c.moneda === "ARS" ? "$" : "USD"} ${plata(c.monto, c.monto % 1 ? 2 : 0)}`).join(" + ")}` : p.datos.pagado ? "Ya estaba pago" : "Sin cobrar") : `No entregado: ${motivoTxt(p.motivo)}`}</div>
                     </div>
                     <span style={{ fontSize: 13, fontWeight: 700, color: GRIS, fontVariantNumeric: "tabular-nums" }}>{p.resuelto_at ? new Date(p.resuelto_at).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false }) : ""}</span>
                   </div>
@@ -601,7 +669,7 @@ export default function Reparto({ params }) {
               <div key={v.id} style={{ display: "flex", alignItems: "center", gap: 12, background: CARTA, borderRadius: 14, padding: "13px 14px", marginBottom: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 15.5, fontWeight: 800, color: TINTA }}>{diaTxt(v.fecha, d.hoy).replace(/^(Hoy|Atrasado) · /, "").replace(/^./, (c) => c.toUpperCase())}</div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: GRIS, fontVariantNumeric: "tabular-nums" }}>{v.entregas} {v.entregas === 1 ? "entrega" : "entregas"} · {plata(v.km, 1)} km</div>
+                  <div style={{ fontSize: 13, fontWeight: 600, color: GRIS, fontVariantNumeric: "tabular-nums" }}>{[v.entregas || !v.retiros ? cuantos(v.entregas, "entrega", "entregas") : "", v.retiros ? cuantos(v.retiros, "retiro", "retiros") : ""].filter(Boolean).join(" · ")} · {plata(v.km, 1)} km</div>
                 </div>
                 <div style={{ textAlign: "right" }}>
                   <div style={{ fontSize: 16, fontWeight: 800, color: TINTA, fontVariantNumeric: "tabular-nums" }}>$ {plata(v.pago)}</div>
@@ -615,7 +683,7 @@ export default function Reparto({ params }) {
 
       {tab === "cargar" && elegidos.length > 0 && (
         <div style={{ position: "fixed", left: 0, right: 0, bottom: "calc(74px + env(safe-area-inset-bottom))", padding: "0 14px", zIndex: 500 }}>
-          <button disabled={ocupado} onClick={cargar} className="rp-tocar" style={{ width: "100%", height: 58, borderRadius: 16, border: "none", background: VERDE, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", boxShadow: "0 8px 24px rgba(22,163,74,.4)" }}>{ocupado ? "Armando la ruta…" : `Cargué ${elegidos.length} ${elegidos.length === 1 ? "envío" : "envíos"}`}</button>
+          <button disabled={ocupado} onClick={cargar} className="rp-tocar" style={{ width: "100%", height: 58, borderRadius: 16, border: "none", background: VERDE, color: "#fff", fontSize: 18, fontWeight: 800, fontFamily: "inherit", boxShadow: "0 8px 24px rgba(22,163,74,.4)" }}>{ocupado ? "Armando la ruta…" : elegidos.every((e) => e.base === "retiro") ? `Sumar ${cuantos(elegidos.length, "retiro", "retiros")} a mi ruta` : `Cargué ${cuenta(elegidos).replace(" · ", " + ")}`}</button>
         </div>
       )}
 
@@ -628,7 +696,8 @@ export default function Reparto({ params }) {
         ))}
       </nav>
 
-      {hoja?.tipo === "entregar" && <HojaEntregar parada={hoja.parada} ocupado={ocupado} onCerrar={() => setHoja(null)} onGuardar={async (x) => { const j = await accion({ accion: "entregar", parada_id: hoja.parada.id, ...x }); if (j) { setHoja(null); avisar("Entrega guardada"); } }} />}
+      {hoja?.tipo === "entregar" && hoja.parada.base === "retiro" && <HojaRetirar parada={hoja.parada} ocupado={ocupado} onCerrar={() => setHoja(null)} onGuardar={async (x) => { const j = await accion({ accion: "entregar", parada_id: hoja.parada.id, ...x }); if (j) { setHoja(null); avisar("Retiro guardado"); } }} />}
+      {hoja?.tipo === "entregar" && hoja.parada.base !== "retiro" && <HojaEntregar parada={hoja.parada} ocupado={ocupado} onCerrar={() => setHoja(null)} onGuardar={async (x) => { const j = await accion({ accion: "entregar", parada_id: hoja.parada.id, ...x }); if (j) { setHoja(null); avisar("Entrega guardada"); } }} />}
       {hoja?.tipo === "nopude" && <HojaNoPude parada={hoja.parada} ocupado={ocupado} onCerrar={() => setHoja(null)} onGuardar={async (x) => { const j = await accion({ accion: "no_entregado", parada_id: hoja.parada.id, ...x }); if (j) setHoja(null); }} onQuitar={async () => { const j = await accion({ accion: "quitar", parada_id: hoja.parada.id }); if (j) setHoja(null); }} />}
       {hoja?.tipo === "cierre" && (
         <Hoja titulo="Viaje terminado" onCerrar={() => setHoja(null)}>
@@ -661,8 +730,8 @@ function Pantalla({ children }) {
     <div style={{ minHeight: "100dvh", background: FONDO, fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif", color: TINTA, maxWidth: 560, margin: "0 auto", WebkitTapHighlightColor: "transparent" }}>
       {/* Con dangerouslySetInnerHTML: las comillas del CSS se escapan distinto en el servidor y rompen la hidratación. */}
       <style dangerouslySetInnerHTML={{ __html: `
-        html{--tinta:#111827;--tinta2:#374151;--gris:#6B7280;--linea:#E5E7EB;--linea2:#D1D5DB;--fondo:#F3F4F6;--carta:#FFFFFF;--campo:#FFFFFF;--fuerte:#111827;--sobre:#FFFFFF;--apagado:#D1D5DB;--ambar:#B45309;--rojo:#DC2626;--barra:rgba(255,255,255,.96);--ok-f:#DCFCE7;--ok-t:#166534;--av-f:#FEF3C7;--av-t:#92400E;--mal-f:#FEE2E2;--mal-t:#991B1B;--sombra:0 1px 2px rgba(17,24,39,.06);color-scheme:light}
-        html[data-rp-tema="oscuro"]{--tinta:#F9FAFB;--tinta2:#D1D5DB;--gris:#9CA3AF;--linea:#2B3648;--linea2:#4B5563;--fondo:#0B1220;--carta:#172033;--campo:#0F1727;--fuerte:#F9FAFB;--sobre:#111827;--apagado:#374151;--ambar:#FBBF24;--rojo:#F87171;--barra:rgba(15,23,39,.95);--ok-f:rgba(34,197,94,.18);--ok-t:#86EFAC;--av-f:rgba(251,191,36,.16);--av-t:#FCD34D;--mal-f:rgba(248,113,113,.18);--mal-t:#FCA5A5;--sombra:0 0 0 1px rgba(255,255,255,.04);color-scheme:dark}
+        html{--tinta:#111827;--tinta2:#374151;--gris:#6B7280;--linea:#E5E7EB;--linea2:#D1D5DB;--fondo:#F3F4F6;--carta:#FFFFFF;--campo:#FFFFFF;--fuerte:#111827;--sobre:#FFFFFF;--apagado:#D1D5DB;--ambar:#B45309;--rojo:#DC2626;--barra:rgba(255,255,255,.96);--ok-f:#DCFCE7;--ok-t:#166534;--av-f:#FEF3C7;--av-t:#92400E;--mal-f:#FEE2E2;--mal-t:#991B1B;--ret-f:#EDE9FE;--ret-t:#5B21B6;--sombra:0 1px 2px rgba(17,24,39,.06);color-scheme:light}
+        html[data-rp-tema="oscuro"]{--tinta:#F9FAFB;--tinta2:#D1D5DB;--gris:#9CA3AF;--linea:#2B3648;--linea2:#4B5563;--fondo:#0B1220;--carta:#172033;--campo:#0F1727;--fuerte:#F9FAFB;--sobre:#111827;--apagado:#374151;--ambar:#FBBF24;--rojo:#F87171;--barra:rgba(15,23,39,.95);--ok-f:rgba(34,197,94,.18);--ok-t:#86EFAC;--av-f:rgba(251,191,36,.16);--av-t:#FCD34D;--mal-f:rgba(248,113,113,.18);--mal-t:#FCA5A5;--ret-f:rgba(167,139,250,.2);--ret-t:#C4B5FD;--sombra:0 0 0 1px rgba(255,255,255,.04);color-scheme:dark}
         .leaflet-tile-pane{filter:saturate(.45) contrast(1.06) brightness(1.02)}
         html[data-rp-tema="oscuro"] .leaflet-tile-pane{filter:grayscale(1) invert(1) contrast(.82) brightness(1.15)}
         html,body{background:${FONDO}}

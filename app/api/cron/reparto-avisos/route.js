@@ -28,12 +28,14 @@ export async function GET(req) {
     return Response.json({ ok: true, hoy: deHoy.length, enviados: 0 });
   }
   const n = resumen ? deHoy.length : nuevos.length;
+  // "3 envíos y 1 retiro": un retiro es ir a buscar cajas, no una entrega.
+  const cuenta = (lista) => { const r = lista.filter((e) => e.base === "retiro").length, e = lista.length - r; return [e ? `${e} ${e === 1 ? "envío" : "envíos"}` : "", r ? `${r} ${r === 1 ? "retiro" : "retiros"}` : ""].filter(Boolean).join(" y "); };
   let enviados = 0;
   for (const s of subs) {
     const r = s.repartidores;
     const body = resumen
-      ? `Hola ${r.nombre}, hoy hay ${n} ${n === 1 ? "envío programado" : "envíos programados"}. Entrá para ${n === 1 ? "verlo" : "verlos"}.`
-      : n === 1 ? `Hola ${r.nombre}, se sumó un envío para hoy: ${[nuevos[0].localidad, nuevos[0].franja && `de ${nuevos[0].franja}`].filter(Boolean).join(", ")}.` : `Hola ${r.nombre}, se sumaron ${n} envíos para hoy. Entrá para verlos.`;
+      ? `Hola ${r.nombre}, hoy hay ${cuenta(deHoy)} ${n === 1 ? "programado" : "programados"}. Entrá para ${n === 1 ? "verlo" : "verlos"}.`
+      : n === 1 ? `Hola ${r.nombre}, se sumó un ${nuevos[0].base === "retiro" ? "retiro" : "envío"} para hoy: ${[nuevos[0].localidad, nuevos[0].franja && `de ${nuevos[0].franja}`].filter(Boolean).join(", ")}.` : `Hola ${r.nombre}, se sumaron ${cuenta(nuevos)} para hoy. Entrá para verlos.`;
     const st = await enviarPush(s, { title: "Reparto", body, url: `/reparto/${r.token}`, tag: resumen ? "resumen" : "nuevo" });
     if (st === 404 || st === 410) await ac(`/reparto_push?id=eq.${s.id}`, { method: "DELETE" });
     else if (st >= 200 && st < 300) enviados++;
