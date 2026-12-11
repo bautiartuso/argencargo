@@ -2467,6 +2467,9 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       const difPresu=usarGuardado?Math.round((calcVivo.totalAbonar-totalAbonar)*100)/100:0;
       // Solo en aereo A el RI paga los impuestos directo; en maritimo A siempre los cobra Argencargo.
       const taxesBilledByArgencargo=op.channel!=="aereo_blanco"||!isRI||!!op.ri_argencargo_collects_taxes;
+      // Con la DSI cargada, los impuestos del RI son los de la DSI (lo guardado) y no la cuenta por alícuotas:
+      // si no, este renglón y el despacho de abajo difieren por centavos de redondeo (11/12/2026).
+      if(!taxesBilledByArgencargo&&op.budget_tax_detail?.dsi?.lines?.length&&Number(op.budget_taxes||0)>0)totalTax=Number(op.budget_taxes);
       const shipCost=op.shipping_to_door?Number(op.shipping_cost||0):0;
       // Envío a domicilio: el cargado en la op + el que eligió el cliente en el link de retiro (ya suma en budget_total).
       const envioDom=shipCost+(op.delivery_choice==="propio"?Number(op.delivery_cost_usd||0):0);
