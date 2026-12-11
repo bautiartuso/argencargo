@@ -952,6 +952,8 @@ function recortarHistorialUps(text){
 }
 const guiasUpsEn=(text)=>[...new Set(String(text||"").toUpperCase().match(/\b1Z[0-9A-Z]{16}\b/g)||[])];
 const normGuia=(g)=>String(g||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
+// Revisado hoy (11/12/2026): se pegaron movimientos o se marcó "No hubo movimientos" (flights.ups_revisado_at).
+const upsRevisadoHoy=(f)=>!!f?.ups_revisado_at&&isoAR(f.ups_revisado_at)===hoyAR();
 const vueloUpsActivo=(f)=>f.status!=="recibido"&&!f.extraviado_at&&carrierKey(f.international_carrier)==="ups"&&!!normGuia(f.international_tracking);
 function parseUpsTracking(text){
   if(!text||typeof text!=="string")return [];
@@ -10235,7 +10237,7 @@ function CarrierPickupBlock({flight,token,onReload}){
 // automático y había que entrar vuelo por vuelo a pegarlos. Acá se abre la guía, se copia el historial y se
 // pega: se guarda solo. Si el texto trae el número de guía va a ese vuelo aunque se pegue en otra fila.
 // Lo ya cargado se lee vuelo por vuelo (nunca todo junto: la base corta en 1.000 filas).
-function UpsMovimientosPanel({flights,flightOps,token,onClose}){
+function UpsMovimientosPanel({flights,flightOps,token,onClose,onRevisado}){
   const filas=useMemo(()=>{
     const porVuelo={};flightOps.forEach(fo=>{(porVuelo[fo.flight_id]||(porVuelo[fo.flight_id]=[])).push(fo);});
     return flights.filter(vueloUpsActivo).map(f=>{
@@ -10261,6 +10263,22 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
   };
   useEffect(()=>{let vivo=true;filasRef.current.forEach(x=>{leerVuelo(x).then(d=>{if(vivo&&d)setEst(p=>p[x.f.id]?p:{...p,[x.f.id]:d});});});return()=>{vivo=false;};},[]);
   const marcar=(fid,r)=>setRes(p=>({...p,[fid]:r}));
+  // Deja anotado que el vuelo se revisó ahora: al pegar o al tocar "No hubo movimientos".
+  const revisar=async(fid)=>{
+    const iso=new Date().toISOString();
+    const r=await dq("flights",{method:"PATCH",token,filters:`?id=eq.${fid}`,body:{ups_revisado_at:iso},headers:{Prefer:"return=minimal"}});
+    if(r&&r.message)return false;
+    if(onRevisado)onRevisado(fid,iso);
+    return true;
+  };
+  const sinNovedades=async(x)=>{
+    const fid=x.f.id;
+    if(ocupado.current.has(fid))return;
+    ocupado.current.add(fid);setActual(fid);marcar(fid,{t:"guardando"});
+    const ok=await revisar(fid);
+    marcar(fid,ok?{t:"igual"}:{t:"error",msg:"No se pudo marcar"});
+    ocupado.current.delete(fid);
+  };
   const pegar=async(texto,fidFila)=>{
     const lista=filasRef.current;
     const guias=guiasUpsEn(texto);
@@ -10308,6 +10326,7 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
       const ultimo=nuevas.length&&(!d.ultimo||new Date(tope.occurred_at)>new Date(d.ultimo.occurred_at))?{title:sinUps(tope.title),location:sinUps(tope.location),occurred_at:tope.occurred_at}:d.ultimo;
       setEst(p=>({...p,[fid]:{ya,ultimo}}));
       if(rec)cambios.current=true;
+      await revisar(fid);
       marcar(fid,nuevas.length||rec?{t:"ok",n,rec}:{t:"igual"});
     }catch(e){marcar(fid,{t:"error",msg:e.message});}
     finally{ocupado.current.delete(fid);}
@@ -10328,33 +10347,73 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
   },[]);
   const ddmm=(iso)=>String(iso).slice(0,10).split("-").reverse().slice(0,2).join("/");
   const tramos=[["Recolectados",filas.filter(x=>!x.entregado&&x.f.carrier_pickup_at)],["Pendientes de recolectar",filas.filter(x=>!x.entregado&&!x.f.carrier_pickup_at)],["Entregados",filas.filter(x=>x.entregado)]];
+  const hechos=filas.filter(x=>upsRevisadoHoy(x.f)).length;
+  const logo=CARRIER_LOGOS.ups;
   const fila=(x)=>{
-    const fid=x.f.id,d=est[fid],r=res[fid],on=actual===fid,u=d?.ultimo;
+    const fid=x.f.id,d=est[fid],r=res[fid],on=actual===fid,u=d?.ultimo,listo=upsRevisadoHoy(x.f);
     const p2=(n)=>String(n).padStart(2,"0");const fu=u?new Date(u.occurred_at):null;
     const cuando=fu?`${p2(fu.getDate())}/${p2(fu.getMonth()+1)} ${p2(fu.getHours())}:${p2(fu.getMinutes())}`:"";
     const hecho=u&&/^\s*(delivered|entregad[oa])\s*\.?\s*$/i.test(String(u.title||""));
-    const txtRes=!r?"":r.t==="guardando"?"Guardando…":r.t==="igual"?"Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:""].filter(Boolean).join(" · ");
-    const colRes=!r?"transparent":r.t==="ok"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":"rgba(255,255,255,0.5)";
-    return <div key={fid} data-ups-fila={fid} className="ups-fila" onClick={()=>setActual(fid)} style={{padding:"9px 12px",borderTop:"1px solid rgba(255,255,255,0.06)",background:on?"rgba(232,208,152,0.07)":"transparent",boxShadow:on?"inset 2px 0 0 #E8D098":"none"}}>
-      <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:"#E8D098"}}>{x.f.flight_code}</span>
-      <span style={{fontSize:12.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{x.clientes.join(" · ")||"—"}</span>
-      <a href={`https://www.ups.com/track?loc=en_US&tracknum=${encodeURIComponent(x.guia)}&requester=WT/trackdetails`} target="_blank" rel="noopener noreferrer" onClick={()=>{setActual(fid);const c=cajas.current[fid];if(c)c.focus();}} style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,color:"#93c5fd",textDecoration:"underline",textUnderlineOffset:3,whiteSpace:"nowrap"}}>{x.guia}</a>
-      <span className="u-ult" title={u?[cuando,u.title,u.location].filter(Boolean).join(" · "):""} style={{fontSize:12.5,color:hecho?"#4ade80":u?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.35)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{!d?"…":u?<><span style={{color:"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums",marginRight:10}}>{cuando}</span>{u.title}{u.location&&<span style={{color:"rgba(255,255,255,0.5)"}}> · {u.location}</span>}</>:"Sin movimientos"}</span>
-      <input className="u-caja" ref={el=>{cajas.current[fid]=el;}} value="" onChange={()=>{}} onFocus={()=>setActual(fid)} placeholder="Pegar" data-enter-libre="1" aria-label={`Pegar movimientos de ${x.f.flight_code}`} style={{width:"100%",height:32,padding:"0 10px",fontSize:12.5,boxSizing:"border-box",border:`1px solid ${on?"rgba(232,208,152,0.6)":"rgba(255,255,255,0.14)"}`,borderRadius:9,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
-      <span className="u-res" style={{fontSize:12,fontWeight:700,color:colRes,lineHeight:1.25,minWidth:0,overflowWrap:"anywhere"}}>{txtRes}</span>
+    const fr=listo?new Date(x.f.ups_revisado_at):null;
+    const txtRes=r?(r.t==="guardando"?"Guardando…":r.t==="igual"?"✓ Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):"✓ "+[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:""].filter(Boolean).join(" · ")):fr?`✓ ${p2(fr.getHours())}:${p2(fr.getMinutes())}`:"";
+    const colRes=r?(r.t==="ok"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":r.t==="igual"?"rgba(134,239,172,0.8)":"rgba(255,255,255,0.5)"):"rgba(134,239,172,0.65)";
+    return <div key={fid} data-ups-fila={fid} className={"ups-fila"+(on?" on":"")+(listo&&!on?" listo":"")} onClick={()=>setActual(fid)}>
+      <div className="u-quien">
+        <span className="u-cli">{x.clientes.join(" · ")||"—"}</span>
+        <span className="u-fl">{x.f.flight_code}</span>
+      </div>
+      <a className="u-guia" href={`https://www.ups.com/track?loc=en_US&tracknum=${encodeURIComponent(x.guia)}&requester=WT/trackdetails`} target="_blank" rel="noopener noreferrer" onClick={()=>{setActual(fid);const c=cajas.current[fid];if(c)c.focus();}}>
+        <span>{x.guia}</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg>
+      </a>
+      <div className="u-ult" title={u?[u.title,u.location,cuando].filter(Boolean).join(" · "):""}>
+        {!d?<span className="u-sub">…</span>:u?<><span className="u-tit" style={{color:hecho?"#4ade80":"#fff"}}>{u.title}</span><span className="u-sub">{[u.location,cuando].filter(Boolean).join(" · ")}</span></>:<span className="u-sub">Sin movimientos</span>}
+      </div>
+      <input className="u-caja" ref={el=>{cajas.current[fid]=el;}} value="" onChange={()=>{}} onFocus={()=>setActual(fid)} placeholder="Pegar" data-enter-libre="1" aria-label={`Pegar movimientos de ${x.f.flight_code}`}/>
+      <button type="button" className="u-nada" onClick={e=>{e.stopPropagation();sinNovedades(x);}}>No hubo movimientos</button>
+      <span className="u-res" style={{color:colRes}}>{txtRes}</span>
     </div>;
   };
   return <div onClick={cerrar} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
-    <style>{`.ups-fila{display:grid;grid-template-columns:72px 96px 176px minmax(0,1fr) 110px 150px;align-items:center;gap:12px}@media(max-width:860px){.ups-fila{grid-template-columns:auto auto minmax(0,1fr);gap:7px 10px}.ups-fila>.u-ult{grid-column:1/-1;white-space:normal!important}.ups-fila>.u-caja{grid-column:1/3}.ups-fila>.u-res{grid-column:3}}`}</style>
-    <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1060,maxHeight:"90vh",overflowY:"auto",background:"#0F1F3A",border:"1px solid rgba(255,255,255,0.12)",borderRadius:14,padding:"18px 14px 14px",boxShadow:"0 24px 60px rgba(0,0,0,0.5)"}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,padding:"0 10px",marginBottom:6}}>
-        <p style={{margin:0,fontSize:16,fontWeight:700,color:"#fff"}}>Movimientos de UPS</p>
-        <button type="button" onClick={cerrar} aria-label="Cerrar" style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:22,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
+    <style>{`
+.ups-fila{display:grid;grid-template-columns:120px 190px minmax(0,1fr) 104px 152px 120px;align-items:center;gap:14px;padding:11px 14px;border-top:1px solid rgba(255,255,255,0.06);transition:background .12s}
+.ups-fila:hover{background:rgba(255,255,255,0.025)}
+.ups-fila.on{background:rgba(232,208,152,0.07);box-shadow:inset 2px 0 0 #E8D098}
+.ups-fila.listo>.u-quien,.ups-fila.listo>.u-guia,.ups-fila.listo>.u-ult{opacity:.5}
+.u-quien,.u-ult{display:flex;flex-direction:column;gap:2px;min-width:0}
+.u-cli{font-size:13px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.u-fl{font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;color:#E8D098}
+.u-guia{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;height:32px;padding:0 10px;border-radius:9px;border:1px solid rgba(147,197,253,0.22);background:rgba(147,197,253,0.07);color:#bfdbfe;font-family:'JetBrains Mono',monospace;font-size:12px;text-decoration:none;white-space:nowrap;min-width:0;transition:background .12s,border-color .12s}
+.u-guia:hover{background:rgba(147,197,253,0.15);border-color:rgba(147,197,253,0.5)}
+.u-guia>span{overflow:hidden;text-overflow:ellipsis}
+.u-tit{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.u-sub{font-size:11.5px;color:rgba(255,255,255,0.45);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.u-caja{width:100%;height:32px;padding:0 10px;font-size:12.5px;box-sizing:border-box;border:1px dashed rgba(232,208,152,0.4);border-radius:9px;background:rgba(232,208,152,0.05);color:#fff;outline:none;font-family:inherit;text-align:center;transition:border-color .12s,background .12s,box-shadow .12s}
+.u-caja::placeholder{color:rgba(232,208,152,0.8);font-weight:700}
+.u-caja:focus{border-style:solid;border-color:#E8D098;background:rgba(232,208,152,0.1);box-shadow:0 0 0 3px rgba(232,208,152,0.12)}
+.u-nada{height:32px;padding:0 10px;border-radius:9px;border:1px solid rgba(255,255,255,0.13);background:transparent;color:rgba(255,255,255,0.6);font-size:12px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap;transition:border-color .12s,color .12s,background .12s}
+.u-nada:hover{border-color:rgba(255,255,255,0.32);color:#fff;background:rgba(255,255,255,0.05)}
+.u-res{font-size:12px;font-weight:700;line-height:1.25;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+@media(max-width:980px){.ups-fila{grid-template-columns:minmax(0,1fr) auto;gap:8px 10px}.ups-fila>.u-ult{grid-column:1/-1}.ups-fila>.u-res{grid-column:1/-1}.ups-fila>.u-res:empty{display:none}.u-tit,.u-sub{white-space:normal}}
+`}</style>
+    <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1140,maxHeight:"90vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#12264A 0%,#0D1B36 100%)",border:"1px solid rgba(255,255,255,0.12)",borderRadius:18,boxShadow:"0 24px 60px rgba(0,0,0,0.5)",overflow:"hidden"}}>
+      <div style={{padding:"18px 20px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)"}}>
+        <div style={{display:"flex",alignItems:"center",gap:14}}>
+          {logo&&<span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",height:40,width:44,borderRadius:11,background:logo.bg,flexShrink:0}}><svg viewBox={logo.vb} style={{height:27,width:"auto",display:"block"}} role="img" aria-label="UPS"><path d={logo.d} fill={logo.fill}/></svg></span>}
+          <div style={{flex:1,minWidth:0}}>
+            <p style={{margin:0,fontSize:17,fontWeight:800,color:"#fff",letterSpacing:"-0.01em"}}>Movimientos de UPS</p>
+            <p style={{margin:"2px 0 0",fontSize:12.5,color:hechos===filas.length&&filas.length?"#4ade80":"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums"}}>{hechos} de {filas.length} revisados hoy</p>
+          </div>
+          <button type="button" onClick={cerrar} aria-label="Cerrar" style={{width:34,height:34,borderRadius:999,border:"1px solid rgba(255,255,255,0.14)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.7)",cursor:"pointer",display:"inline-flex",alignItems:"center",justifyContent:"center",padding:0,flexShrink:0}}><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+        <div style={{height:3,borderRadius:99,background:"rgba(255,255,255,0.07)",marginTop:14,overflow:"hidden"}}><div style={{height:"100%",width:`${filas.length?Math.round(hechos/filas.length*100):0}%`,borderRadius:99,background:hechos===filas.length?"#4ade80":"#E8D098",transition:"width .25s"}}/></div>
       </div>
-      {tramos.map(([nombre,lst])=>lst.length>0&&<div key={nombre}>
-        <p style={{margin:"14px 12px 6px",fontSize:10.5,fontWeight:800,color:"#E8D098",textTransform:"uppercase",letterSpacing:"0.1em"}}>{nombre}<span style={{color:"rgba(255,255,255,0.4)",marginLeft:8}}>{lst.length}</span></p>
-        {lst.map(fila)}
-      </div>)}
+      <div style={{overflowY:"auto",padding:"0 6px 10px"}}>
+        {tramos.map(([nombre,lst])=>lst.length>0&&<div key={nombre}>
+          <p style={{margin:"16px 14px 8px",fontSize:10.5,fontWeight:800,color:"#E8D098",textTransform:"uppercase",letterSpacing:"0.12em"}}>{nombre}<span style={{color:"rgba(255,255,255,0.35)",marginLeft:8}}>{lst.length}</span></p>
+          {lst.map(fila)}
+        </div>)}
+      </div>
     </div>
   </div>;
 }
@@ -13809,7 +13868,11 @@ function AgentsPanel({token}){
         izq=<div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}><div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>
           {[{k:"active",l:"En operación",n:act.length},{k:"received",l:"Recibidos",n:rec}].map(st=>{const on=flightsSubTab===st.k;return <button key={st.k} onClick={()=>setFlightsSubTab(st.k)} style={{height:32,padding:"0 14px",fontSize:12.5,fontWeight:800,border:"none",borderRadius:8,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,whiteSpace:"nowrap",background:on?"rgba(232,208,152,0.18)":"transparent",color:on?"#E8D098":"rgba(255,255,255,0.5)",boxShadow:on?"inset 0 0 0 1px rgba(232,208,152,0.45)":"none"}}>{st.l}<span style={{fontSize:11,fontWeight:800,color:on?GOLD_LIGHT:"rgba(255,255,255,0.4)",fontVariantNumeric:"tabular-nums"}}>{st.n}</span></button>;})}
         </div>
-          {upsN>0&&<button type="button" onClick={()=>setUpsPanel(true)} style={{height:38,padding:"0 14px",borderRadius:11,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(232,208,152,0.1)",color:"#E8D098",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,whiteSpace:"nowrap"}}>Movimientos UPS<span style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.55)",fontVariantNumeric:"tabular-nums"}}>{upsN}</span></button>}
+          {upsN>0&&(()=>{const pendUps=flights.filter(f=>vueloUpsActivo(f)&&!upsRevisadoHoy(f)).length;const lg=CARRIER_LOGOS.ups;return <button type="button" onClick={()=>setUpsPanel(true)} title={pendUps?`${pendUps} sin revisar hoy`:"Todos revisados hoy"} style={{height:38,padding:"0 12px 0 6px",borderRadius:11,border:"1px solid rgba(232,208,152,0.35)",background:"rgba(232,208,152,0.08)",color:"#E8D098",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:9,whiteSpace:"nowrap"}}>
+            {lg&&<span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",height:26,width:28,borderRadius:7,background:lg.bg}}><svg viewBox={lg.vb} style={{height:18,width:"auto",display:"block"}} aria-hidden="true"><path d={lg.d} fill={lg.fill}/></svg></span>}
+            Movimientos UPS
+            <span style={{minWidth:20,height:20,padding:"0 6px",boxSizing:"border-box",borderRadius:99,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:800,fontVariantNumeric:"tabular-nums",background:pendUps?"rgba(232,208,152,0.22)":"rgba(74,222,128,0.16)",color:pendUps?"#E8D098":"#4ade80"}}>{pendUps||"✓"}</span>
+          </button>;})()}
         </div>;
         der=<div title="Lo que falta cobrar de las operaciones en vuelos que ya tienen tracking del courier y todavía no fueron entregados, sin los impuestos (flete, seguro, sobrepeso, envío)." style={{display:"flex",alignItems:"center",gap:12,padding:"8px 16px",borderRadius:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.09)"}}>
           <span style={{fontSize:17}}>✈️</span>
@@ -13833,7 +13896,7 @@ function AgentsPanel({token}){
       {izq&&<div className="ag-sub" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginBottom:14}}>{izq}<div className="ag-der2">{der}</div></div>}</>;
     })()}
 
-    {upsPanel&&<UpsMovimientosPanel flights={flights} flightOps={flightOps} token={token} onClose={(cambios,pendiente)=>{setUpsPanel(false);if(cambios)Promise.resolve(pendiente).then(()=>load());}}/>}
+    {upsPanel&&<UpsMovimientosPanel flights={flights} flightOps={flightOps} token={token} onRevisado={(fid,iso)=>setFlights(p=>p.map(f=>f.id===fid?{...f,ups_revisado_at:iso}:f))} onClose={(cambios,pendiente)=>{setUpsPanel(false);if(cambios)Promise.resolve(pendiente).then(()=>load());}}/>}
 
     {tab==="deposito"&&(()=>{
       // Filtrar: ops que ya están asignadas a un vuelo (despachado o no) NO aparecen acá
