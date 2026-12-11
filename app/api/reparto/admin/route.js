@@ -1,7 +1,8 @@
 // /api/reparto/admin — lado del dueño de la app de reparto (13/11/2026). Solo admin.
 // GET  → repartidores, viajes de los últimos 60 días con sus paradas y lo que falta cargar en algún auto.
-// POST → { accion }: repartidor (alta/edición) · link (link nuevo) · km (corregir kilómetros) ·
-//        pagado (viaje pagado sí/no) · rendido (la plata del viaje ya se rindió) · borrar_viaje.
+// POST → { accion }: repartidor (alta/edición) · tarifa (solo el valor por km) · borrar_repartidor ·
+//        link (link nuevo) · km (corregir kilómetros) · pagado (viaje pagado sí/no) ·
+//        rendido (la plata del viaje ya se rindió) · borrar_viaje.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto } from "../../../../lib/reparto";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
 const num = (v) => Number(String(v ?? "").replace(/\./g, "").replace(",", ".")) || 0;
+const esId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ""));
 
 async function panel() {
   const desde = new Date(Date.now() - 60 * 86400e3).toISOString().slice(0, 10);
@@ -52,6 +54,20 @@ export async function POST(req) {
       ? await ac(`/repartidores?id=eq.${b.id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(datos) })
       : await ac("/repartidores", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...datos, token: nuevoToken() }) });
     if (!filas(r)[0]) return error("No se pudo guardar", 500);
+  } else if (b.accion === "tarifa") {
+    // Solo el valor por kilómetro (se cambia en el lugar, sin abrir la ficha). Vale para los viajes
+    // que terminen de acá en más: cada viaje guarda la tarifa con la que se cerró.
+    if (!esId(b.id)) return error("Falta el repartidor");
+    const r = await ac(`/repartidores?id=eq.${b.id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ tarifa_km_ars: Math.max(0, num(b.tarifa_km_ars)) }) });
+    if (!filas(r)[0]) return error("No se pudo guardar", 500);
+  } else if (b.accion === "borrar_repartidor") {
+    // Se borra uno de prueba, o uno real que todavía no entregó nada. Con entregas hechas hay plata
+    // anotada en las operaciones: ese se desactiva, no se borra.
+    if (!esId(b.id)) return error("Falta el repartidor");
+    const rep = filas(await ac(`/repartidores?id=eq.${b.id}&select=id,prueba,reparto_viajes(id,reparto_paradas(estado))`))[0];
+    if (!rep) return error("Ese repartidor no existe", 404);
+    if (!rep.prueba && (rep.reparto_viajes || []).some((v) => (v.reparto_paradas || []).some((p) => p.estado === "entregado"))) return error("Ya hizo entregas: desactivalo en vez de borrarlo");
+    await ac(`/repartidores?id=eq.${rep.id}`, { method: "DELETE" });
   } else if (b.accion === "link") {
     await ac(`/repartidores?id=eq.${b.id}`, { method: "PATCH", body: JSON.stringify({ token: nuevoToken() }) });
   } else if (b.accion === "km") {
