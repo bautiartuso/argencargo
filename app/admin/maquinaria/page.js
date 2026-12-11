@@ -133,7 +133,7 @@ function Shell({ses,setSes,tema,setTema}){
       dq("cat_categorias",{filters:"?select=*&order=orden.asc,nombre.asc"}),
       dq("cat_proveedores",{filters:"?select=*&order=fabrica.asc"}),
       dq("cat_productos",{filters:"?select=id,numero,estado,nombre,nombre_raw,modelo,categoria,subcategoria,exw_usd,markup_pct,dias_produccion,fotos,updated_at,proveedor_id,precio_verificado_at&order=updated_at.desc"}),
-      dq("antidumping_ncm",{filters:"?select=ncm_prefix,producto,nota,medida_tipo,valor,unidad,resolucion,vigencia_hasta&activo=eq.true"}),
+      dq("antidumping_ncm",{filters:"?select=ncm_prefix,producto,nota,medida_tipo,valor,unidad,resolucion,vigencia_hasta,solo_si&activo=eq.true"}),
       dq("cat_ajustes",{filters:"?select=clave,valor"}),
       dq("cat_pedidos",{filters:"?select=*&order=created_at.desc"}),
       dq("cat_movimientos",{filters:"?select=*&order=fecha.desc,created_at.desc"}),

@@ -434,17 +434,24 @@ async function addInternos(obj) {
   const i = await internosDeNcm(obj.ncm_code);
   return i ? { ...obj, internos_rate: i.solo_aviso ? 0 : i.tasa, internos: i } : { ...obj, internos_rate: 0 };
 }
+// solo_si (11/12/2026): hay medidas que caen en posiciones genéricas (los globos en "los demás
+// juguetes"). Esas filas traen una expresión regular y solo aplican si la DESCRIPCIÓN nombra la
+// mercadería; sin descripción no avisan. Misma regla que la función flag_antidumping de la base.
+function adCoincide(patron, texto) {
+  if (!patron || !String(patron).trim()) return true;
+  try { return new RegExp(patron, "is").test(String(texto || "")); } catch { return true; }
+}
 let _adCache = { at: 0, rows: [] };
-async function addAntidumping(obj0) {
+async function addAntidumping(obj0, descripcion) {
   const obj = await addInternos(obj0);
   try {
     if (!obj?.ncm_code) return obj;
     if (Date.now() - _adCache.at > 5 * 60000) {
-      const r = await fetch(`${SB_URL}/rest/v1/antidumping_ncm?activo=eq.true&select=ncm_prefix,producto,nota,medida_tipo,valor,unidad,resolucion,vigencia_hasta`, { headers: { apikey: SB_KEY } });
+      const r = await fetch(`${SB_URL}/rest/v1/antidumping_ncm?activo=eq.true&select=ncm_prefix,producto,nota,medida_tipo,valor,unidad,resolucion,vigencia_hasta,solo_si`, { headers: { apikey: SB_KEY } });
       _adCache = { at: Date.now(), rows: r.ok ? await r.json() : _adCache.rows };
     }
     const d = String(obj.ncm_code).replace(/\D/g, "");
-    const hit = _adCache.rows.map((a) => ({ ...a, p: String(a.ncm_prefix).replace(/\D/g, "") })).filter((a) => a.p && d.startsWith(a.p)).sort((a, b) => b.p.length - a.p.length)[0];
+    const hit = _adCache.rows.map((a) => ({ ...a, p: String(a.ncm_prefix).replace(/\D/g, "") })).filter((a) => a.p && d.startsWith(a.p) && adCoincide(a.solo_si, descripcion)).sort((a, b) => b.p.length - a.p.length)[0];
     if (!hit) return obj;
     return { ...obj, antidumping: {
       producto: hit.producto, nota: hit.nota || "",
@@ -460,8 +467,8 @@ async function addAntidumping(obj0) {
 async function respuestaDeNcm(ncmCode, intervencionIA, extras, source, description) {
   const intervention = enforceInterventionByNcm(ncmCode, intervencionIA || { required: false, types: [], reason: null }, description);
   const results = await searchDB(ncmCode);
-  if (results.length > 0) return await addAntidumping({ ...pickBest(results, intervention), ...extras, source });
-  return await addAntidumping({ ncm_code: ncmCode, ncm_description: null, import_duty_rate: 35, statistics_rate: 3, iva_rate: 21, intervention, ...extras, source });
+  if (results.length > 0) return await addAntidumping({ ...pickBest(results, intervention), ...extras, source }, description);
+  return await addAntidumping({ ncm_code: ncmCode, ncm_description: null, import_duty_rate: 35, statistics_rate: 3, iva_rate: 21, intervention, ...extras, source }, description);
 }
 
 // ── Memoria del admin (20/10/2026) ───────────────────────────────────────────────────────────
@@ -548,7 +555,7 @@ export async function POST(req) {
       let ia = {}, iaOk = true;
       if (paraIA.length) { try { const r = await intervencionesPorDescripcion(paraIA); for (const [k, v] of Object.entries(r)) ia[paraIA[Number(k)].i] = v; } catch (e) { iaOk = false; console.error("check_items IA:", e?.message); } }
       // También el antidumping de la posición que tiene AHORA cada producto (03/12/2026).
-      const items = await Promise.all(lista.map(async (x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i], antidumping: x.ncm ? (await addAntidumping({ ncm_code: x.ncm })).antidumping || null : null, internos: x.ncm ? await internosDeNcm(x.ncm) : null })));
+      const items = await Promise.all(lista.map(async (x, i) => ({ id: x.id, ncm: x.ncm, intervention: ia[i]?.required ? enforceInterventionByNcm(x.ncm, ia[i], x.description) : porRegla[i], antidumping: x.ncm ? (await addAntidumping({ ncm_code: x.ncm }, x.description)).antidumping || null : null, internos: x.ncm ? await internosDeNcm(x.ncm) : null })));
       return Response.json({ items, ia: iaOk });
     }
 
@@ -557,7 +564,7 @@ export async function POST(req) {
     // así el chequeo de intervención sigue el código ACTUAL en vez de quedar pegado al viejo.
     if (check_ncm_only) {
       const intervention = enforceInterventionByNcm(check_ncm_only, { required: false, types: [], reason: null }, description);
-      return Response.json(await addAntidumping({ ncm_code: check_ncm_only, intervention, source: "rules-only" }));
+      return Response.json(await addAntidumping({ ncm_code: check_ncm_only, intervention, source: "rules-only" }, description));
     }
 
     if (!description && !image) return Response.json({ error: "Description or image required" }, { status: 400 });
@@ -590,7 +597,7 @@ export async function POST(req) {
       const mem = await memoriaAdmin(description);
       if (mem) return Response.json(withHint(await respuestaDeNcm(mem.ncm, null, {}, "memoria-admin", description)));
       const override = await checkOverride(description);
-      if (override) return Response.json(withHint(await addAntidumping({ ...override, intervention: enforceInterventionByNcm(override.ncm_code, override.intervention, description) })));
+      if (override) return Response.json(withHint(await addAntidumping({ ...override, intervention: enforceInterventionByNcm(override.ncm_code, override.intervention, description) }, description)));
       // Memoria: si esta descripción ya se clasificó, no se vuelve a llamar a la IA. Con una NCM
       // sugerida por el cliente NO se usa la memoria: hay que evaluar su sugerencia (11/10/2026: con
       // memoria se devolvía lo de antes y la sugerencia nunca se miraba).
@@ -613,7 +620,7 @@ export async function POST(req) {
     // Con foto también mandan los overrides si la descripción los nombra (intercomunicadores, auriculares…).
     if (image && description) {
       const ov = await checkOverride(description);
-      if (ov) return Response.json(withHint(await addAntidumping({ ...ov, intervention: enforceInterventionByNcm(ov.ncm_code, ov.intervention, description) })));
+      if (ov) return Response.json(withHint(await addAntidumping({ ...ov, intervention: enforceInterventionByNcm(ov.ncm_code, ov.intervention, description) }, description)));
     }
     // Clasificar: con imagen → vision, sin imagen → texto
     let claudeResult = image
@@ -645,7 +652,7 @@ export async function POST(req) {
       const enforcedIntervention = enforceInterventionByNcm(claudeResult.ncm_code, claudeResult.intervention, description);
       if (!image && description && !hintCode) cacheGuardar(description, claudeResult.ncm_code, "claude").catch(() => {});
       const results = await searchDB(claudeResult.ncm_code);
-      if (results.length > 0) return Response.json(withHint(await addAntidumping({ ...pickBest(results, enforcedIntervention), ...extras })));
+      if (results.length > 0) return Response.json(withHint(await addAntidumping({ ...pickBest(results, enforcedIntervention), ...extras }, description)));
       // No match en DB pero tenemos NCM de Claude — devolver con defaults
       return Response.json(withHint(await addAntidumping({
         ncm_code: claudeResult.ncm_code,
@@ -656,7 +663,7 @@ export async function POST(req) {
         intervention: enforcedIntervention,
         source: image ? "claude-vision" : "claude",
         ...extras,
-      })));
+      }, description)));
     }
 
     return Response.json({ error: "No se pudo clasificar la mercadería", fallback: true }, { status: 200 });

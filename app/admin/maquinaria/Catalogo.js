@@ -181,7 +181,10 @@ function Editor({id,dq,token,cats,arbol,provs,antid,ajustes,tarifas,recargar,onC
   const set=(k,v)=>{setF(x=>({...x,[k]:v}));setDirty(true);};
   const subs=useMemo(()=>arbol.find(c=>c.slug===f.categoria)?.subs||[],[arbol,f.categoria]);
   const prov=provs.find(x=>x.id===f.proveedor_id);
-  const ad=useMemo(()=>{const c=String(f.ncm_code||"").replace(/\./g,"");if(!c)return null;return antid.find(a=>c.startsWith(String(a.ncm_prefix||"").replace(/\./g,"")))||null;},[antid,f.ncm_code]);
+  // Las filas con solo_si son de posiciones genéricas: aplican solo si el nombre de la máquina lo dice.
+  const ad=useMemo(()=>{const c=String(f.ncm_code||"").replace(/\D/g,"");if(!c)return null;const txt=`${f.nombre||""} ${f.nombre_raw||""}`;
+    const va=(a)=>{if(!a.solo_si)return true;try{return new RegExp(a.solo_si,"is").test(txt);}catch{return true;}};
+    return antid.map(a=>({...a,p:String(a.ncm_prefix||"").replace(/\D/g,"")})).filter(a=>a.p&&c.startsWith(a.p)&&va(a)).sort((x,y)=>y.p.length-x.p.length)[0]||null;},[antid,f.ncm_code,f.nombre,f.nombre_raw]);
 
   const reqs=useMemo(()=>{const m=f.modelo.trim();return [
     {l:"Modelo / código",ok:!!m},

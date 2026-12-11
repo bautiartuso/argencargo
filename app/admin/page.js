@@ -7591,34 +7591,9 @@ function ClientDetail({client:initClient,token,onBack,onSelectOp,onSelectQuote,o
 // Tarifas (04/10/2026): ordenadas por origen y, dentro de cada origen, por servicio. Cada servicio
 // muestra sus rangos con precio, costo y margen juntos y se edita en el lugar (se guarda al salir
 // del campo). Debajo: certificación de flete y antidumping.
-// Medidas antidumping origen China relevadas el 04/10/2026 (Boletín Oficial, CNCE, MECON). Las que
-// no tienen medida quedan inactivas: dejan de avisar. Se aplican con el botón de la tarjeta.
-const AD_RELEVAMIENTO=[
-  {ncm:"64",activo:true,medida_tipo:"valor_criterio",valor:15.70,unidad:"USD/par",resolucion:"Res. 915/2021 MDP",vigencia_hasta:"2026-12-14",nota:"Valor FOB mínimo de exportación: se paga la diferencia entre USD 15,70 y el FOB declarado. Res. 531/2026 excluye el deportivo desmontado sin cuero natural."},
-  {ncm:"5209",activo:true,medida_tipo:"valor_criterio",valor:3.93,unidad:"USD/m",resolucion:"Res. 326/2022 MDP",vigencia_hasta:"2027-04-27",nota:"Denim tradicional (también 5208.43, 5210.49.10, 5211.42). FOB mínimo por metro lineal."},
-  {ncm:"8414.51",activo:true,medida_tipo:"ad_valorem",valor:164,unidad:"%",resolucion:"Res. 978/2023 MECON",vigencia_hasta:"2028-07-13",nota:"164% sobre FOB (también 8414.59.90)."},
-  {ncm:"8509.40",activo:true,medida_tipo:"valor_criterio",valor:26.08,unidad:"USD/u",resolucion:"Res. 1303/2024 MECON",vigencia_hasta:"2026-12-04",nota:"Licuadora USD 26,08 · batidora de mano USD 21,07 · procesadora manual USD 23,60. Multiprocesadoras (8509.40.50): 202,79% (Res. 90/2022, hasta 25/02/2027)."},
-  {ncm:"9607",activo:true,medida_tipo:"valor_criterio",valor:13.5,unidad:"USD/kg",resolucion:"Res. 1280/2024 MECON",vigencia_hasta:"2027-11-29",nota:"Cierres de poliéster USD 13,5/kg · metálicos 28,7 · plásticos 12,8. Cintas: bronce/aluminio 12,5 · nylon/poliéster 7,5 · plástico 6,6."},
-  {ncm:"8712",activo:true,medida_tipo:"valor_criterio",valor:68,unidad:"USD/u",resolucion:"Res. 165/2021 MDP",vigencia_hasta:"2026-05-10",nota:"Venció el 10/05/2026 y no se encontró renovación: verificar. Rodado 24/26 sin cambios USD 68 (r.10/12 USD 32 · r.14 46 · r.16 58 · r.20 61 · r.24/26 con cambios 91)."},
-  {ncm:"8516.40",activo:true,medida_tipo:"derecho_especifico",valor:13.22,unidad:"USD/u",resolucion:"Res. 244/2015 · Res. 483/2021 MDP",vigencia_hasta:"2026-08-19",nota:"Venció el 19/08/2026 y no se encontró renovación: verificar. Plancha seca USD 13,22 · a vapor USD 15,41."},
-  {ncm:"6911",activo:true,medida_tipo:"derecho_especifico",valor:3.71,unidad:"USD/kg",resolucion:"Res. 986/2015 · Res. 549/2021 MDP",vigencia_hasta:"2026-09-15",nota:"Venció el 15/09/2026 y no se encontró renovación: verificar."},
-  {ncm:"6912",activo:true,medida_tipo:"derecho_especifico",valor:3.71,unidad:"USD/kg",resolucion:"Res. 986/2015 · Res. 549/2021 MDP",vigencia_hasta:"2026-09-15",nota:"Venció el 15/09/2026 y no se encontró renovación: verificar."},
-  {ncm:"4011",activo:false,nota:"Sin medida: la Res. 221/2011 venció hace años."},
-  {ncm:"5407",activo:false,nota:"Sin medida para China."},
-  {ncm:"6907",activo:false,resolucion:"Res. 1272/2026",nota:"Medida suspendida mientras dura la revisión (Res. 1272/2026, agosto 2026)."},
-  {ncm:"7013",activo:false,nota:"Sin medida: la Res. 608/2014 venció cerca de 2019."},
-  {ncm:"7318",activo:false,nota:"Sin medida para China."},
-  {ncm:"7615.10",activo:false,nota:"Sin medida para China."},
-  {ncm:"8215",activo:false,resolucion:"Res. 812/2026",nota:"El 48% de la Res. 386/2024 está suspendido mientras dura la revisión (Res. 812/2026)."},
-  {ncm:"8301.10",activo:false,nota:"Sin medida vigente."},
-  {ncm:"8467.29",activo:false,nota:"Sin medida para amoladoras (solo hubo una para bordeadoras/cortacésped)."},
-  {ncm:"8482",activo:false,resolucion:"Res. 784/2026",nota:"Medida eliminada por la Res. 784/2026 (27/05/2026)."},
-  {ncm:"8508.11",activo:false,resolucion:"Res. 201/2023",nota:"Investigación cerrada sin medidas."},
-  {ncm:"8516.31",activo:false,nota:"Sin medida para China."},
-  {ncm:"8516.50",activo:false,resolucion:"Res. 300/2024 SIC",nota:"La medida venció en 2022 y la nueva investigación se cerró sin medidas."},
-  {ncm:"8536.20",activo:false,nota:"Sin medida para China."},
-  {ncm:"9617",activo:false,resolucion:"Res. 835/2025 MECON",nota:"Medida eliminada (26/06/2025)."},
-];
+// El antidumping sale de la tabla antidumping_ncm, cargada de la planilla "Medidas vigentes" de la
+// CNCE (migrations/2026_12_11_antidumping_planilla_cnce.sql): cuando sale una planilla nueva, la
+// tabla se actualiza con otra migración, no desde el código.
 const TARIFAS_ORIGENES=[
   {k:"china",flag:"🇨🇳",nombre:"China",minKg:"Mínimo aéreo 10 kg",svcs:[
     {key:"aereo_a_china",nombre:"Aéreo · Courier comercial",unit:"kg"},
@@ -7758,17 +7733,10 @@ function TariffsManager({token}){
   const MEDIDAS=[{value:"",label:"—"},{value:"derecho_especifico",label:"Derecho específico"},{value:"valor_criterio",label:"Valor criterio"},{value:"ad_valorem",label:"Ad valorem"}];
   const UNIDADES=[{value:"",label:"—"},{value:"USD/kg",label:"USD/kg"},{value:"USD/u",label:"USD/u"},{value:"USD/par",label:"USD/par"},{value:"USD/m2",label:"USD/m²"},{value:"USD/m",label:"USD/metro"},{value:"%",label:"%"}];
   const [verTodasAd,setVerTodasAd]=useState(false);
-  const [cargandoAd,setCargandoAd]=useState(false);
   // Piso de calzado (calc_config.antidumping_calzado_usd_par): base imponible mínima por par para DIE/TE/IVA.
   const [pisoCalzado,setPisoCalzado]=useState("");
   useEffect(()=>{(async()=>{const r=await dq("calc_config",{token,filters:"?key=eq.antidumping_calzado_usd_par&select=*"});if(Array.isArray(r)&&r[0])setPisoCalzado(String(r[0].value));})();},[token]);
   const savePiso=async(v)=>{const r=await dq("calc_config",{method:"PATCH",token,filters:"?key=eq.antidumping_calzado_usd_par",body:{value:Number(v)}});if(r?.code){flash("No se pudo guardar");return;}flash("Guardado");};
-  const aplicarRelevamiento=async()=>{setCargandoAd(true);let ok=0,mal=0;
-    for(const m of AD_RELEVAMIENTO){const row=adRows.find(r=>r.ncm_prefix===m.ncm);if(!row)continue;
-      const body=m.activo?{activo:true,medida_tipo:m.medida_tipo,valor:m.valor,unidad:m.unidad,resolucion:m.resolucion,vigencia_hasta:m.vigencia_hasta,nota:m.nota}:{activo:false,medida_tipo:null,valor:null,unidad:null,resolucion:m.resolucion||null,vigencia_hasta:null,nota:m.nota};
-      const r=await dq("antidumping_ncm",{method:"PATCH",token,filters:`?id=eq.${row.id}`,body});if(r?.code)mal++;else ok++;}
-    const r=await dq("antidumping_ncm",{token,filters:"?select=*&order=ncm_prefix.asc"});if(Array.isArray(r))setAdRows(r);
-    setCargandoAd(false);flash(mal?`No se pudieron guardar ${mal}`:`${ok} posiciones actualizadas`);};
 
   // Impuestos internos (tabla impuestos_internos_ncm, 11/12/2026): posiciones que los llevan y su tasa.
   // "Solo avisa" = aparece el cartel pero no se suma a la cuenta (la Aduana no siempre los cobra ahí).
@@ -7803,7 +7771,7 @@ function TariffsManager({token}){
       ].map(f=>{const c=certConfig.find(x=>x.key===f.k);return <div key={f.k}><p style={{...cab,margin:"0 0 5px"}}>{f.l}</p><input type="number" step="0.1" value={c?.value??""} onChange={e=>setCertConfig(p=>p.map(x=>x.key===f.k?{...x,value:e.target.value}:x))} onBlur={e=>saveCertConfig(f.k,e.target.value)} style={inp}/></div>;})}</div>
     </Card>
 
-    <Card v2 title="Antidumping" sub={`${adRows.filter(r=>r.activo).length} posiciones · origen China`} actions={<>{adRows.some(r=>r.activo&&(r.valor==null||r.valor===""))&&<Btn small variant="gold" disabled={cargandoAd} onClick={aplicarRelevamiento}>{cargandoAd?"Cargando…":"Cargar resoluciones vigentes"}</Btn>}<Btn small variant="ghost" onClick={()=>setVerTodasAd(v=>!v)}>{verTodasAd?"Ver solo vigentes":"Ver también sin medida"}</Btn></>}>
+    <Card v2 title="Antidumping" sub={`${adRows.filter(r=>r.activo).length} posiciones · origen China`} actions={<Btn small variant="ghost" onClick={()=>setVerTodasAd(v=>!v)}>{verTodasAd?"Ver solo vigentes":"Ver también sin medida"}</Btn>}>
       <div style={{maxWidth:280,marginBottom:16}}><p style={{...cab,margin:"0 0 5px"}}>Piso calzado para impuestos · USD/par</p><input type="number" step="0.01" value={pisoCalzado} onChange={e=>setPisoCalzado(e.target.value)} onBlur={e=>savePiso(e.target.value)} style={{...inp,textAlign:"right"}}/></div>
       {!celu&&<div style={{display:"grid",gridTemplateColumns:"88px minmax(0,1.4fr) 170px 90px 110px minmax(0,1fr)",gap:8,padding:"0 0 6px",borderBottom:"1px solid rgba(255,255,255,0.08)"}}>{["NCM","Producto","Medida","Valor","Unidad","Resolución"].map(h=><span key={h} style={cab}>{h}</span>)}</div>}
       {adRows.filter(r=>verTodasAd||r.activo).map(r=>{const falta=r.activo&&(r.valor==null||r.valor==="");
@@ -19314,7 +19282,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     if(!p?.ncm||code===antes)return;
     if(!/^\d{4}\.\d{2}\.\d{2}$/.test(code)){setProducts(arr=>arr.map((x,j)=>j===i&&x.ncm?{...x,ncm:{...x.ncm,ncm_code:antes}}:x));toast("La NCM tiene 8 dígitos (0000.00.00)","warn");return;}
     setProducts(arr=>arr.map((x,j)=>j===i?{...x,classifying:true}:x));
-    try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lookup:code})});const d=await r.json();
+    try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({lookup:code,description:String(p.description||"").trim()||undefined})});const d=await r.json();
       if(!d?.ncm_code)throw new Error(d?.error||"sin respuesta");
       setProducts(arr=>arr.map((x,j)=>j===i&&x.ncm?{...x,classifying:false,ncm:{...x.ncm,ncm_code:d.ncm_code,ncm_description:d.ncm_description||x.ncm.ncm_description,import_duty_rate:d.import_duty_rate??35,statistics_rate:d.statistics_rate??3,iva_rate:d.iva_rate??21,intervention:d.intervention||null,antidumping:d.antidumping||null}}:x));
       if(!d.ncm_description)toast(`${code} no está en la nomenclatura cargada: quedaron 35 / 3 / 21, corregilas si hace falta`,"warn");

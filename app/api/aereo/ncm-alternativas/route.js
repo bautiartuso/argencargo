@@ -213,8 +213,10 @@ async function analizarVuelo(flightId, soloRapido = false) {
 
   // Nunca se sugiere una posición con antidumping vigente (03/12/2026): pagaría menos derechos pero
   // sumaría la medida.
-  const adPref = arr(await sb(`/antidumping_ncm?activo=eq.true&select=ncm_prefix`)).map((a) => String(a.ncm_prefix || "").replace(/\D/g, "")).filter(Boolean);
-  const conAntidumping = (ncm) => { const d = String(ncm || "").replace(/\D/g, ""); return adPref.some((p) => d.startsWith(p)); };
+  // Las filas con solo_si (posiciones genéricas) cuentan solo si la descripción nombra esa mercadería.
+  const adPref = arr(await sb(`/antidumping_ncm?activo=eq.true&select=ncm_prefix,solo_si`)).map((a) => ({ p: String(a.ncm_prefix || "").replace(/\D/g, ""), si: a.solo_si })).filter((a) => a.p);
+  const adAplica = (si, texto) => { if (!si || !String(si).trim()) return true; try { return new RegExp(si, "is").test(texto); } catch { return true; } };
+  const conAntidumping = (ncm, texto) => { const d = String(ncm || "").replace(/\D/g, ""); return adPref.some((a) => d.startsWith(a.p) && adAplica(a.si, texto)); };
   const internosDe = await tablaInternos();
 
   const out = [];
@@ -225,7 +227,7 @@ async function analizarVuelo(flightId, soloRapido = false) {
     if (!r && !mias.length) return;
     g.items.forEach((it) => {
       const valor = Number(it.quantity || 0) * Number(it.unit_price_declared_usd || 0);
-      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].filter((a) => !conAntidumping(a.ncm)).map((a) => conInternos(a, valor, { ...actual, ncm: g.hs }, internosDe));
+      const alternativas = [...mias, ...arr(r?.resultado).filter((a) => !mias.some((m) => m.ncm === a.ncm))].filter((a) => !conAntidumping(a.ncm, g.desc)).map((a) => conInternos(a, valor, { ...actual, ncm: g.hs }, internosDe));
       const aplicada = it.hs_original ? conPuntos(it.hs_code) : null;
       if (!alternativas.length && !aplicada) return;
       const intHoy = internosDe(g.hs), intApl = aplicada ? internosDe(aplicada) : null;
