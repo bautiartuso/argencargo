@@ -10328,7 +10328,8 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
   const tramos=[["Recolectados",filas.filter(x=>!x.entregado&&x.f.carrier_pickup_at)],["Pendientes de recolectar",filas.filter(x=>!x.entregado&&!x.f.carrier_pickup_at)],["Entregados",filas.filter(x=>x.entregado)]];
   const fila=(x)=>{
     const fid=x.f.id,d=est[fid],r=res[fid],on=actual===fid,u=d?.ultimo;
-    const cuando=u?new Date(u.occurred_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"";
+    const p2=(n)=>String(n).padStart(2,"0");const fu=u?new Date(u.occurred_at):null;
+    const cuando=fu?`${p2(fu.getDate())}/${p2(fu.getMonth()+1)} ${p2(fu.getHours())}:${p2(fu.getMinutes())}`:"";
     const hecho=u&&/^\s*(delivered|entregad[oa])\s*\.?\s*$/i.test(String(u.title||""));
     const txtRes=!r?"":r.t==="guardando"?"Guardando…":r.t==="igual"?"Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:""].filter(Boolean).join(" · ");
     const colRes=!r?"transparent":r.t==="ok"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":"rgba(255,255,255,0.5)";
@@ -10336,7 +10337,7 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
       <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:"#E8D098"}}>{x.f.flight_code}</span>
       <span style={{fontSize:12.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{x.clientes.join(" · ")||"—"}</span>
       <a href={`https://www.ups.com/track?loc=en_US&tracknum=${encodeURIComponent(x.guia)}&requester=WT/trackdetails`} target="_blank" rel="noopener noreferrer" onClick={()=>{setActual(fid);const c=cajas.current[fid];if(c)c.focus();}} style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,color:"#93c5fd",textDecoration:"underline",textUnderlineOffset:3,whiteSpace:"nowrap"}}>{x.guia}</a>
-      <span className="u-ult" title={u?[u.title,u.location].filter(Boolean).join(" · "):""} style={{fontSize:12.5,color:hecho?"#4ade80":u?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.35)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{!d?"…":u?<>{u.title}{u.location&&<span style={{color:"rgba(255,255,255,0.5)"}}> · {u.location}</span>}<span style={{color:"rgba(255,255,255,0.4)",fontVariantNumeric:"tabular-nums"}}> · {cuando}</span></>:"Sin movimientos"}</span>
+      <span className="u-ult" title={u?[cuando,u.title,u.location].filter(Boolean).join(" · "):""} style={{fontSize:12.5,color:hecho?"#4ade80":u?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.35)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{!d?"…":u?<><span style={{color:"rgba(255,255,255,0.5)",fontVariantNumeric:"tabular-nums",marginRight:10}}>{cuando}</span>{u.title}{u.location&&<span style={{color:"rgba(255,255,255,0.5)"}}> · {u.location}</span>}</>:"Sin movimientos"}</span>
       <input className="u-caja" ref={el=>{cajas.current[fid]=el;}} value="" onChange={()=>{}} onFocus={()=>setActual(fid)} placeholder="Pegar" data-enter-libre="1" aria-label={`Pegar movimientos de ${x.f.flight_code}`} style={{width:"100%",height:32,padding:"0 10px",fontSize:12.5,boxSizing:"border-box",border:`1px solid ${on?"rgba(232,208,152,0.6)":"rgba(255,255,255,0.14)"}`,borderRadius:9,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
       <span className="u-res" title={r?.t==="error"?r.msg:""} style={{fontSize:12,fontWeight:700,color:colRes,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{txtRes}</span>
     </div>;
