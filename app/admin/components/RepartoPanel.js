@@ -50,18 +50,18 @@ const Llave = ({ on, onCambio, texto }) => (
 );
 
 // El valor por kilómetro se cambia en el lugar: se toca el número, se escribe y se sale del campo.
-function Tarifa({ valor, onGuardar, estilo }) {
+function Tarifa({ valor, onGuardar, estilo, etiqueta = "Pesos por kilómetro" }) {
   const [txt, setTxt] = useState(null);
   const ref = useRef(null), cancelado = useRef(false);
   const editando = txt != null;
   useEffect(() => { if (editando) { ref.current?.focus(); ref.current?.select(); } }, [editando]);
   const cerrar = () => { const t = txt; setTxt(null); if (cancelado.current) { cancelado.current = false; return; } if (t != null && t.trim() !== "" && aNumero(t) !== Number(valor || 0)) onGuardar(t); };
   if (!editando) return (
-    <button type="button" onClick={() => setTxt(plata(valor, Number(valor) % 1 ? 2 : 0))} aria-label="Cambiar el valor por kilómetro" style={{ ...estilo, display: "inline-flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>$ {plata(valor, Number(valor) % 1 ? 2 : 0)}<Lapiz /></button>
+    <button type="button" onClick={() => setTxt(plata(valor, Number(valor) % 1 ? 2 : 0))} aria-label={`Cambiar: ${etiqueta}`} style={{ ...estilo, display: "inline-flex", alignItems: "center", gap: 8, background: "none", border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit" }}>$ {plata(valor, Number(valor) % 1 ? 2 : 0)}<Lapiz /></button>
   );
   return (
     <span style={{ ...estilo, display: "inline-flex", alignItems: "baseline", gap: 6 }}>$
-      <input ref={ref} value={txt} inputMode="decimal" aria-label="Pesos por kilómetro" onChange={(e) => setTxt(e.target.value.replace(/[^\d.,]/g, ""))} onBlur={cerrar}
+      <input ref={ref} value={txt} inputMode="decimal" aria-label={etiqueta} onChange={(e) => setTxt(e.target.value.replace(/[^\d.,]/g, ""))} onBlur={cerrar}
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } else if (e.key === "Escape") { e.preventDefault(); cancelado.current = true; e.currentTarget.blur(); } }}
         style={{ width: `${Math.max(4, txt.length + 1)}ch`, font: "inherit", color: "#fff", background: "transparent", border: "none", borderBottom: `2px solid ${GOLD}`, borderRadius: 0, outline: "none", padding: 0, margin: 0 }} />
     </span>
@@ -374,7 +374,7 @@ export default function RepartoPanel({ token }) {
         {viajes.map((v, i) => {
           const r = porId[v.repartidor_id], rendir = rendirTxt(rendirDe(v)), entregas = v.paradas.filter((p) => p.estado === "entregado" && p.base !== "retiro").length, retirados = v.paradas.filter((p) => p.estado === "entregado" && p.base === "retiro").length, on = abierto === v.id;
           const cobroAlgo = v.paradas.some((p) => (p.cobros || []).some((c) => c.metodo === "efectivo"));
-          const trozos = [entregas || !retirados ? cuantos(entregas, "entrega", "entregas") : "", retirados ? cuantos(retirados, "retiro", "retiros") : "", `${plata(v.km_final, 1)} km${v.km_manual != null ? " (corregido)" : ""} × $ ${plata(v.tarifa_km_ars)}`].filter(Boolean);
+          const trozos = [entregas || !retirados ? cuantos(entregas, "entrega", "entregas") : "", retirados ? cuantos(retirados, "retiro", "retiros") : "", `${plata(v.km_final, 1)} km${v.km_manual != null ? " (corregido)" : ""}${v.pago_manual_ars != null ? "" : ` × $ ${plata(v.tarifa_km_ars)}`}`, v.pago_manual_ars != null ? "monto a mano" : ""].filter(Boolean);
           const accion = v.pagado_at
             ? <button style={{ ...enlace(TENUE), justifyContent: "flex-end" }} disabled={guardando} onClick={async () => { if (await confirmDialog("¿Marcar este viaje como no pagado? Se saca el flete local que se había anotado en las operaciones.", { title: "Deshacer pago", confirmText: "Deshacer" })) hacer({ accion: "pagado", viaje_id: v.id, si: false }, "Marcado sin pagar"); }}>✓ Pagado{v.pago_metodo === "transferencia" ? " · transf." : ""}</button>
             : pagando === v.id
@@ -395,7 +395,7 @@ export default function RepartoPanel({ token }) {
                     {rendir ? <span style={{ whiteSpace: "nowrap", color: "#fbbf24", fontWeight: 700 }}>rendir {rendir}</span> : null}
                   </span>
                 </button>
-                <div style={{ flex: celu ? 1 : "0 0 auto", minWidth: celu ? 0 : 104, textAlign: celu ? "left" : "right", paddingLeft: celu ? 14 : 0, fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em", color: v.pagado_at ? TENUE : "#fff", fontVariantNumeric: "tabular-nums" }}>$ {plata(v.pago_final)}</div>
+                <div style={{ flex: celu ? 1 : "0 0 auto", minWidth: celu ? 0 : 104, textAlign: celu ? "left" : "right", paddingLeft: celu ? 14 : 0, fontSize: 17, fontWeight: 800, letterSpacing: "-0.01em", color: v.pagado_at ? TENUE : "#fff", fontVariantNumeric: "tabular-nums" }}>{v.pagado_at ? <>$ {plata(v.pago_final)}</> : <Tarifa valor={v.pago_final} etiqueta="Monto del viaje" estilo={{ font: "inherit", color: "#fff", letterSpacing: "inherit" }} onGuardar={(t) => hacer({ accion: "monto", viaje_id: v.id, monto: t }, "Monto del viaje guardado")} />}</div>
                 <div style={{ display: "flex", justifyContent: "flex-end", minWidth: celu ? 0 : 124 }}>{accion}</div>
               </div>
               {on && (
@@ -405,6 +405,7 @@ export default function RepartoPanel({ token }) {
                     <label style={{ width: 130 }}><span style={rot}>Km del viaje</span><input style={{ ...inp, height: 36 }} inputMode="decimal" value={km[v.id] ?? String(v.km_final).replace(".", ",")} onChange={(e) => setKm((p) => ({ ...p, [v.id]: e.target.value.replace(/[^\d.,]/g, "") }))} /></label>
                     <button style={btn(false)} disabled={guardando || km[v.id] == null} onClick={async () => { if (await hacer({ accion: "km", viaje_id: v.id, km: km[v.id] }, "Kilómetros corregidos")) setKm((p) => { const n = { ...p }; delete n[v.id]; return n; }); }}>Guardar km</button>
                     {v.km_manual != null && <button style={{ ...enlace(), minHeight: 36 }} disabled={guardando} onClick={() => hacer({ accion: "km", viaje_id: v.id, km: "" }, `Volvió a ${plata(v.km, 1)} km`)}>Usar los {plata(v.km, 1)} km medidos</button>}
+                    {v.pago_manual_ars != null && !v.pagado_at && <button style={{ ...enlace(), minHeight: 36 }} disabled={guardando} onClick={() => hacer({ accion: "monto", viaje_id: v.id, monto: "" }, "Volvió al cálculo por km")}>Calcular por km</button>}
                     {cobroAlgo && (rendir
                       ? <button style={btn(true)} disabled={guardando} onClick={() => hacer({ accion: "rendido", viaje_id: v.id, si: true }, "Efectivo rendido")}>Rindió el efectivo</button>
                       : <button style={{ ...enlace(TENUE), minHeight: 36 }} disabled={guardando} onClick={() => hacer({ accion: "rendido", viaje_id: v.id, si: false }, "Marcado sin rendir")}>✓ Rendido</button>)}

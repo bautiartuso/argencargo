@@ -5,7 +5,7 @@
 //        rendido (la plata del viaje ya se rindió) · borrar_viaje ·
 //        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro.
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto } from "../../../../lib/reparto";
+import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje } from "../../../../lib/reparto";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ async function panel() {
   const desde = new Date(Date.now() - 60 * 86400e3).toISOString().slice(0, 10);
   const [reps, viajes, envios, cargadas, rets] = await Promise.all([
     ac("/repartidores?select=*&order=activo.desc,nombre.asc"),
-    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo,pagos,cajas)&order=created_at.desc&limit=200`),
+    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo,pagos,cajas)&order=created_at.desc&limit=200`),
     cargarEnvios("pendientes"),
     ac("/reparto_paradas?estado=eq.cargado&select=base,operation_id"),
     ac("/reparto_retiros?estado=eq.pendiente&select=id,nombre,direccion,localidad,telefono,dia,franja,bultos,llevar_usd,llevar_ars,notas"),
@@ -42,7 +42,7 @@ async function panel() {
     repartidores: filas(reps),
     viajes: filas(viajes).map((v) => {
       const km = Number(v.km_manual ?? v.km ?? 0);
-      return { ...v, km_final: km, pago_final: v.km_manual != null ? Math.round(km * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0), paradas: (v.reparto_paradas || []).sort((a, b) => a.orden - b.orden), reparto_paradas: undefined };
+      return { ...v, km_final: km, pago_final: pagoViaje(v), paradas: (v.reparto_paradas || []).sort((a, b) => a.orden - b.orden), reparto_paradas: undefined };
     }),
     sin_cargar: envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`)).map((e) => ({ base: e.base, codigo: e.codigo, cliente: e.cliente, localidad: e.localidad, dia: e.dia, franja: e.franja, ...(e.base === "retiro" ? { id: e.id, calle: e.calle, bultos: e.bultos, llevar: e.llevar, retiro: retiro[e.id] || null } : {}) })),
   };
@@ -86,10 +86,17 @@ export async function POST(req) {
   } else if (b.accion === "km") {
     const km = b.km === "" || b.km == null ? null : Math.max(0, Math.round(num(b.km) * 10) / 10);
     await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado`, { method: "PATCH", body: JSON.stringify({ km_manual: km }) });
+  } else if (b.accion === "monto") {
+    // Monto del viaje puesto a mano (se paga por viaje, no por km). Vacío = vuelve a km × tarifa.
+    // Con el viaje ya pagado no se toca: primero se deshace el pago.
+    if (!esId(b.viaje_id)) return error("Falta el viaje");
+    const monto = b.monto === "" || b.monto == null ? null : Math.max(0, Math.round(num(b.monto)));
+    const r = await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&pagado_at=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ pago_manual_ars: monto }) });
+    if (!filas(r).length) return error("Ese viaje ya está pagado: deshacé el pago para cambiar el monto");
   } else if (b.accion === "pagado") {
     // Pagar el viaje: el importe se reparte como flete local entre las operaciones que llevó (cada una en
     // su sistema). Marcarlo como no pagado deshace esos costos. Los viajes de prueba no anotan nada.
-    const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&select=id,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,repartidores(nombre,prueba),reparto_paradas(id,base,operation_id,operation_code,costo)`))[0];
+    const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&select=id,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,repartidores(nombre,prueba),reparto_paradas(id,base,operation_id,operation_code,costo)`))[0];
     if (!v) return error("Ese viaje no existe", 404);
     const paradas = v.reparto_paradas || [];
     // El flete local se anota en las operaciones: los retiros no tienen dónde anotarlo, así que el viaje
@@ -98,7 +105,7 @@ export async function POST(req) {
     let aviso = null;
     if (b.si && !v.pagado_at) {
       const metodo = b.metodo === "transferencia" ? "transferencia" : "efectivo";
-      const pago = v.km_manual != null ? Math.round(Number(v.km_manual) * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0);
+      const pago = pagoViaje(v);
       if (!v.repartidores?.prueba && pago > 0 && deOps.length) {
         let hecho;
         try { hecho = await anotarCostoViaje({ paradas: deOps, pagoArs: pago, metodo, quien: v.repartidores?.nombre || "repartidor" }); } catch (e) { return error(e.message, 502); }

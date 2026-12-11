@@ -7,10 +7,12 @@
 // prueba ven entregas ya hechas y no escriben nada en las operaciones.
 // Retiros (11/12/2026): paradas con base "retiro" que no son una operación (ir a buscar cajas y/o dejar
 // plata). Al confirmarlo se guarda cuántas cajas trajo y si dejó la plata; no se toca ninguna operación.
-import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, ordenar, medir, subirFoto } from "../../../../lib/reparto";
+import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, ordenar, medir, subirFoto, pagoViaje } from "../../../../lib/reparto";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro } from "../../../../lib/reparto-plata";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
+import { cerrarEntregadas } from "../../../../lib/autocierre";
+import { waitUntil } from "@vercel/functions";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -94,7 +96,7 @@ async function estado(rep) {
     viajeAbierto(rep).then(async (v) => { await alDia(v, rep); return v; }),
     cargarEnvios(rep.prueba ? "prueba" : "pendientes"),
     ac(`/reparto_paradas?estado=eq.cargado&select=base,operation_id`),
-    ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pagado_at,reparto_paradas(base,estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
+    ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,reparto_paradas(base,estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
     origenOficina(),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
@@ -122,7 +124,7 @@ async function estado(rep) {
       rendir,
       viajes: terminados.map((v) => {
         const km = Number(v.km_manual ?? v.km ?? 0);
-        return { id: v.id, fecha: v.fecha, km, pago: v.km_manual != null ? Math.round(km * Number(v.tarifa_km_ars || 0)) : Number(v.pago_ars || 0), pagado: !!v.pagado_at, entregas: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base !== "retiro").length, retiros: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base === "retiro").length };
+        return { id: v.id, fecha: v.fecha, km, pago: pagoViaje(v), pagado: !!v.pagado_at, entregas: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base !== "retiro").length, retiros: (v.reparto_paradas || []).filter((p) => p.estado === "entregado" && p.base === "retiro").length };
       }),
     },
   };
@@ -260,6 +262,9 @@ export async function POST(req, { params }) {
         const anotTxt = !anotado ? "" : anotado.ok ? `\nAnotado como cobro: USD ${anotado.usd.toLocaleString("es-AR")}${anotado.cubre ? " (queda cobrada)" : " (queda saldo)"}. El efectivo lo tiene ${rep.nombre} hasta que lo rinda.` : `\n⚠️ El cobro NO se anotó: ${anotado.motivo}. Revisar en Admin → Reparto.`;
         await ac("/op_communications", { method: "POST", body: JSON.stringify({ operation_id: p.operation_id, type: "note", direction: "in", content: entregado ? `🚚 ${rep.nombre} entregó el envío.\n${cobroTxt}${anotTxt}${foto_path ? "\nCon foto de la entrega (Admin → Reparto)" : ""}${nota ? `\nNota: ${nota}` : ""}` : `🚚 ${rep.nombre} no pudo entregar: ${MOTIVOS[motivo]}${nota ? `\nNota: ${nota}` : ""}` }) });
       }
+      // 4) Entregada y cobrada completa: se cierra en el momento, sin esperar la pasada de cada hora.
+      //    Va después de responder, para que el repartidor no espere el mail de cierre.
+      if (entregado && p.base === "argencargo") waitUntil(cerrarEntregadas({ soloId: p.operation_id }).catch((e) => console.error("[reparto] cierre", e)));
     }
     if (!eraLaProxima) await replanificar(viaje, { reordenar: false });
     return json(await estado(rep));
