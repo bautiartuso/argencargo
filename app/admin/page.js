@@ -13028,6 +13028,20 @@ function AgentsPanel({token}){
   const [selectedOps,setSelectedOps]=useState([]);
   const [opsWithDocs,setOpsWithDocs]=useState(new Set());
   const [selFlight,setSelFlight]=useState(_sub.selFlight||null);
+  // Ítems de factura SOLO del vuelo abierto (10/12/2026). Antes se bajaban los de todos los vuelos en una
+  // lectura y, al pasar las 1000 filas que la base devuelve por pedido, un vuelo nuevo mostraba nada más
+  // que los primeros (7 de 55 en uno recién armado). itemsDe = vuelo cuyos ítems están cargados: el
+  // editor no se abre hasta tenerlos, porque comprimir o presentar con la lista cortada pierde ítems.
+  const [itemsDe,setItemsDe]=useState(null);
+  const selFlightRef=useRef(selFlight);selFlightRef.current=selFlight;
+  const cargarItemsVuelo=async(fid)=>{
+    if(!fid)return;
+    const r=await dq("flight_invoice_items",{token,filters:`?flight_id=eq.${fid}&select=*&order=sort_order.asc`});
+    if(selFlightRef.current!==fid)return;
+    if(Array.isArray(r)){setInvoiceItems(r);setItemsDe(fid);}
+    else toast("No se pudo leer la factura del vuelo"+(r?.message?": "+r.message:""),"error");
+  };
+  useEffect(()=>{cargarItemsVuelo(selFlight);},[selFlight]);
   const [flightsSubTab,setFlightsSubTab]=useState(_sub.flightsSubTab||"active"); // active | received
   // Buscar / filtrar / ordenar vuelos (27/10/2026): por código, guía, cliente u op; courier; orden en Recibidos.
   const [flightsQ,setFlightsQ]=useState("");
@@ -13067,13 +13081,13 @@ function AgentsPanel({token}){
   const [flightProgress,setFlightProgress]=useState(null); // overlay de progreso de createFlight {label,current,total}
   const load=async()=>{setLo(true);
     // Ola 1: lo liviano + lo que define qué ops nos importan (depósito y vuelos).
-    const [r,u,depOps,fl,flOps,fii,accM,rpkReqs,sueltos,notasExtr,recl,reenv]=await Promise.all([
+    const [r,u,depOps,fl,flOps,,accM,rpkReqs,sueltos,notasExtr,recl,reenv]=await Promise.all([
       dq("agent_signups",{token,filters:"?select=*&order=created_at.desc"}),
       dq("unassigned_packages",{token,filters:"?select=*&assigned_to_op_id=is.null&order=created_at.desc"}),
       dq("operations",{token,filters:"?select=id,operation_code,description,channel,client_id,created_by_agent_id,status,consolidation_confirmed,origin,deposit_notified,deposit_notified_at,has_battery,budget_total,clients(client_code,first_name,last_name,whatsapp,tax_condition,company_name,cuit)&channel=eq.aereo_blanco&status=in.(en_deposito_origen,en_preparacion)&order=created_at.desc"}),
       dq("flights",{token,filters:"?select=*&order=created_at.desc"}),
       dq("flight_operations",{token,filters:"?select=*,operations(client_id,eta,status,channel,ri_argencargo_collects_taxes,budget_total,budget_taxes,budget_flete,budget_seguro,is_collected,cost_flete,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_flete_local,cost_otros,clients(tax_condition,client_code),operation_packages(quantity))"}),
-      dq("flight_invoice_items",{token,filters:"?select=*&order=sort_order.asc"}),
+      cargarItemsVuelo(selFlightRef.current),
       dq("agent_account_movements",{token,filters:"?select=*&order=date.desc,created_at.desc"}),
       dq("repack_requests",{token,filters:"?select=*&order=requested_at.desc"}),
       dq("operation_packages",{token,filters:"?select=*,clients(id,client_code,first_name,last_name,whatsapp)&operation_id=is.null&order=created_at.asc"}),
@@ -13114,7 +13128,7 @@ function AgentsPanel({token}){
     const opsConPkgs=new Set(pkgsDep.map(p=>p.operation_id));
     const todasEnReenvio=(o)=>(Array.isArray(depPkgs)?depPkgs:[]).some(p=>p.operation_id===o.id&&(p.reenviado_at||enReenvio.has(p.id)))&&!opsConPkgs.has(o.id);
     setDepositOps((Array.isArray(depOps)?depOps:[]).filter(o=>!todasEnReenvio(o)));setDepositPkgs(pkgsDep);setDepSueltos((Array.isArray(sueltos)?sueltos:[]).filter(p=>!p.reenviado_at&&!enReenvio.has(p.id)));
-    setFlights(Array.isArray(fl)?fl:[]);setFlightOps(Array.isArray(flOps)?flOps:[]);setInvoiceItems(Array.isArray(fii)?fii:[]);setAccMovements(Array.isArray(accM)?accM:[]);
+    setFlights(Array.isArray(fl)?fl:[]);setFlightOps(Array.isArray(flOps)?flOps:[]);setAccMovements(Array.isArray(accM)?accM:[]);
     // Control de tarifa (12/11/2026): si el agente despachó y el servidor todavía no comparó lo cobrado con
     // su tarifa cargada, se pide ahora. Es margen: solo el admin.
     if(!esEmpleado()){const faltan=(Array.isArray(fl)?fl:[]).filter(f=>f.agent_id&&f.status==="despachado"&&!f.tarifa_control).map(f=>f.id);
@@ -14379,7 +14393,7 @@ function AgentsPanel({token}){
     </div>;
     })()}
 
-    {tab==="flights"&&selFlight&&flight&&<FlightEditor key={flight.id} token={token} flight={flight} finRate={finRateOf(flight.agent_id)} signups={signups} flightOps={flightOpsForSel} depositOps={depositOps} allOps={allOps} invoiceItems={invoiceItemsForSel} depositPkgs={depositPkgs} onReload={load} onFlash={flash} onBack={()=>setSelFlight(null)} usd={usd}/>}
+    {tab==="flights"&&selFlight&&flight&&(itemsDe===flight.id?<FlightEditor key={flight.id} token={token} flight={flight} finRate={finRateOf(flight.agent_id)} signups={signups} flightOps={flightOpsForSel} depositOps={depositOps} allOps={allOps} invoiceItems={invoiceItemsForSel} depositPkgs={depositPkgs} onReload={load} onFlash={flash} onBack={()=>setSelFlight(null)} usd={usd}/>:<p style={{color:"rgba(255,255,255,0.4)",textAlign:"center",padding:"2rem 0"}}>Cargando…</p>)}
 
     {tab==="tickets"&&<TicketsAgente rol="admin" onPendientes={ponerTickets} resta={250}/>}
     {tab==="reclamos"&&<ReclamosDeposito token={token} signups={signups} onCount={setReclamosN}/>}
