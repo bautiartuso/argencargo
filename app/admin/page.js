@@ -937,6 +937,22 @@ const sinUps=(t)=>t?String(t).replace(/\b(by|de|a|al|por|en|con|to|at)\s+UPS\b/g
 // Estados al instante (09/12/2026): los movimientos de UPS se pegan a mano y el estado de la op lo
 // recalcula una tarea cada 15 minutos; después de pegar se recalcula en el momento.
 const recalcularEstados=async(token)=>{try{const tk=await ensureFreshToken(token);const r=await fetch("/api/tracking/estados",{method:"POST",headers:{Authorization:`Bearer ${tk}`}});return r.ok;}catch{return false;}};
+// Cuando se copia la página entera de UPS (Cmd+A) el texto trae el resumen arriba y, después del historial,
+// bloques que no son movimientos. Esto deja solo el historial: sin el recorte, lo de abajo se le pegaba al
+// último movimiento.
+const UPS_HIST_INI=/^(package history|shipment progress|historial del paquete|progreso del env[ií]o)$/i;
+const UPS_HIST_FIN=/^(change my delivery|notify me|get updates|proof of delivery|all packages in this shipment|stay safe|shipment details|cambiar mi entrega|notificarme|recibir actualizaciones|comprobante de entrega|todos los paquetes|mant[eé]ngase seguro|detalles del env[ií]o)|chevron_right$/i;
+function recortarHistorialUps(text){
+  const ls=String(text||"").split(/\r?\n/);
+  let ini=ls.findIndex(l=>UPS_HIST_INI.test(l.trim()));ini=ini<0?0:ini+1;
+  // El corte de abajo se busca recién después de la primera fecha: sin el encabezado puede haber botones antes.
+  let d=ini;while(d<ls.length&&!/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(ls[d].trim()))d++;
+  let fin=ls.length;for(let i=d;i<ls.length;i++)if(UPS_HIST_FIN.test(ls[i].trim())){fin=i;break;}
+  return ls.slice(ini,fin).join("\n");
+}
+const guiasUpsEn=(text)=>[...new Set(String(text||"").toUpperCase().match(/\b1Z[0-9A-Z]{16}\b/g)||[])];
+const normGuia=(g)=>String(g||"").toUpperCase().replace(/[^0-9A-Z]/g,"");
+const vueloUpsActivo=(f)=>f.status!=="recibido"&&!f.extraviado_at&&carrierKey(f.international_carrier)==="ups"&&!!normGuia(f.international_tracking);
 function parseUpsTracking(text){
   if(!text||typeof text!=="string")return [];
   const lines=text.split(/\r?\n/).map(s=>s.trim());
@@ -964,6 +980,7 @@ function parseUpsTracking(text){
 
   return blocks.map(b=>{
     if(!b.date||!b.time||b.middle.length===0)return null;
+    if(/^(label created|etiqueta creada)$/i.test(b.middle[0]))return null;
     const [_,mm,dd,yyyy]=b.date.match(dateRx);
     const [__,hh,min,ampm]=b.time.match(timeRx);
     let H=parseInt(hh,10);
@@ -10132,7 +10149,7 @@ function CarrierPickupBlock({flight,token,onReload}){
   const [pegar,setPegar]=useState(null); // null = cerrado · {ops:[{id,operation_code}], ya:Set("opId|external_id")}
   const [pegTexto,setPegTexto]=useState("");
   const [pegGuardando,setPegGuardando]=useState(false);
-  const pegEventos=useMemo(()=>parseUpsTracking(pegTexto),[pegTexto]);
+  const pegEventos=useMemo(()=>parseUpsTracking(recortarHistorialUps(pegTexto)),[pegTexto]);
   const abrirPegar=async()=>{
     setPegTexto("");setPegar({ops:[],ya:new Set(),cargando:true});
     const fo=await dq("flight_operations",{token,filters:`?flight_id=eq.${flight.id}&select=operations(id,operation_code,status)`});
@@ -10210,6 +10227,131 @@ function CarrierPickupBlock({flight,token,onReload}){
         <p style={{fontSize:9.5,fontWeight:700,color:"rgba(255,255,255,0.55)",margin:"0 0 2px",textTransform:"uppercase",letterSpacing:"0.06em"}}>Demora</p>
         <p style={{fontSize:14,fontWeight:800,color,margin:0,fontFeatureSettings:'"tnum"'}}>{demora.toFixed(1)} días</p>
       </div>}
+    </div>
+  </div>;
+}
+
+// Movimientos de UPS de todos los vuelos desde un solo listado (10/12/2026): UPS no tiene seguimiento
+// automático y había que entrar vuelo por vuelo a pegarlos. Acá se abre la guía, se copia el historial y se
+// pega: se guarda solo. Si el texto trae el número de guía va a ese vuelo aunque se pegue en otra fila.
+// Lo ya cargado se lee vuelo por vuelo (nunca todo junto: la base corta en 1.000 filas).
+function UpsMovimientosPanel({flights,flightOps,token,onClose}){
+  const filas=useMemo(()=>{
+    const porVuelo={};flightOps.forEach(fo=>{(porVuelo[fo.flight_id]||(porVuelo[fo.flight_id]=[])).push(fo);});
+    return flights.filter(vueloUpsActivo).map(f=>{
+      const fos=(porVuelo[f.id]||[]).filter(fo=>fo.operation_id&&fo.operations?.status!=="cancelada");
+      return {f,guia:normGuia(f.international_tracking),ops:[...new Set(fos.map(fo=>fo.operation_id))],
+        clientes:[...new Set(fos.map(fo=>fo.operations?.clients?.client_code).filter(Boolean))],
+        entregado:fos.length>0&&fos.every(fo=>["entregada","operacion_cerrada"].includes(fo.operations?.status))};
+    }).sort((a,b)=>String(a.f.dispatched_at||"").localeCompare(String(b.f.dispatched_at||""))||String(a.f.flight_code).localeCompare(String(b.f.flight_code),undefined,{numeric:true}));
+  },[flights,flightOps]);
+  const [est,setEst]=useState({});   // por vuelo: {ya:Set("op|external_id"), ultimo:{title,location,occurred_at}|null}
+  const [res,setRes]=useState({});   // por vuelo: cómo salió el último pegado
+  const [actual,setActual]=useState(null);
+  const estRef=useRef(est);estRef.current=est;
+  const actualRef=useRef(actual);actualRef.current=actual;
+  const filasRef=useRef(filas);filasRef.current=filas;
+  const cerrarRef=useRef(onClose);cerrarRef.current=onClose;
+  const cambios=useRef(false),recalc=useRef(null),ocupado=useRef(new Set()),recs=useRef({}),cajas=useRef({});
+  const leerVuelo=async(x)=>{
+    if(!x.ops.length)return {ya:new Set(),ultimo:null};
+    const r=await dq("tracking_events",{token,filters:`?operation_id=in.(${x.ops.join(",")})&source=in.(ups,ups_manual)&select=operation_id,external_id,source,title,location,occurred_at&order=occurred_at.desc`});
+    if(!Array.isArray(r))return null;
+    return {ya:new Set(r.filter(e=>e.source==="ups_manual").map(e=>`${e.operation_id}|${e.external_id}`)),ultimo:r[0]?{title:r[0].title,location:r[0].location,occurred_at:r[0].occurred_at}:null};
+  };
+  useEffect(()=>{let vivo=true;filasRef.current.forEach(x=>{leerVuelo(x).then(d=>{if(vivo&&d)setEst(p=>p[x.f.id]?p:{...p,[x.f.id]:d});});});return()=>{vivo=false;};},[]);
+  const marcar=(fid,r)=>setRes(p=>({...p,[fid]:r}));
+  const pegar=async(texto,fidFila)=>{
+    const lista=filasRef.current;
+    const guias=guiasUpsEn(texto);
+    const porGuia=guias.map(g=>lista.find(x=>x.guia===g)).find(Boolean);
+    if(guias.length&&!porGuia){toast(`La guía ${guias[0]} no está entre los vuelos de UPS en operación`,"error");return;}
+    const x=porGuia||lista.find(y=>y.f.id===(fidFila||actualRef.current));
+    if(!x){toast("Elegí el vuelo antes de pegar","error");return;}
+    const fid=x.f.id;
+    if(ocupado.current.has(fid))return;
+    setActual(fid);
+    const evs=parseUpsTracking(recortarHistorialUps(texto));
+    if(!evs.length){marcar(fid,{t:"vacio"});return;}
+    if(!x.ops.length){marcar(fid,{t:"error",msg:"El vuelo no tiene operaciones"});return;}
+    ocupado.current.add(fid);marcar(fid,{t:"guardando"});
+    try{
+      const d=estRef.current[fid]||await leerVuelo(x);
+      if(!d)throw new Error("No se pudo leer lo ya cargado");
+      // Sin la guía en el texto no hay forma de saber de qué envío es. Dos señales de que se pegó en la fila
+      // equivocada: el vuelo ya tiene movimientos y ninguno aparece en lo pegado (el historial de UPS siempre
+      // repite los anteriores), o no tiene ninguno y lo pegado empieza más de 2 días antes de su despacho.
+      if(!porGuia){
+        const conocidos=evs.some(p=>x.ops.some(o=>d.ya.has(`${o}|${p.external_id}`)));
+        const primero=evs.map(p=>new Date(p.occurred_at).getTime()).sort((m,n)=>m-n)[0];
+        const raro=d.ya.size>0?!conocidos:!!x.f.dispatched_at&&primero<new Date(x.f.dispatched_at).getTime()-2*86400000;
+        if(raro&&!(await confirmDialog(`Estos movimientos no parecen de ${x.f.flight_code}. ¿Guardarlos igual?`,{confirmText:"Guardar igual"}))){marcar(fid,null);return;}
+      }
+      const nuevas=x.ops.flatMap(o=>evs.filter(p=>!d.ya.has(`${o}|${p.external_id}`)).map(p=>({operation_id:o,title:sinUps(p.title),description:sinUps(p.description),location:sinUps(p.location),occurred_at:p.occurred_at,is_visible_to_client:true,source:"ups_manual",carrier:"UPS",external_id:p.external_id,created_by:null})));
+      const n=evs.filter(p=>x.ops.some(o=>!d.ya.has(`${o}|${p.external_id}`))).length;
+      // La recolección sale del movimiento "We Have Your Package"; una fecha ya cargada no se pisa.
+      const rec=!x.f.carrier_pickup_at&&!recs.current[fid]?fechaRecoleccionUps(evs):null;
+      if(nuevas.length){
+        const r=await dq("tracking_events",{method:"POST",token,body:nuevas,filters:"?on_conflict=operation_id,source,external_id",headers:{"Prefer":"resolution=ignore-duplicates,return=minimal"}});
+        if(r&&r.message)throw new Error(r.message);
+        cambios.current=true;recalc.current=recalcularEstados(token);
+      }
+      if(rec){
+        const r=await dq("flights",{method:"PATCH",token,filters:`?id=eq.${fid}&carrier_pickup_at=is.null`,body:{carrier_pickup_at:rec+"T12:00:00-03",carrier_pickup_source:"manual_ups"},headers:{Prefer:"return=minimal"}});
+        if(r&&r.message)throw new Error(r.message);
+        recs.current[fid]=rec;
+      }
+      const ya=new Set(d.ya);nuevas.forEach(r=>ya.add(`${r.operation_id}|${r.external_id}`));
+      const tope=evs.reduce((a,p)=>!a||new Date(p.occurred_at)>new Date(a.occurred_at)?p:a,null);
+      const ultimo=nuevas.length&&(!d.ultimo||new Date(tope.occurred_at)>new Date(d.ultimo.occurred_at))?{title:sinUps(tope.title),location:sinUps(tope.location),occurred_at:tope.occurred_at}:d.ultimo;
+      setEst(p=>({...p,[fid]:{ya,ultimo}}));
+      if(rec)cambios.current=true;
+      marcar(fid,nuevas.length||rec?{t:"ok",n,rec}:{t:"igual"});
+    }catch(e){marcar(fid,{t:"error",msg:e.message});}
+    finally{ocupado.current.delete(fid);}
+  };
+  const pegarRef=useRef(pegar);pegarRef.current=pegar;
+  const cerrar=()=>cerrarRef.current(cambios.current,recalc.current);
+  useEffect(()=>{
+    const alPegar=(e)=>{
+      const texto=e.clipboardData?e.clipboardData.getData("text/plain"):"";
+      if(!String(texto||"").trim())return;
+      e.preventDefault();
+      const fila=e.target&&e.target.closest?e.target.closest("[data-ups-fila]"):null;
+      pegarRef.current(texto,fila?fila.getAttribute("data-ups-fila"):null);
+    };
+    const alTeclear=(e)=>{if(e.key==="Escape"&&!ocupado.current.size)cerrar();};
+    document.addEventListener("paste",alPegar);document.addEventListener("keydown",alTeclear);
+    return()=>{document.removeEventListener("paste",alPegar);document.removeEventListener("keydown",alTeclear);};
+  },[]);
+  const ddmm=(iso)=>String(iso).slice(0,10).split("-").reverse().slice(0,2).join("/");
+  const tramos=[["Recolectados",filas.filter(x=>!x.entregado&&x.f.carrier_pickup_at)],["Pendientes de recolectar",filas.filter(x=>!x.entregado&&!x.f.carrier_pickup_at)],["Entregados",filas.filter(x=>x.entregado)]];
+  const fila=(x)=>{
+    const fid=x.f.id,d=est[fid],r=res[fid],on=actual===fid,u=d?.ultimo;
+    const cuando=u?new Date(u.occurred_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}):"";
+    const hecho=u&&/^\s*(delivered|entregad[oa])\s*\.?\s*$/i.test(String(u.title||""));
+    const txtRes=!r?"":r.t==="guardando"?"Guardando…":r.t==="igual"?"Sin novedades":r.t==="vacio"?"No encontré movimientos":r.t==="error"?(r.msg||"No se pudo guardar"):[r.n?`${r.n} nuevo${r.n!==1?"s":""}`:"",r.rec?`recolectado ${ddmm(r.rec)}`:""].filter(Boolean).join(" · ");
+    const colRes=!r?"transparent":r.t==="ok"?"#4ade80":r.t==="vacio"?"#fbbf24":r.t==="error"?"#f87171":"rgba(255,255,255,0.5)";
+    return <div key={fid} data-ups-fila={fid} className="ups-fila" onClick={()=>setActual(fid)} style={{padding:"9px 12px",borderTop:"1px solid rgba(255,255,255,0.06)",background:on?"rgba(232,208,152,0.07)":"transparent",boxShadow:on?"inset 2px 0 0 #E8D098":"none"}}>
+      <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:"#E8D098"}}>{x.f.flight_code}</span>
+      <span style={{fontSize:12.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{x.clientes.join(" · ")||"—"}</span>
+      <a href={`https://www.ups.com/track?loc=en_US&tracknum=${encodeURIComponent(x.guia)}&requester=WT/trackdetails`} target="_blank" rel="noopener noreferrer" onClick={()=>{setActual(fid);const c=cajas.current[fid];if(c)c.focus();}} style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,color:"#93c5fd",textDecoration:"underline",textUnderlineOffset:3,whiteSpace:"nowrap"}}>{x.guia}</a>
+      <span className="u-ult" title={u?[u.title,u.location].filter(Boolean).join(" · "):""} style={{fontSize:12.5,color:hecho?"#4ade80":u?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.35)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{!d?"…":u?<>{u.title}{u.location&&<span style={{color:"rgba(255,255,255,0.5)"}}> · {u.location}</span>}<span style={{color:"rgba(255,255,255,0.4)",fontVariantNumeric:"tabular-nums"}}> · {cuando}</span></>:"Sin movimientos"}</span>
+      <input className="u-caja" ref={el=>{cajas.current[fid]=el;}} value="" onChange={()=>{}} onFocus={()=>setActual(fid)} placeholder="Pegar" data-enter-libre="1" aria-label={`Pegar movimientos de ${x.f.flight_code}`} style={{width:"100%",height:32,padding:"0 10px",fontSize:12.5,boxSizing:"border-box",border:`1px solid ${on?"rgba(232,208,152,0.6)":"rgba(255,255,255,0.14)"}`,borderRadius:9,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
+      <span className="u-res" title={r?.t==="error"?r.msg:""} style={{fontSize:12,fontWeight:700,color:colRes,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{txtRes}</span>
+    </div>;
+  };
+  return <div onClick={cerrar} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+    <style>{`.ups-fila{display:grid;grid-template-columns:72px 96px 176px minmax(0,1fr) 110px 150px;align-items:center;gap:12px}@media(max-width:860px){.ups-fila{grid-template-columns:auto auto minmax(0,1fr);gap:7px 10px}.ups-fila>.u-ult{grid-column:1/-1;white-space:normal!important}.ups-fila>.u-caja{grid-column:1/3}.ups-fila>.u-res{grid-column:3}}`}</style>
+    <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:1060,maxHeight:"90vh",overflowY:"auto",background:"#0F1F3A",border:"1px solid rgba(255,255,255,0.12)",borderRadius:14,padding:"18px 14px 14px",boxShadow:"0 24px 60px rgba(0,0,0,0.5)"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,padding:"0 10px",marginBottom:6}}>
+        <p style={{margin:0,fontSize:16,fontWeight:700,color:"#fff"}}>Movimientos de UPS</p>
+        <button type="button" onClick={cerrar} aria-label="Cerrar" style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:22,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
+      </div>
+      {tramos.map(([nombre,lst])=>lst.length>0&&<div key={nombre}>
+        <p style={{margin:"14px 12px 6px",fontSize:10.5,fontWeight:800,color:"#E8D098",textTransform:"uppercase",letterSpacing:"0.1em"}}>{nombre}<span style={{color:"rgba(255,255,255,0.4)",marginLeft:8}}>{lst.length}</span></p>
+        {lst.map(fila)}
+      </div>)}
     </div>
   </div>;
 }
@@ -13043,6 +13185,7 @@ function AgentsPanel({token}){
   };
   useEffect(()=>{cargarItemsVuelo(selFlight);},[selFlight]);
   const [flightsSubTab,setFlightsSubTab]=useState(_sub.flightsSubTab||"active"); // active | received
+  const [upsPanel,setUpsPanel]=useState(false); // listado para pegar los movimientos de UPS
   // Buscar / filtrar / ordenar vuelos (27/10/2026): por código, guía, cliente u op; courier; orden en Recibidos.
   const [flightsQ,setFlightsQ]=useState("");
   const [flightsCarrier,setFlightsCarrier]=useState("all"); // all | dhl | fedex | ups
@@ -13659,8 +13802,11 @@ function AgentsPanel({token}){
           const ing=Math.max(0,Number(o.budget_total||0)-(impEnTotal?Number(o.budget_taxes||0):0));
           if(!(Number(o.budget_total||0)>0))sinPres++;total+=ing;if(o.is_collected)cobrado+=ing;});
         const pend=total-cobrado;
-        izq=<div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>
+        const upsN=flights.filter(vueloUpsActivo).length;
+        izq=<div style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap"}}><div style={{display:"inline-flex",gap:3,padding:3,borderRadius:11,background:"rgba(0,0,0,0.25)",border:"1px solid rgba(255,255,255,0.08)"}}>
           {[{k:"active",l:"En operación",n:act.length},{k:"received",l:"Recibidos",n:rec}].map(st=>{const on=flightsSubTab===st.k;return <button key={st.k} onClick={()=>setFlightsSubTab(st.k)} style={{height:32,padding:"0 14px",fontSize:12.5,fontWeight:800,border:"none",borderRadius:8,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,whiteSpace:"nowrap",background:on?"rgba(232,208,152,0.18)":"transparent",color:on?"#E8D098":"rgba(255,255,255,0.5)",boxShadow:on?"inset 0 0 0 1px rgba(232,208,152,0.45)":"none"}}>{st.l}<span style={{fontSize:11,fontWeight:800,color:on?GOLD_LIGHT:"rgba(255,255,255,0.4)",fontVariantNumeric:"tabular-nums"}}>{st.n}</span></button>;})}
+        </div>
+          {upsN>0&&<button type="button" onClick={()=>setUpsPanel(true)} style={{height:38,padding:"0 14px",borderRadius:11,border:"1px solid rgba(232,208,152,0.4)",background:"rgba(232,208,152,0.1)",color:"#E8D098",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",display:"inline-flex",alignItems:"center",gap:8,whiteSpace:"nowrap"}}>Movimientos UPS<span style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.55)",fontVariantNumeric:"tabular-nums"}}>{upsN}</span></button>}
         </div>;
         der=<div title="Lo que falta cobrar de las operaciones en vuelos que ya tienen tracking del courier y todavía no fueron entregados, sin los impuestos (flete, seguro, sobrepeso, envío)." style={{display:"flex",alignItems:"center",gap:12,padding:"8px 16px",borderRadius:14,background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.09)"}}>
           <span style={{fontSize:17}}>✈️</span>
@@ -13683,6 +13829,8 @@ function AgentsPanel({token}){
       {/* En pantallas angostas el pendiente de cobro baja a esta línea, a la derecha. */}
       {izq&&<div className="ag-sub" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginBottom:14}}>{izq}<div className="ag-der2">{der}</div></div>}</>;
     })()}
+
+    {upsPanel&&<UpsMovimientosPanel flights={flights} flightOps={flightOps} token={token} onClose={(cambios,pendiente)=>{setUpsPanel(false);if(cambios)Promise.resolve(pendiente).then(()=>load());}}/>}
 
     {tab==="deposito"&&(()=>{
       // Filtrar: ops que ya están asignadas a un vuelo (despachado o no) NO aparecen acá
