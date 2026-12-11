@@ -59,6 +59,7 @@ const I = {
   ruta: ["M9 20l-5.5-3V4L9 7m0 13l6-3m-6 3V7m6 10l5.5 3V7L15 4m0 13V4M9 7l6-3"],
   plata: ["M12 2v20", "M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"],
   mapa: ["M12 21s7-5.7 7-11.5A7 7 0 0 0 5 9.500C5 15.3 12 21 12 21z", "M12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"],
+  waze: ["M20 10.5a7.5 7.5 0 0 0-15 0c0 1.6-.6 2.6-2 3 .8 1.6 2.3 2.5 4 2.5h6a7 7 0 0 0 7-5.5z", "M8.500 20.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3z", "M15 20.500a1.500 1.500 0 1 0 0-3 1.500 1.500 0 0 0 0 3z", "M10 9v.01", "M15 9v.01", "M10 12c1.200 1.300 3.800 1.300 5 0"],
   tel: ["M22 16.900v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.600-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.700c.100 1 .400 1.900.7 2.800a2 2 0 0 1-.500 2.100L8.1 9.900a16 16 0 0 0 6 6l1.300-1.300a2 2 0 0 1 2.100-.400c.900.3 1.800.6 2.800.700a2 2 0 0 1 1.7 2z"],
   chat: ["M21 11.500a8.4 8.4 0 0 1-.900 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.800-.900L3 21l1.900-5.700a8.4 8.4 0 0 1-.900-3.8 8.5 8.5 0 0 1 4.700-7.6 8.4 8.4 0 0 1 3.800-.900h.500a8.5 8.5 0 0 1 8 8z"],
   ok: ["M20 6L9 17l-5-5"],
@@ -506,6 +507,8 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, fijo, onEntregar, onNo
     const lugar = mia ? a.hasta : i + corre;
     const tel = soloNumeros(x.telefono);
     const destino = encodeURIComponent([x.calle, x.localidad, "Buenos Aires"].filter(Boolean).join(", "));
+    // Waze: al punto del mapa si la parada está ubicada (arranca a navegar directo); si no, busca la dirección.
+    const waze = p.lat != null && p.lng != null ? `https://waze.com/ul?ll=${p.lat}%2C${p.lng}&navigate=yes` : `https://waze.com/ul?q=${destino}&navigate=yes`;
     const desde = Math.round((eta || 0) / 5) * 5;
     const ret = p.base === "retiro", lleva = ret ? llevarTxt(x.llevar) : "";
     const aviso = ret ? `¡Hola! Soy ${quien}.\n\nEstoy yendo a retirar la carga. Llego entre las ${hhmm(desde)} y las ${hhmm(desde + 20)}.`
@@ -543,7 +546,8 @@ function Paradas({ faltan, llegadas, hoy, quien, ocupado, fijo, onEntregar, onNo
             {!noCobra(x) && x.llega_con && <div style={{ marginBottom: 12, fontSize: 14, fontWeight: 700, color: AMBAR }}>Paga con {x.llega_con.moneda === "ARS" ? "$" : "USD"} {plata(x.llega_con.monto)}: llevá cambio</div>}
             {p.cambio && <div style={{ marginBottom: 12, padding: "10px 12px", borderRadius: 12, ...MAL, fontSize: 14.5, fontWeight: 700 }}>{ret ? "La oficina canceló este retiro. Consultá antes de ir." : "La oficina cambió este envío. Consultá antes de entregarlo."}</div>}
             <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
-              <a href={`https://www.google.com/maps/dir/?api=1&destination=${destino}`} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.mapa} s={21} /><span>Cómo llegar</span></a>
+              <a href={waze} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.waze} s={21} /><span>Waze</span></a>
+              <a href={`https://www.google.com/maps/dir/?api=1&destination=${destino}`} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.mapa} s={21} /><span>Google Maps</span></a>
               {tel && <a href={`tel:+${tel}`} className="rp-tocar rp-link"><Ic d={I.tel} s={21} /><span>Llamar</span></a>}
               {tel && <a href={`https://wa.me/${tel}?text=${encodeURIComponent(aviso)}`} target="_blank" rel="noreferrer" className="rp-tocar rp-link"><Ic d={I.enviar} s={21} /><span>Avisar que voy</span></a>}
             </div>
