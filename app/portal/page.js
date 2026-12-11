@@ -16,6 +16,7 @@ import { hoyAR } from "../../lib/fecha-ar";
 import { reciboHtml, documentoHtml } from "../../lib/pdf-templates";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
 import { filtrosSeguros } from "../../lib/columnas-seguras";
+import { armarLibro } from "../../lib/cuenta-libro";
 // Portal abierto desde el admin (?admin_preview=…): la sesión es la del admin (ac_admin), no la del cliente.
 instalarAuthFetch(typeof window!=="undefined"&&/[?&]admin_preview=/.test(window.location.search)?["ac_admin","ac_s"]:["ac_s"],{refrescar:(t)=>ensureFreshToken(t)});
 
@@ -2652,56 +2653,45 @@ function ServicesPage({client}){
 //    explica en una frase qué pasó y de dónde sale la plata (mismo desglose de la importación,
 //    pagos con moneda/TC/comprobante, saldos a favor usados, etc.).
 // 4) Una ayuda corta de cómo leerla.
-function AccountPage({token,client,onRestartTutorial,onOpenOp}){
+function AccountPage({token,client,onOpenOp}){
   const {t,lang}=useT();
   const tx=(k,p)=>t(k,p); // (para el chequeo de i18n: asignaciones no son atributos JSX)
   const SKY="#8CC8F5";
   const [movs,setMovs]=useState([]);
-  const [paysByOp,setPaysByOp]=useState({});
+  const [ops,setOps]=useState([]);
   const [pmtByOp,setPmtByOp]=useState({});
   const [giItemsByOp,setGiItemsByOp]=useState({});
   const [balance,setBalance]=useState(Number(client?.account_balance_usd||0));
-  const [pendientes,setPendientes]=useState([]);
   const [loading,setLoading]=useState(true);
   const [abierto,setAbierto]=useState({});
-  const [ayuda,setAyuda]=useState(false);
-  const OPSEL="id,operation_code,description,channel,service_type,status,delivery_completed_at,ri_entrega_directa,portal_hide_tracking,budget_total,budget_flete,budget_seguro,budget_taxes,budget_surcharge,shipping_to_door,shipping_cost,total_anticipos,debt_applied_usd,credit_applied_usd,discount_applied_usd";
+  const OPSEL="id,operation_code,description,channel,service_type,status,is_collected,created_at,closed_at,delivery_ready_at,delivery_completed_at,ri_entrega_directa,portal_hide_tracking,budget_total,budget_flete,budget_seguro,budget_taxes,budget_surcharge,shipping_to_door,shipping_cost,total_anticipos,debt_applied_usd,credit_applied_usd,discount_applied_usd";
   useEffect(()=>{if(!client?.id){setLoading(false);return;}(async()=>{
     const arr=(x)=>Array.isArray(x)?x:[];
-    const [m,cl,giOps,giItems,entregadaOps]=await Promise.all([
-      dq("client_account_movements",{token,filters:`?client_id=eq.${client.id}&select=*,operations(${OPSEL})&order=created_at.asc`}),
+    // Todas las importaciones del cliente con sus pagos: el libro muestra cada importación y cada pago.
+    const [m,cl,os,giItems,pmt]=await Promise.all([
+      dq("client_account_movements",{token,filters:`?client_id=eq.${client.id}&select=id,operation_id,type,amount_usd,description,created_at,movement_date,payment_method,receipt_url&order=created_at.asc`}),
       dq("clients",{token,filters:`?id=eq.${client.id}&select=account_balance_usd`}),
-      dq("operations",{token,filters:`?client_id=eq.${client.id}&service_type=eq.gestion_integral&status=not.in.(operacion_cerrada,cancelada)&select=${OPSEL}&order=created_at.desc`}),
+      dq("operations",{token,filters:`?client_id=eq.${client.id}&select=${OPSEL},pagos:operation_client_payments(id,amount_usd,payment_date,payment_method,receipt_url,notes,created_at)&order=created_at.desc`}),
       dq("operation_items",{token,filters:`?select=operation_id,description,quantity,unit_price_usd,operations!inner(client_id,service_type,status)&operations.client_id=eq.${client.id}&operations.service_type=eq.gestion_integral&operations.status=not.in.(operacion_cerrada,cancelada)`}),
-      dq("operations",{token,filters:`?client_id=eq.${client.id}&status=eq.entregada&service_type=neq.gestion_integral&is_collected=eq.false&select=${OPSEL}&order=created_at.desc`})
+      dq("payment_management",{token,filters:`?client_id=eq.${client.id}&operation_id=not.is.null&select=operation_id,client_amount_usd`}).catch(()=>[])
     ]);
-    const ml=arr(m);
     const gi={};arr(giItems).forEach(i=>{(gi[i.operation_id]=gi[i.operation_id]||[]).push(i);});
-    setGiItemsByOp(gi);
-    // Pagos y gestiones de pago de todas las importaciones que aparecen en la cuenta.
-    const ids=[...new Set([...ml.map(x=>x.operation_id),...arr(giOps).map(o=>o.id),...arr(entregadaOps).map(o=>o.id)].filter(Boolean))];
-    const pb={},pm={};
-    if(ids.length){
-      const [pg,pmt]=await Promise.all([
-        dq("operation_client_payments",{token,filters:`?operation_id=in.(${ids.join(",")})&select=id,operation_id,amount_usd,payment_date,payment_method,currency,amount_ars,exchange_rate,notes&order=payment_date.asc,created_at.asc`}).catch(()=>[]),
-        dq("payment_management",{token,filters:`?operation_id=in.(${ids.join(",")})&select=operation_id,client_amount_usd`}).catch(()=>[])
-      ]);
-      arr(pg).forEach(p=>{(pb[p.operation_id]=pb[p.operation_id]||[]).push(p);});
-      arr(pmt).forEach(p=>{pm[p.operation_id]=(pm[p.operation_id]||0)+Number(p.client_amount_usd||0);});
-    }
-    setPaysByOp(pb);setPmtByOp(pm);
-    setMovs(ml);
-    setPendientes([...arr(giOps),...arr(entregadaOps)]);
+    const pm={};arr(pmt).forEach(p=>{pm[p.operation_id]=(pm[p.operation_id]||0)+Number(p.client_amount_usd||0);});
+    setGiItemsByOp(gi);setPmtByOp(pm);
+    setOps(arr(os).map(o=>({...o,pagos:arr(o.pagos).slice().sort((a,b)=>String(a.payment_date||"").localeCompare(String(b.payment_date||""))||String(a.created_at||"").localeCompare(String(b.created_at||"")))})));
+    setMovs(arr(m));
     if(Array.isArray(cl)&&cl[0])setBalance(Number(cl[0].account_balance_usd||0));
     setLoading(false);
   })();},[client?.id,token]);
 
   const r2=v=>Math.round(Number(v||0)*100)/100;
-  const usd2=v=>`USD ${Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+  const num=v=>Number(v||0).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const usd2=v=>`USD ${num(v)}`;
   const signo=v=>`${v<-0.005?"−":v>0.005?"+":""}${usd2(Math.abs(v))}`;
   const LOCALE={es:"es-AR",en:"en-US",zh:"zh-CN",ru:"ru-RU"}[lang]||"es-AR";
   const aFecha=d=>new Date(String(d).length<=10?d+"T12:00:00":d);
   const fecha=d=>{try{return aFecha(d).toLocaleDateString(LOCALE,{day:"2-digit",month:"short",year:"numeric"});}catch{return d;}};
+  const fechaCorta=d=>{try{return aFecha(d).toLocaleDateString(LOCALE,{day:"numeric",month:"short"}).replace("-"," ");}catch{return d;}};
   const mesDe=d=>{try{const s=aFecha(d).toLocaleDateString(LOCALE,{month:"long",year:"numeric"});return s.charAt(0).toUpperCase()+s.slice(1);}catch{return "";}};
   const metodoTxt=(m)=>m==="transferencia"||m==="transfer"?tx("acc.mTransfer"):m==="efectivo"||m==="cash"?tx("acc.mCash"):m==="cripto"||m==="crypto"?tx("acc.mCrypto"):(m||"");
 
@@ -2734,62 +2724,52 @@ function AccountPage({token,client,onRestartTutorial,onOpenOp}){
     }
     const deudaAnt=Number(o.debt_applied_usd||0),cred=Number(o.credit_applied_usd||0),desc=Number(o.discount_applied_usd||0);
     const aPagar=r2(costo+deudaAnt-cred-desc);
-    const pagos=paysByOp[o.id]||[];
+    const pagos=o.pagos||[];
     const pagado=r2(pagos.reduce((s,p)=>s+Number(p.amount_usd||0),0));
     return {o,isGI,isB,lineas,costo:r2(costo),deudaAnt,cred,desc,aPagar,pagos,pagado,saldo:Math.max(0,r2(aPagar-pagado))};
   };
 
+  // Importaciones con saldo por pagar: Gestión Integral en curso y las listas para retirar sin cobrar.
+  const pendientes=[...ops.filter(o=>o.service_type==="gestion_integral"&&o.status!=="operacion_cerrada"&&o.status!=="cancelada"),...ops.filter(o=>o.status==="entregada"&&o.service_type!=="gestion_integral"&&o.is_collected===false)];
   const pend=pendientes.map(modelo).filter(m=>m&&m.saldo>0.01);
   const pendTot=r2(pend.reduce((a,m)=>a+m.saldo,0));
   const neto=r2(balance-pendTot);
   const isCredit=neto>0.005,isDebt=neto<-0.005;
   const colorNeto=isCredit?"#22c55e":isDebt?"#f87171":"#fff";
 
-  // ── Libro: cada movimiento con su concepto, su explicación y el saldo después ──
-  let run=0;
-  const libro=movs.map(x=>{
-    const amt=Number(x.amount_usd||0);run=r2(run+amt);
-    const o=x.operations||null;const code=o?.operation_code||"";
-    const m=o?modelo(o):null;
-    const esCierre=x.type==="debt"&&/cuenta corriente/i.test(x.description||"")&&!!code;
-    let concepto,explica=null,desglose=null,cierre=false;
-    if(esCierre){concepto=tx("acc.lnClosedOp",{op:code});explica=tx("acc.xClosed",{op:code});desglose=m;cierre=true;}
-    else if(x.type==="debt"){concepto=code?tx("acc.lnDebtOp",{op:code}):(x.description||tx("acc.movDebt"));explica=code?tx("acc.xDebt",{op:code}):null;desglose=m;cierre=true;}
-    else if(x.type==="applied"){
-      if(amt<0){concepto=tx("acc.lnCreditUsedOp",{op:code||"—"});explica=tx("acc.xUsedCredit",{v:usd2(Math.abs(amt)),op:code||"—"});}
-      else{concepto=tx("acc.lnDebtAdded",{op:code||"—"});explica=tx("acc.xDebtAdded",{v:usd2(amt),op:code||"—"});}
-    }
-    else if(x.type==="overpayment"){
-      concepto=code?tx("acc.lnOverpay",{op:code}):tx("acc.movOverpayment");
-      explica=m&&m.pagado>m.aPagar+0.005?tx("acc.xOverpay",{op:code,cost:usd2(m.aPagar),paid:usd2(m.pagado),v:usd2(amt)}):tx("acc.xOverpayGeneric",{v:usd2(amt)});
-      if(m&&m.pagos.length)desglose=m;
-    }
-    else if(x.type==="payment"){
-      concepto=[tx("acc.lnPayment"),metodoTxt(x.payment_method)].filter(Boolean).join(" · ");
-      const enPesos=x.currency==="ARS"&&Number(x.amount_original)>0;
-      explica=enPesos?tx("acc.xPaidArs",{ars:`ARS ${Number(x.amount_original).toLocaleString("es-AR",{maximumFractionDigits:2})}`,tc:Number(x.exchange_rate)>0?Number(x.exchange_rate).toLocaleString("es-AR"):"—",v:usd2(amt),m:metodoTxt(x.payment_method).toLowerCase()}):tx("acc.xPaidUsd",{v:usd2(amt),m:(metodoTxt(x.payment_method)||"").toLowerCase()});
-    }
-    else if(x.type==="adjustment"){concepto=amt>=0?tx("acc.lnAdjust"):tx("acc.lnAdjustMinus");explica=amt>=0?tx("acc.xAdjustPlus",{v:usd2(amt)}):tx("acc.xAdjustMinus",{v:usd2(Math.abs(amt))});}
-    else if(x.type==="refund"){concepto=tx("acc.lnRefund");explica=tx("acc.xRefund",{v:usd2(Math.abs(amt))});}
-    else concepto=x.description||x.type;
-    // La nota que cargó Argencargo (sin la parte que ya se explica sola).
-    const nota=x.type==="payment"?String(x.description||"").split(" · ").slice(3).join(" · ").trim():(x.type==="adjustment"||x.type==="refund")?String(x.description||"").trim():"";
-    return {id:x.id,fecha:x.movement_date||x.created_at,concepto,explica,desglose,cierre,code,amt,saldo:run,recibo:x.receipt_url||null,nota};
-  }).reverse();
+  // ── Libro: importaciones (lo que costaron) y pagos, con el saldo que va quedando (lib/cuenta-libro) ──
+  const opPorId={};ops.forEach(o=>{opPorId[o.id]=o;});
+  const libro=armarLibro({movs,ops,pendientes:Object.fromEntries(pend.map(m=>[m.o.id,r2(m.costo-m.desc)])),neto}).filas.slice().reverse();
+  const conCodigo=(k,code)=>{const [a,b]=tx(k,{op:"§"}).split("§");return <>{a}<span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:"0.92em",fontWeight:700,color:GOLD_LIGHT,whiteSpace:"nowrap"}}>{code}</span>{b}</>;};
+  const concepto=(f)=>{
+    if(f.tipo==="cargo")return conCodigo("acc.lnImport",f.code);
+    if(f.tipo==="pagoOp")return conCodigo("acc.lnPayOp",f.code);
+    if(f.tipo==="pagoCC")return tx("acc.lnPayCc");
+    if(f.tipo==="ajuste")return f.amt>=0?tx("acc.lnAdjust"):tx("acc.lnAdjustMinus");
+    if(f.tipo==="reintegro")return tx("acc.lnRefund");
+    if(f.tipo==="inicio")return tx("acc.lnOpening");
+    // Líneas sueltas: movimientos viejos que no guardaron la importación, o saldo aplicado a una que sigue en viaje.
+    if(f.clase==="overpayment")return f.code?conCodigo("acc.lnOverpay",f.code):tx("acc.creditBal");
+    if(f.clase==="debt")return f.code?conCodigo("acc.lnDebtOp",f.code):tx("acc.lnDebtGen");
+    if(f.clase==="applied")return f.amt<0?(f.code?conCodigo("acc.lnCreditUsedOp",f.code):tx("acc.lnCreditUsedGen")):(f.code?conCodigo("acc.lnDebtAdded",f.code):tx("acc.lnDebtPaidGen"));
+    return f.mov?.description||"";
+  };
+  const emoji=(f)=>f.tipo==="cargo"?"📦":f.tipo==="pagoOp"||f.tipo==="pagoCC"?"💵":f.tipo==="ajuste"?"✏️":f.tipo==="reintegro"?"↩️":f.tipo==="inicio"?"📒":f.amt>0?"💰":"🧾";
+  const notaDe=(f)=>f.tipo==="pagoOp"?notaCliente(f.nota):f.tipo==="pagoCC"?String(f.mov?.description||"").split(" · ").slice(3).join(" · ").trim():(f.tipo==="ajuste"||f.tipo==="reintegro")?String(f.mov?.description||"").trim():"";
 
   // ── Estilos ──
   const card={background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,overflow:"hidden"};
   const lblS={fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.5)",margin:"0 0 10px",textTransform:"uppercase",letterSpacing:"0.1em"};
-  const subS={fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"4px 0 14px",lineHeight:1.5};
   const MONO="'JetBrains Mono','SF Mono',monospace";
-  const chipOp=(code)=>code?<button onClick={(e)=>{e.stopPropagation();onOpenOp?.(code);}} style={{padding:"1px 8px",borderRadius:6,border:"1px solid rgba(232,208,152,0.35)",background:"rgba(184,149,106,0.1)",color:GOLD_LIGHT,fontFamily:MONO,fontSize:11.5,fontWeight:700,cursor:onOpenOp?"pointer":"default"}}>{code}</button>:null;
+  const chipOp=(code)=>code?<span role="link" tabIndex={0} onClick={(e)=>{e.stopPropagation();onOpenOp?.(code);}} onKeyDown={(e)=>{if(e.key==="Enter"){e.stopPropagation();onOpenOp?.(code);}}} style={{padding:"1px 8px",borderRadius:6,border:"1px solid rgba(232,208,152,0.35)",background:"rgba(184,149,106,0.1)",color:GOLD_LIGHT,fontFamily:MONO,fontSize:11.5,fontWeight:700,cursor:onOpenOp?"pointer":"default"}}>{code}</span>:null;
   const toggle=(id)=>setAbierto(p=>({...p,[id]:!p[id]}));
   const linea=(l,v,o={})=><div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,padding:o.total?"9px 0 0":"6px 0",borderTop:o.total?"1px solid rgba(255,255,255,0.18)":"none",marginTop:o.total?4:0}}>
     <span style={{fontSize:o.total?13:12.5,color:o.total?"#fff":"rgba(255,255,255,0.78)",fontWeight:o.total?800:500,lineHeight:1.45,minWidth:0}}>{l}</span>
     <span style={{fontSize:o.total?14.5:12.5,fontWeight:o.total?800:600,color:o.color||"#fff",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{o.signed?signo(v):usd2(v)}</span>
   </div>;
-  // Desglose completo de una importación: costo → sumas/descuentos → pagos → lo que queda.
-  const Desglose=(m,cierre)=><div style={{padding:"12px 14px",borderRadius:12,background:"rgba(0,0,0,0.22)",border:"1px solid rgba(255,255,255,0.09)"}}>
+  const cajaDet={padding:"12px 14px",borderRadius:12,background:"rgba(0,0,0,0.22)",border:"1px solid rgba(255,255,255,0.09)"};
+  // Desglose completo de una importación con saldo: costo → sumas/descuentos → pagos → lo que queda.
+  const Desglose=(m)=><div style={cajaDet}>
     <p style={{...lblS,color:SKY,marginBottom:4}}>{t("acc.whereFrom")}</p>
     {m.lineas.map(([l,v],i)=><div key={i}>{linea(l,v)}</div>)}
     {linea(t(m.isGI?"acc.cGoodsLanded":"acc.importCost"),m.costo,{total:true})}
@@ -2804,45 +2784,35 @@ function AccountPage({token,client,onRestartTutorial,onOpenOp}){
       {m.pagos.map(p=>{return <div key={p.id}>{linea(<>{fecha(p.payment_date)} · {metodoTxt(p.payment_method)}{notaCliente(p.notes)&&<span style={{display:"block",fontSize:11,color:"rgba(255,255,255,0.45)"}}>{notaCliente(p.notes)}</span>}</>,-Number(p.amount_usd||0),{signed:true,color:"#4ade80"})}</div>;})}
       {linea(t("acc.totalPaid"),-m.pagado,{total:true,signed:true,color:"#4ade80"})}
     </div>}
-    {!cierre&&m.pagado>m.aPagar+0.005?linea(t("acc.overpaidBy"),m.pagado-m.aPagar,{total:true,signed:true,color:"#4ade80"}):linea(t(cierre?"acc.movedToAccount":"acc.leftToPay"),m.saldo,{total:true,color:cierre?SKY:"#fb923c"})}
+    {m.pagado>m.aPagar+0.005?linea(t("acc.overpaidBy"),m.pagado-m.aPagar,{total:true,signed:true,color:"#4ade80"}):linea(t("acc.leftToPay"),m.saldo,{total:true,color:"#fb923c"})}
   </div>;
+  // De qué está hecho el costo de una importación del libro (solo si las líneas cierran con lo cobrado).
+  const Costo=(f)=>{const m=modelo(opPorId[f.opId]);const cargo=-f.amt;
+    if(!m||!m.lineas.length||Math.abs(r2(m.costo-m.desc)-cargo)>0.02)return null;
+    return <div style={cajaDet}>
+      {m.lineas.map(([l,v],i)=><div key={i}>{linea(l,v)}</div>)}
+      {m.desc>0.005&&linea(t("acc.discountApplied"),-m.desc,{signed:true,color:"#4ade80"})}
+      {linea(t(m.isGI?"acc.cGoodsLanded":"acc.importCost"),cargo,{total:true})}
+    </div>;};
+  const COLS="minmax(0,1fr) 98px 98px";
+  const celda={textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",lineHeight:"20px"};
 
-  return <div>
-    <div style={{marginBottom:18,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
-      <h2 style={{fontSize:24,fontWeight:800,color:"#fff",margin:0,letterSpacing:"-0.02em"}}>{t("acc.title")}</h2>
-      {onRestartTutorial&&<button onClick={onRestartTutorial} style={{padding:"7px 12px",fontSize:12,fontWeight:600,borderRadius:999,border:"1px solid rgba(255,255,255,0.12)",background:"transparent",color:"rgba(255,255,255,0.65)",cursor:"pointer"}}>🎓 {t("acc.tutorialAgain")}</button>}
-    </div>
-
-    {/* 1 · Estado de la cuenta y cómo se arma */}
-    <div style={{padding:"22px 24px",borderRadius:18,marginBottom:22,background:isCredit?"linear-gradient(135deg, rgba(34,197,94,0.14), rgba(255,255,255,0.02))":isDebt?"linear-gradient(135deg, rgba(239,68,68,0.13), rgba(255,255,255,0.02))":"linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))",border:`1px solid ${isCredit?"rgba(34,197,94,0.35)":isDebt?"rgba(239,68,68,0.35)":"rgba(255,255,255,0.1)"}`}}>
-      <p style={{...lblS,margin:"0 0 8px"}}>{t("acc.stateLbl")}</p>
-      <p style={{fontSize:"clamp(22px,5.5vw,30px)",fontWeight:800,color:"#fff",margin:0,letterSpacing:"-0.02em",lineHeight:1.2}}>
-        {loading?"…":isDebt?<>{t("acc.hDebtA")} <span style={{color:colorNeto,fontVariantNumeric:"tabular-nums"}}>{usd2(Math.abs(neto))}</span> {t("acc.hDebtB")}</>
-        :isCredit?<>{t("acc.hCreditA")} <span style={{color:colorNeto,fontVariantNumeric:"tabular-nums"}}>{usd2(neto)}</span> {t("acc.hCreditB")}</>
-        :t("acc.hEven")}
-      </p>
-      {!loading&&(Math.abs(balance)>0.005||pendTot>0.005)?<div style={{marginTop:16,padding:"12px 14px",borderRadius:12,background:"rgba(0,0,0,0.22)",border:"1px solid rgba(255,255,255,0.09)"}}>
-        <p style={{...lblS,color:SKY,marginBottom:6}}>{t("acc.howItAdds")}</p>
-        {Math.abs(balance)>0.005&&<div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"6px 0"}}>
-          <span style={{minWidth:0}}><span style={{display:"block",fontSize:13,color:"#fff",fontWeight:600}}>{t("acc.ccLine")}</span><span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.5)",lineHeight:1.45}}>{t("acc.ccExplain")}</span></span>
-          <b style={{color:balance<0?"#f87171":"#4ade80",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",fontSize:14}}>{signo(balance)}</b>
-        </div>}
-        {pendTot>0.005&&<div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"6px 0",borderTop:Math.abs(balance)>0.005?"1px solid rgba(255,255,255,0.07)":"none"}}>
-          <span style={{minWidth:0}}><span style={{display:"block",fontSize:13,color:"#fff",fontWeight:600}}>{t("acc.toPickupLine")}</span><span style={{display:"block",fontSize:11.5,color:"rgba(255,255,255,0.5)",lineHeight:1.45}}>{t("acc.pickExplain")}</span></span>
-          <b style={{color:"#fb923c",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",fontSize:14}}>−{usd2(pendTot)}</b>
-        </div>}
-        <div style={{display:"flex",justifyContent:"space-between",gap:12,padding:"9px 0 0",marginTop:4,borderTop:"1px solid rgba(255,255,255,0.18)"}}>
-          <span style={{fontSize:13,color:"#fff",fontWeight:800}}>{t("acc.yourTotal")}</span>
-          <b style={{color:colorNeto,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",fontSize:15}}>{signo(neto)}</b>
-        </div>
-        {isCredit&&<p style={{fontSize:12,color:"rgba(255,255,255,0.55)",margin:"10px 0 0",lineHeight:1.5}}>{t("acc.creditNote")}</p>}
-      </div>:!loading&&<p style={{fontSize:13,color:"rgba(255,255,255,0.6)",margin:"10px 0 0",lineHeight:1.5}}>{t("acc.nothingPending")}</p>}
+  return <div style={{maxWidth:860}}>
+    {/* 1 · Estado de cuenta: una frase y un solo número */}
+    <div style={{margin:"2px 0 28px",paddingBottom:26,borderBottom:"1px solid rgba(255,255,255,0.08)"}}>
+      <p style={{...lblS,margin:"0 0 14px"}}>{t("acc.stateTitle")}</p>
+      {loading?<p style={{margin:0,fontSize:"clamp(40px,11.5vw,54px)",fontWeight:800,color:"rgba(255,255,255,0.25)",lineHeight:1.05}}>…</p>
+      :!isDebt&&!isCredit?<p style={{margin:0,fontSize:"clamp(32px,9vw,42px)",fontWeight:800,color:"#fff",letterSpacing:"-0.03em",lineHeight:1.1}}>{t("acc.hEven")}</p>
+      :<>
+        <p style={{margin:0,fontSize:16,fontWeight:600,color:"rgba(255,255,255,0.78)",lineHeight:1.3}}>{isDebt?t("acc.sDebt"):t("acc.sCredit")}</p>
+        <p style={{margin:"6px 0 0",fontSize:"clamp(40px,11.5vw,54px)",fontWeight:800,color:colorNeto,letterSpacing:"-0.035em",fontVariantNumeric:"tabular-nums",lineHeight:1.05,whiteSpace:"nowrap"}}><span style={{fontSize:"0.4em",fontWeight:700,letterSpacing:"0.02em",marginRight:8,opacity:0.8}}>USD</span>{num(Math.abs(neto))}</p>
+      </>}
+      {!loading&&isCredit&&<p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"12px 0 0",lineHeight:1.5}}>{t("acc.creditNote")}</p>}
     </div>
 
     {/* 2 · Por pagar ahora */}
-    {pend.length>0&&<div style={{marginBottom:24}}>
-      <p style={{...lblS,marginBottom:2}}>{t("acc.payNow")}</p>
-      <p style={subS}>{t("acc.payNowDesc")}</p>
+    {pend.length>0&&<div style={{marginBottom:26}}>
+      <p style={lblS}>{t("acc.payNow")}</p>
       <div style={card}>{pend.map((m,i)=>{const o=m.o;const op=!!abierto["p"+o.id];return <div key={o.id} style={{borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
         <button onClick={()=>toggle("p"+o.id)} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"14px 16px",background:"none",border:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:"inherit"}}>
           <div style={{flex:1,minWidth:0}}>
@@ -2856,51 +2826,54 @@ function AccountPage({token,client,onRestartTutorial,onOpenOp}){
           </div>
         </button>
         {op&&<div style={{padding:"0 16px 14px"}}>
-          {Desglose(m,false)}
+          {Desglose(m)}
           {onOpenOp&&<button onClick={()=>onOpenOp(o.operation_code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} →</button>}
         </div>}
       </div>;})}</div>
     </div>}
 
-    {/* 3 · Libro de movimientos */}
-    <p style={{...lblS,marginBottom:2}}>{t("acc.ledgerTitle")}</p>
-    <p style={subS}>{t("acc.ledgerDesc")}</p>
-    {loading?<SkeletonTable rows={4} cols={3} hideHeader/>:libro.length===0?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>{t("acc.ledgerEmpty")}</p>
-    :<div style={card}>{libro.map((r,i)=>{const pos=r.amt>0;const op=!!abierto[r.id];const mes=mesDe(r.fecha);const mesPrev=i?mesDe(libro[i-1].fecha):null;return <div key={r.id}>
-      {mes!==mesPrev&&<div style={{padding:"9px 16px 7px",background:"rgba(0,0,0,0.25)",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none",fontSize:11,fontWeight:800,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.5)"}}>{mes}</div>}
-      <button onClick={()=>toggle(r.id)} style={{display:"flex",alignItems:"flex-start",gap:12,width:"100%",padding:"13px 16px",borderTop:"1px solid rgba(255,255,255,0.06)",background:op?"rgba(255,255,255,0.03)":"none",border:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:"inherit"}}>
-        <span style={{width:32,height:32,flexShrink:0,borderRadius:10,display:"inline-flex",alignItems:"center",justifyContent:"center",background:pos?"rgba(34,197,94,0.14)":"rgba(248,113,113,0.13)",color:pos?"#4ade80":"#f87171",fontSize:15,fontWeight:900}}>{pos?"↓":"↑"}</span>
-        <div style={{flex:1,minWidth:0}}>
-          <p style={{margin:0,fontSize:13.5,fontWeight:700,color:"#fff",display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>{r.concepto}{r.code&&!String(r.concepto).includes(r.code)?chipOp(r.code):null}</p>
-          <p style={{margin:"3px 0 0",fontSize:12,color:"rgba(255,255,255,0.5)",lineHeight:1.5}}>{fecha(r.fecha)} · <span style={{color:SKY,fontWeight:700}}>{op?t("acc.hideDetail"):t("acc.seeDetail")} {op?"▲":"▼"}</span></p>
-          <p style={{margin:"3px 0 0",fontSize:11.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{t("acc.after")} <b style={{whiteSpace:"nowrap",color:r.saldo<-0.005?"#f87171":r.saldo>0.005?"#4ade80":"rgba(255,255,255,0.7)"}}>{signo(r.saldo)}</b></p>
-        </div>
-        <p style={{margin:0,fontSize:15,fontWeight:800,color:pos?"#4ade80":"#f87171",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",flexShrink:0}}>{signo(r.amt)}</p>
-      </button>
-      {op&&<div style={{padding:"0 16px 14px 60px",background:"rgba(255,255,255,0.03)"}} className="ac-acc-det">
-        {r.explica&&<p style={{margin:"0 0 10px",fontSize:13,color:"#fff",lineHeight:1.55}}>{r.explica}</p>}
-        {r.nota&&<p style={{margin:"0 0 10px",fontSize:12.5,color:"rgba(255,255,255,0.65)",lineHeight:1.5}}>{t("acc.note")}: {r.nota}</p>}
-        {r.desglose&&Desglose(r.desglose,r.cierre)}
-        <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}>
-          {r.recibo&&<a href={r.recibo} target="_blank" rel="noreferrer" style={{padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,textDecoration:"none"}}>📎 {t("acc.receipt")}</a>}
-          {r.code&&onOpenOp&&<button onClick={()=>onOpenOp(r.code)} style={{padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(255,255,255,0.14)",background:"transparent",color:"rgba(255,255,255,0.8)",cursor:"pointer"}}>{t("acc.viewImport")} {r.code} →</button>}
-        </div>
-      </div>}
-    </div>;})}</div>}
-
-    {/* 4 · Cómo leer la cuenta */}
-    <div style={{marginTop:22,...card}}>
-      <button onClick={()=>setAyuda(a=>!a)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,width:"100%",padding:"13px 16px",background:"none",border:"none",cursor:"pointer",textAlign:"left",font:"inherit"}}>
-        <span style={{fontSize:13,fontWeight:700,color:"#fff"}}>💡 {t("acc.helpTitle")}</span><span style={{fontSize:11,color:SKY,fontWeight:700}}>{ayuda?"▲":"▼"}</span>
-      </button>
-      {ayuda&&<div style={{padding:"0 16px 14px"}}>
-        {[["+","#4ade80","rgba(34,197,94,0.14)",t("acc.helpPlus")],["−","#f87171","rgba(248,113,113,0.13)",t("acc.helpMinus")],["=","rgba(255,255,255,0.8)","rgba(255,255,255,0.08)",t("acc.helpBal")],["📦","#fb923c","rgba(251,146,60,0.12)",t("acc.helpPick")]].map(([s,c,bg,txt],i)=><div key={i} style={{display:"flex",gap:12,alignItems:"flex-start",padding:"7px 0"}}>
-          <span style={{width:28,height:28,flexShrink:0,borderRadius:8,display:"inline-flex",alignItems:"center",justifyContent:"center",background:bg,color:c,fontSize:14,fontWeight:900}}>{s}</span>
-          <p style={{margin:0,fontSize:12.5,color:"rgba(255,255,255,0.75)",lineHeight:1.5}}>{txt}</p>
-        </div>)}
-      </div>}
+    {/* 3 · Libro: concepto · importe · saldo */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,marginBottom:10}}>
+      <p style={{...lblS,margin:0}}>{t("acc.ledgerTitle")}</p>
+      <span style={{fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>{t("acc.inUsd")}</span>
     </div>
-    <style>{`@media (max-width:600px){.ac-acc-det{padding-left:16px!important}}`}</style>
+    {loading?<SkeletonTable rows={4} cols={3} hideHeader/>:libro.length===0?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>{t("acc.ledgerEmpty")}</p>
+    :<div style={card}>
+      <div className="ac-lib-row" style={{display:"grid",gridTemplateColumns:COLS,gap:12,padding:"10px 16px",fontSize:10,fontWeight:800,letterSpacing:"0.09em",textTransform:"uppercase",color:"rgba(255,255,255,0.45)"}}>
+        <span>{t("acc.colConcept")}</span><span style={{textAlign:"right"}}>{t("acc.colAmount")}</span><span style={{textAlign:"right"}}>{t("acc.colBalance")}</span>
+      </div>
+      {libro.map((f,i)=>{const pos=f.amt>0;const esCargo=f.tipo==="cargo";const op=esCargo&&!!abierto[f.id];const mes=mesDe(f.dia);const mesPrev=i?mesDe(libro[i-1].dia):null;const nota=notaDe(f);
+        const metodo=f.tipo==="pagoOp"||f.tipo==="pagoCC"?metodoTxt(f.metodo):"";
+        const cuerpo=<>
+          <div style={{display:"flex",gap:10,minWidth:0}}>
+            <span aria-hidden="true" style={{fontSize:16,lineHeight:"20px",width:20,flexShrink:0,textAlign:"center"}}>{emoji(f)}</span>
+            <div style={{minWidth:0}}>
+              <p className="ac-lib-tit" style={{margin:0,fontSize:13.5,fontWeight:700,color:"#fff",lineHeight:"20px"}}>{concepto(f)}{metodo&&<span className="ac-lib-m1" style={{fontWeight:500,color:"rgba(255,255,255,0.6)"}}> · {metodo}</span>}</p>
+              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:4,marginTop:3,fontSize:11.5,color:"rgba(255,255,255,0.5)",lineHeight:"18px"}}>
+                <span style={{whiteSpace:"nowrap"}}>{fechaCorta(f.dia)}</span>
+                {metodo&&<span className="ac-lib-m2" style={{display:"none",whiteSpace:"nowrap"}}>{metodo}</span>}
+                {f.pendiente&&<span style={{color:"#fb923c",fontWeight:700,whiteSpace:"nowrap"}}>{t("acc.toPay")}</span>}
+                {nota&&<span style={{overflowWrap:"anywhere"}}>{nota}</span>}
+                {f.recibo&&<a href={f.recibo} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:5,padding:"5px 12px",margin:"2px 0",fontSize:12,borderRadius:999,border:"1px solid rgba(140,200,245,0.4)",background:"rgba(140,200,245,0.1)",color:SKY,fontWeight:700,textDecoration:"none",whiteSpace:"nowrap"}}><span aria-hidden="true">📎</span>{t("acc.receipt")}</a>}
+                {esCargo&&<span style={{color:SKY,fontWeight:700,whiteSpace:"nowrap"}}>{op?t("acc.hideDetail"):t("acc.seeDetail")} {op?"▲":"▼"}</span>}
+              </div>
+            </div>
+          </div>
+          <span className="ac-lib-n" style={{...celda,fontSize:13.5,fontWeight:800,color:pos?"#4ade80":"#f87171"}}>{pos?"+":"−"}{num(Math.abs(f.amt))}</span>
+          <span className="ac-lib-n" style={{...celda,fontSize:13,fontWeight:600,color:f.saldo<-0.005?"#fca5a5":f.saldo>0.005?"#86efac":"rgba(255,255,255,0.6)"}}>{f.saldo<-0.005?"−":""}{num(Math.abs(f.saldo))}</span>
+        </>;
+        const fila={display:"grid",gridTemplateColumns:COLS,gap:12,alignItems:"start",width:"100%",padding:"12px 16px",borderTop:"1px solid rgba(255,255,255,0.06)",textAlign:"left"};
+        return <div key={f.id}>
+          {mes!==mesPrev&&<div style={{padding:"8px 16px 7px",background:"rgba(0,0,0,0.25)",borderTop:"1px solid rgba(255,255,255,0.06)",fontSize:11,fontWeight:800,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.5)"}}>{mes}</div>}
+          {esCargo?<button className="ac-lib-row" onClick={()=>toggle(f.id)} style={{...fila,background:op?"rgba(255,255,255,0.03)":"none",borderLeft:"none",borderRight:"none",borderBottom:"none",cursor:"pointer",font:"inherit",color:"inherit"}}>{cuerpo}</button>
+          :<div className="ac-lib-row" style={fila}>{cuerpo}</div>}
+          {op&&<div style={{padding:"0 16px 14px 48px",background:"rgba(255,255,255,0.03)"}} className="ac-acc-det">
+            {Costo(f)}
+            {f.code&&onOpenOp&&<button onClick={()=>onOpenOp(f.code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} {f.code} →</button>}
+          </div>}
+        </div>;})}
+    </div>}
+    <style>{`@media (max-width:600px){.ac-acc-det{padding-left:12px!important}.ac-lib-row{grid-template-columns:minmax(0,1fr) 74px 74px!important;gap:8px!important;padding-left:12px!important;padding-right:12px!important}.ac-lib-tit{font-size:13px!important}.ac-lib-n{font-size:12.5px!important}.ac-lib-m1{display:none!important}.ac-lib-m2{display:inline!important}}`}</style>
   </div>;
 }
 function InternationalPaymentsPage({client,token}){
@@ -3307,7 +3280,7 @@ function ReferralsPage({token,client}){
 
 // Sección t("mar.title"): cargas que ya están en un contenedor pero
 // todavía no son operación. Solo lectura, sin precio. No muestra naviera ni N° de contenedor.
-function Dashboard({profile,client,user,token,onLogout,onRestartTutorial}){
+function Dashboard({profile,client,user,token,onLogout}){
   const {t}=useT();
   const [batFotosByOp,setBatFotosByOp]=useState({});const [tabOp,setTabOp]=useState(null);const [page,setPage]=useState("imports");const [calcPreset,setCalcPreset]=useState(null);const [ops,setOps]=useState([]);const [itemsByOp,setItemsByOp]=useState({});const [pmtsByOp,setPmtsByOp]=useState({});const [cliPmtsByOp,setCliPmtsByOp]=useState({});const [ccOps,setCcOps]=useState(()=>new Set());const [selOp,setSelOp]=useState(null);const [lo,setLo]=useState(false);const [vuelosByOp,setVuelosByOp]=useState({});const [depPkgs,setDepPkgs]=useState([]);const [pendingVouchersCount,setPendingVouchersCount]=useState(0);const [mCargo,setMCargo]=useState([]);const [mCargoLoading,setMCargoLoading]=useState(false);
   const loadOps=async()=>{setLo(true);
@@ -3362,7 +3335,7 @@ function Dashboard({profile,client,user,token,onLogout,onRestartTutorial}){
     {page==="quotes"&&<QuotesPage token={token} client={client} onEdit={q=>{setCalcPreset({...q,_t:Date.now()});setPage("calculator");setSelOp(null);}} onOpenOp={op=>{setSelOp(op);setPage("imports");}}/>}
     {/* Puntos y Referidos desactivados (11/06/2026) — rutas removidas, componentes quedan como código muerto para reactivar. */}
     {page==="payments"&&<InternationalPaymentsPage client={client} token={token}/>}
-    {page==="account"&&<AccountPage token={token} client={client} onRestartTutorial={onRestartTutorial} onOpenOp={(code)=>{const o=ops.find(x=>x.operation_code===code);if(o){setSelOp(o);setPage("imports");}}}/>}
+    {page==="account"&&<AccountPage token={token} client={client} onOpenOp={(code)=>{const o=ops.find(x=>x.operation_code===code);if(o){setSelOp(o);setPage("imports");}}}/>}
     {page==="support"&&<SupportPage token={token} client={client}/>}
     {!["imports","deposito","profile","rates","calculator","services","quotes","points","payments","account","support","referrals"].includes(page)&&<div style={{textAlign:"center",padding:"4rem 0"}}><h2 style={{fontSize:20,fontWeight:700,color:"#fff",margin:"0 0 8px",textTransform:"uppercase"}}>{page.replace("_"," ")}</h2><p style={{fontSize:14,color:"rgba(255,255,255,0.4)"}}>{t("common.inDevelopment")}</p></div>}
   </DashShell>;
@@ -3697,7 +3670,7 @@ export default function Page(){
   if(restoring)return <><ToastStack/><div style={{minHeight:"100vh",display:"flex",alignItems:"center",justifyContent:"center",background:DARK_BG}}><p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p></div></>;
   if(session&&profile)return <><ToastStack/><DialogHost/>
     {/* Vista previa desde el admin: sin barra arriba, para ver el portal tal cual lo ve el cliente (04/10/2026). */}
-    <div><Dashboard profile={profile} client={client} user={session.user} token={session.token} onLogout={logout} onRestartTutorial={()=>setShowTutorial(true)}/></div>
+    <div><Dashboard profile={profile} client={client} user={session.user} token={session.token} onLogout={logout}/></div>
     {(showTutorial||(client&&!adminPreview&&!client.tutorial_completed))&&<TutorialOverlay client={client} token={session.token} onClose={()=>setShowTutorial(false)} onComplete={()=>setClient(c=>c?{...c,tutorial_completed:true}:c)}/>}
     {client&&!adminPreview&&client.tutorial_completed&&client.announcement_seen!==ANUNCIO_KEY&&<AnnouncementModal client={client} token={session.token} onClose={()=>setClient(c=>c?{...c,announcement_seen:ANUNCIO_KEY}:c)}/>}
   </>;
