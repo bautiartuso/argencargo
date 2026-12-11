@@ -37,6 +37,9 @@ import { fifoSolfin } from "../../lib/fifo-solfin";
 import { CARRIER_LOGOS } from "../../lib/carrier-logos";
 const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
 const carrierKey=(c)=>{const x=String(c||"").toLowerCase().replace(/[^a-z]/g,"");return x.includes("fedex")?"fedex":x.includes("dhl")?"dhl":x.includes("ups")?"ups":null;};
+// Courier de un vuelo con el servicio que se le pidió al agente (UPS Saver, UPS Expedited…) cuando salió
+// por ese mismo courier. Los pedidos viejos no guardaban el servicio: ahí queda solo el courier.
+const courierConServicio=(f)=>{const c=f?.international_carrier||"";const p=parsePedido(f?.requested_carrier);return p&&!p.viejo&&p.servicio?.nombre&&c&&carrierKey(c)===carrierKey(p.carrierNombre)?p.servicio.nombre:c;};
 import { comprimirImagen } from "../../lib/img";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
 // Calculadora y Cotizaciones embebidas en el CRM (/admin?embed=calc|quotes): la sesión es la del CRM
@@ -11915,10 +11918,17 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           <FeDato label="Facturable" value={kg(tFact)} color={GOLD_LIGHT} sub={`agente ↑ ${kg(tFactAg)}${tFactAg>tFact?` (+${n2(tFactAg-tFact)})`:""}`} title="Máx. bruto vs volumétrico con el divisor del agente. El agente redondea cada bulto al medio kilo para arriba."/>
           <FeDato label="/6000 ↑" value={kg(tFact6)} color="#93c5fd" title="Facturable con volumétrico a /6000 y redondeo ↑ por bulto (lo que suele cobrar el courier)"/>
           <FeDato label="Valor declarado" value={usd(totalDeclaredUSD)} sub={`${items.length} ítem${items.length!==1?"s":""} en factura`}/>
-          {/* Courier pedido al agente: con el vuelo en preparación se ve en las opciones de abajo; después queda acá. */}
-          {(()=>{const ped=flight.status!=="preparando"?parsePedido(flight.requested_carrier):null;if(!ped)return null;
-            return <div style={{gridColumn:"span 2",display:"grid",minWidth:0}}><FeDato label="Courier pedido" value={ped.viejo?ped.carrierNombre:ped.servicio.nombre} sub={`${ped.origen==="HK"?"Hong Kong":"China Mainland"}${ped.div?` · ÷${ped.div}`:""}`} title={nombrePedido(ped)}/></div>;})()}
-          {flight.international_carrier&&<FeDato label="Courier" value={flight.international_carrier} sub={flight.international_tracking||null} mono/>}
+          {/* Courier con el servicio pedido al agente (UPS Saver / Expedited…), origen y divisor. Si el vuelo salió
+              por otro courier que el pedido, el pedido queda en su propio recuadro al lado. */}
+          {(()=>{const ped=flight.status!=="preparando"?parsePedido(flight.requested_carrier):null;
+            const mismo=!!ped&&!!flight.international_carrier&&carrierKey(ped.carrierNombre)===carrierKey(flight.international_carrier);
+            const lugar=ped?`${ped.origen==="HK"?"Hong Kong":"China Mainland"}${ped.div?` · ÷${ped.div}`:""}`:"";
+            return <>
+              {ped&&!mismo&&<div style={{gridColumn:"span 2",display:"grid",minWidth:0}}><FeDato label="Courier pedido" value={ped.viejo?ped.carrierNombre:ped.servicio.nombre} sub={lugar} title={nombrePedido(ped)}/></div>}
+              {flight.international_carrier&&(mismo&&!ped.viejo
+                ?<div style={{gridColumn:"span 2",display:"grid",minWidth:0}}><FeDato label={`Courier · ${lugar}`} value={ped.servicio.nombre} sub={flight.international_tracking||null} title={nombrePedido(ped)}/></div>
+                :<FeDato label="Courier" value={flight.international_carrier} sub={flight.international_tracking||null} mono/>)}
+            </>;})()}
           {!esEmpleado()&&Number(flight.total_cost_usd||0)>0&&<FeDato label="Costo agente" value={usd(flight.total_cost_usd)} color="#4ade80" sub={Number(flight.total_weight_kg||0)>0?`${Number(flight.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg · ${usd(Number(flight.total_cost_usd)/Number(flight.total_weight_kg))}/kg`:null}/>}
         </div>
         <p style={{...FE_LBL,marginBottom:8}}>Operaciones en este vuelo</p>
@@ -12362,7 +12372,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           const pagoLbl={cuenta_corriente:"Cuenta corriente",alibaba:"Alibaba",alipay:"Alipay",tarjeta_credito:"Tarjeta de crédito",efectivo:"Efectivo",transferencia:"Transferencia"}[flight.payment_method]||flight.payment_method||"—";
           const tile=(icon,label,val,sub)=><FeDato label={`${icon} ${label}`} value={val} sub={sub}/>;
           return <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(170px,1fr))",gap:10}}>
-            {tile("✈️","Carrier",flight.international_carrier||"—")}
+            {tile("✈️","Carrier",courierConServicio(flight)||"—")}
             {tile("🔎","Tracking",<span style={{fontFamily:"monospace"}}>{flight.international_tracking||"—"}</span>)}
             {tile("⚖️","Peso total",flight.total_weight_kg?`${Number(flight.total_weight_kg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg`:"—",totalFactKg>0?`${totalFactKg.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg facturable`:null)}
             {!esEmpleado()&&tile("💵",finK>0?"Costo agente":"Costo total",<span style={{color:"#4ade80"}}>{usd(flight.total_cost_usd||0)}</span>,finK>0?`Efectivo ${usd((flight.total_cost_usd||0)*(1+finK))} con comisión ${(finK*100).toFixed(2).replace(".",",")}%${totalFactKg>0?` · ${usd((flight.total_cost_usd||0)*(1+finK)/totalFactKg)}/kg`:""}`:(totalFactKg>0?`${usd((flight.total_cost_usd||0)/totalFactKg)}/kg facturable`:null))}
@@ -14656,7 +14666,7 @@ function AgentsPanel({token}){
             <td style={{padding:"10px 8px",color:pierdo?"#ff5252":gano?"#4ade80":casiIgual?"rgba(251,191,36,0.62)":"rgba(255,255,255,0.6)",fontWeight:(pierdo||gano)?800:400,textShadow:pierdo?"0 0 10px rgba(255,82,82,0.55)":"none",whiteSpace:"nowrap",textAlign:"center"}} title={pierdo?`El agente declaró ${kgVuelo.toLocaleString("es-AR",{maximumFractionDigits:2})} kg y el sistema factura ${pesoFact.toLocaleString("es-AR",{maximumFractionDigits:2})} kg — estás pagando más kg de los que cobrás`:gano?"El facturable supera el kg declarado por el agente":casiIgual?"Menos de 1 kg de diferencia con el kg del vuelo":""}>{pesoFact>0?`${pesoFact.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",whiteSpace:"nowrap",textAlign:"center"}}>{kgVuelo>0?`${kgVuelo.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",whiteSpace:"nowrap",textAlign:"center"}} title={esEmpleado()?"":f.total_cost_usd?(finR>0?`Costo agente ${usd(f.total_cost_usd)} + comisión financiera ${(finR*100).toFixed(2).replace(".",",")}% (${usd(costoEf-Number(f.total_cost_usd))}) = ${usd(costoEf)} efectivo`:`Costo total: ${usd(f.total_cost_usd)}`):""}>{esEmpleado()?"—":costoKg!=null?`${usd(costoKg)}/kg`:"—"}</td>
-            <td style={{padding:"10px 8px",fontSize:11,color:"rgba(255,255,255,0.5)",lineHeight:1.35,textAlign:"center"}}>{f.international_tracking?<><span style={{fontFamily:"monospace"}}>{f.international_tracking}</span>{f.international_carrier&&<><br/><span style={{fontSize:9,fontWeight:700,color:IC,letterSpacing:"0.04em",textTransform:"uppercase"}}>{f.international_carrier}</span></>}</>:"—"}</td>
+            <td style={{padding:"10px 8px",fontSize:11,color:"rgba(255,255,255,0.5)",lineHeight:1.35,textAlign:"center"}}>{f.international_tracking?<><span style={{fontFamily:"monospace"}}>{f.international_tracking}</span>{f.international_carrier&&<><br/><span style={{fontSize:9,fontWeight:700,color:IC,letterSpacing:"0.04em",textTransform:"uppercase"}}>{courierConServicio(f)}</span></>}</>:"—"}</td>
             {(()=>{
               // IMP: ¿ya cargué los impuestos que pagué de este vuelo? RI = los paga el responsable inscripto.
               const esRI=ops.some(fo=>fo.operations?.clients?.tax_condition==="responsable_inscripto");
