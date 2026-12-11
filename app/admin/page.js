@@ -10279,12 +10279,14 @@ function UpsMovimientosPanel({flights,flightOps,token,onClose}){
       const d=estRef.current[fid]||await leerVuelo(x);
       if(!d)throw new Error("No se pudo leer lo ya cargado");
       // Sin la guía en el texto no hay forma de saber de qué envío es. Dos señales de que se pegó en la fila
-      // equivocada: el vuelo ya tiene movimientos y ninguno aparece en lo pegado (el historial de UPS siempre
-      // repite los anteriores), o no tiene ninguno y lo pegado empieza más de 2 días antes de su despacho.
+      // equivocada: el vuelo ya tiene movimientos, ninguno aparece en lo pegado y lo pegado arranca más de un
+      // día antes del último guardado (otro historial), o no tiene ninguno y lo pegado empieza más de 2 días
+      // antes de su despacho. Copiar solo los movimientos nuevos es lo normal y no avisa (11/12/2026); el día
+      // de margen es porque UPS muestra la hora local de cada lugar y un movimiento posterior puede figurar antes.
       if(!porGuia){
         const conocidos=evs.some(p=>x.ops.some(o=>d.ya.has(`${o}|${p.external_id}`)));
         const primero=evs.map(p=>new Date(p.occurred_at).getTime()).sort((m,n)=>m-n)[0];
-        const raro=d.ya.size>0?!conocidos:!!x.f.dispatched_at&&primero<new Date(x.f.dispatched_at).getTime()-2*86400000;
+        const raro=d.ya.size>0?!conocidos&&!!d.ultimo&&primero<new Date(d.ultimo.occurred_at).getTime()-86400000:!!x.f.dispatched_at&&primero<new Date(x.f.dispatched_at).getTime()-2*86400000;
         if(raro&&!(await confirmDialog(`Estos movimientos no parecen de ${x.f.flight_code}. ¿Guardarlos igual?`,{confirmText:"Guardar igual"}))){marcar(fid,null);return;}
       }
       const nuevas=x.ops.flatMap(o=>evs.filter(p=>!d.ya.has(`${o}|${p.external_id}`)).map(p=>({operation_id:o,title:sinUps(p.title),description:sinUps(p.description),location:sinUps(p.location),occurred_at:p.occurred_at,is_visible_to_client:true,source:"ups_manual",carrier:"UPS",external_id:p.external_id,created_by:null})));
