@@ -1551,7 +1551,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         dq("operation_packages",{token,filters:`?operation_id=eq.${op.id}&select=*`}),
         dq("tariffs",{token,filters:"?select=*"}),
         op.client_id?dq("client_tariff_overrides",{token,filters:`?client_id=eq.${op.client_id}&select=*`}):Promise.resolve([]),
-        op.client_id?dq("clients",{token,filters:`?id=eq.${op.client_id}&select=tax_condition`}):Promise.resolve([]),
+        op.client_id?dq("clients",{token,filters:`?id=eq.${op.client_id}&select=tax_condition,min_kg_aereo`}):Promise.resolve([]),
         // Todo lo que lee calcOpBudget de la op tiene que venir FRESCO de la base: algunas listas (Entregas)
         // abren el editor con una op parcial. Sin invoice_items_count el recargo por ítems se cobraba sobre
         // los productos de la op y no sobre los renglones de la factura (AC-0245, 19/11/2026: +USD 20
@@ -2392,7 +2392,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       // Espejo de lib/calc.js — esta copia inline se había quedado sin los mínimos y el
       // "Total a abonar" difería del presupuesto guardado (AC-0328, 11/08).
       const tRefMs=op.created_at?Date.parse(op.created_at):Date.now();
-      const aereoMinKg=minKgAereoDe(op.origin,tRefMs);
+      const aereoMinKg=minKgAereoDe(op.origin,tRefMs,opClient);
       const fleteAmt=op.channel?.includes("aereo")?Math.max(pf,aereoMinKg):(op.channel==="maritimo_blanco"?Math.max(totCBM,1):totCBM);
       const tActive=t=>(t.effective_from==null||Date.parse(t.effective_from)<=tRefMs)&&(t.effective_to==null||tRefMs<Date.parse(t.effective_to));
       const getRate=(sk,amt)=>{const rates=tariffs.filter(t=>t.service_key===sk&&t.type==="rate"&&tActive(t)&&tarifaAplica(t,isRI));for(const r of rates){const min=Number(r.min_qty||0),max=r.max_qty!=null?Number(r.max_qty):Infinity;if(amt>=min&&amt<max){const ov=clientOverrides.find(o=>o.tariff_id===r.id);return ov?Number(ov.custom_rate):Number(r.rate);}}return rates.length?Number(rates[rates.length-1].rate):0;};
@@ -2598,7 +2598,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       const unidadFlete=op.channel?.includes("aereo")?"kg":"m³";
       // Kg facturables (m³ en marítimo) también con presupuesto guardado: fleteAmt solo existe en la
       // rama automática y usarlo acá tiraba la página al editar un presupuesto manual.
-      const cantFact=op.channel?.includes("aereo")?Math.max(pf,minKgAereoDe(op.origin,op.created_at?Date.parse(op.created_at):Date.now())):(op.channel==="maritimo_blanco"?Math.max(totCBM,1):totCBM);
+      const cantFact=op.channel?.includes("aereo")?Math.max(pf,minKgAereoDe(op.origin,op.created_at?Date.parse(op.created_at):Date.now(),opClient)):(op.channel==="maritimo_blanco"?Math.max(totCBM,1):totCBM);
       const tarifaFleteInput=(fleteActual,aplicar)=>{
         const derivada=cantFact>0&&toNum(fleteActual)>0?String(Math.round((toNum(fleteActual)/cantFact)*100)/100).replace(".",","):"";
         return <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11.5,color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap"}}>
@@ -7409,7 +7409,7 @@ function ClientDetail({client:initClient,token,onBack,onSelectOp,onSelectQuote,o
         dq("calc_config",{token,filters:"?select=*"}),
         dq("operations",{token,filters:`?client_id=eq.${cl.id}&status=not.in.(operacion_cerrada,cancelada)&select=*`}),
         dq("client_tariff_overrides",{token,filters:`?client_id=eq.${cl.id}&select=*`}),
-        dq("clients",{token,filters:`?id=eq.${cl.id}&select=tax_condition`})
+        dq("clients",{token,filters:`?id=eq.${cl.id}&select=tax_condition,min_kg_aereo`})
       ]);
       const tariffsFresh=Array.isArray(tfRes)?tfRes:[];
       const cfg={};(Array.isArray(ccRes)?ccRes:[]).forEach(r=>{cfg[r.key]=Number(r.value);});
@@ -7451,6 +7451,19 @@ function ClientDetail({client:initClient,token,onBack,onSelectOp,onSelectQuote,o
     }catch(e){console.error("syncClientOps",e);}
   };
   const setOverrideRate=async(tid,rate)=>{const existing=getOverride(tid);if(rate===""||rate==null){if(existing){await dq("client_tariff_overrides",{method:"DELETE",token,filters:`?id=eq.${existing.id}`});setOverrides(p=>p.filter(o=>o.id!==existing.id));flash("Tarifa custom eliminada");syncClientOps();}return;}if(existing){await dq("client_tariff_overrides",{method:"PATCH",token,filters:`?id=eq.${existing.id}`,body:{custom_rate:Number(rate)}});setOverrides(p=>p.map(o=>o.id===existing.id?{...o,custom_rate:Number(rate)}:o));} else{const r=await dq("client_tariff_overrides",{method:"POST",token,body:{client_id:cl.id,tariff_id:tid,custom_rate:Number(rate)}});if(Array.isArray(r))setOverrides(p=>[...p,...r]);else if(r?.id)setOverrides(p=>[...p,r]);}flash("Tarifa custom guardada · re-sincronizando ops…");syncClientOps();};
+  // Mínimo de kilos propio del cliente (aéreo desde China): vacío = regla general, 0 = sin mínimo.
+  const setMinKgCliente=async(txt)=>{
+    const t=String(txt??"").trim().replace(",",".");
+    const v=t===""?null:Number(t);
+    if(v!=null&&!(v>=0)){flash("❌ El mínimo tiene que ser un número");return;}
+    const antes=cl.min_kg_aereo==null||cl.min_kg_aereo===""?null:Number(cl.min_kg_aereo);
+    if(v===antes)return;
+    const r=await dq("clients",{method:"PATCH",token,filters:`?id=eq.${cl.id}`,headers:{Prefer:"return=representation"},body:{min_kg_aereo:v}});
+    if(!Array.isArray(r)||!r.length){flash("❌ No se pudo guardar el mínimo");return;}
+    setCl(p=>({...p,min_kg_aereo:v}));
+    flash(v==null?"Mínimo general":"Mínimo del cliente guardado");
+    syncClientOps();
+  };
   const chCl=f=>v=>setCl(p=>({...p,[f]:v}));
   const saveClient=async()=>{
     setSaving(true);
@@ -7582,7 +7595,15 @@ function ClientDetail({client:initClient,token,onBack,onSelectOp,onSelectQuote,o
         <p style={{fontSize:10.5,color:"rgba(255,255,255,0.4)",margin:"14px 0 0",fontStyle:"italic",lineHeight:1.5}}>El balance sólo considera los movimientos (saldos a favor, deudas, ajustes). Los cobros y anticipos ya quedaron contabilizados en sus respectivas operaciones.</p>
       </Card>
     </div>;})()}
-    {tab==="tariffs"&&<div>{SERVICES.map(svc=>{const _n=Date.now();const svcRates=tariffs.filter(t=>t.service_key===svc.key&&(t.effective_from==null||Date.parse(t.effective_from)<=_n)&&(t.effective_to==null||_n<Date.parse(t.effective_to)));if(!svcRates.length)return null;return <Card key={svc.key} title={svc.label}><p style={{fontSize:11,color:"rgba(255,255,255,0.4)",margin:"-8px 0 12px"}}>Dejá vacío para usar tarifa base. Poné un valor para aplicar tarifa promocional.</p>
+    {tab==="tariffs"&&<div><Card title="Mínimo de kilos · Aéreo China">
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,fontSize:13}}>
+        <span style={{color:"rgba(255,255,255,0.6)"}}>General <span style={{color:cl.min_kg_aereo!=null&&cl.min_kg_aereo!==""?"rgba(255,255,255,0.4)":"#fff",fontWeight:600,textDecoration:cl.min_kg_aereo!=null&&cl.min_kg_aereo!==""?"line-through":"none",marginLeft:6}}>{minKgAereoDe("China")} kg</span></span>
+        <span style={{display:"flex",alignItems:"center",gap:6}}>
+          <input key={`mk-${cl.min_kg_aereo??""}`} type="text" inputMode="decimal" defaultValue={cl.min_kg_aereo??""} onBlur={e=>setMinKgCliente(e.target.value)} placeholder="—" aria-label="Mínimo de kilos del cliente" style={{width:80,padding:"4px 8px",fontSize:13,textAlign:"right",border:"1px solid rgba(255,255,255,0.06)",borderRadius:6,background:cl.min_kg_aereo!=null&&cl.min_kg_aereo!==""?"rgba(184,149,106,0.1)":"rgba(255,255,255,0.04)",color:cl.min_kg_aereo!=null&&cl.min_kg_aereo!==""?IC:"rgba(255,255,255,0.4)",outline:"none"}}/>
+          <span style={{color:"rgba(255,255,255,0.4)"}}>kg</span>
+        </span>
+      </div>
+    </Card>{SERVICES.map(svc=>{const _n=Date.now();const svcRates=tariffs.filter(t=>t.service_key===svc.key&&(t.effective_from==null||Date.parse(t.effective_from)<=_n)&&(t.effective_to==null||_n<Date.parse(t.effective_to)));if(!svcRates.length)return null;return <Card key={svc.key} title={svc.label}><p style={{fontSize:11,color:"rgba(255,255,255,0.4)",margin:"-8px 0 12px"}}>Dejá vacío para usar tarifa base. Poné un valor para aplicar tarifa promocional.</p>
       <table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}><thead><tr style={{borderBottom:"1px solid rgba(255,255,255,0.06)"}}><th style={{padding:"8px 0",textAlign:"left",fontSize:10,fontWeight:700,color:"rgba(255,255,255,0.4)"}}>RANGO</th><th style={{padding:"8px 0",textAlign:"right",fontSize:10,fontWeight:700,color:"rgba(255,255,255,0.4)"}}>TARIFA BASE</th><th style={{padding:"8px 0",textAlign:"right",fontSize:10,fontWeight:700,color:"rgba(255,255,255,0.4)"}}>TARIFA CUSTOM</th></tr></thead>
       <tbody>{svcRates.map(t=>{const ov=getOverride(t.id);return <tr key={t.id} style={{borderBottom:"1px solid rgba(255,255,255,0.08)"}}><td style={{padding:"8px 0",color:"rgba(255,255,255,0.6)"}}>{t.label}</td><td style={{padding:"8px 0",textAlign:"right",color:ov?"rgba(255,255,255,0.4)":"#fff",fontWeight:600,textDecoration:ov?"line-through":"none"}}>${Number(t.rate).toLocaleString("es-AR")}/{t.unit}</td><td style={{padding:"8px 0",textAlign:"right",display:"flex",alignItems:"center",justifyContent:"flex-end",gap:6}}><input type="number" value={ov?.custom_rate??""} onChange={e=>setOverrideRate(t.id,e.target.value)} placeholder="—" step="0.01" style={{width:80,padding:"4px 8px",fontSize:13,textAlign:"right",border:"1px solid rgba(255,255,255,0.06)",borderRadius:6,background:ov?"rgba(184,149,106,0.1)":"rgba(255,255,255,0.04)",color:ov?IC:"rgba(255,255,255,0.4)",outline:"none"}}/>{ov&&<button onClick={()=>setOverrideRate(t.id,"")} style={{fontSize:10,padding:"4px 8px",borderRadius:4,border:"1px solid rgba(255,80,80,0.25)",background:"rgba(255,80,80,0.1)",color:"#ff6b6b",cursor:"pointer",fontWeight:600}}>X</button>}</td></tr>;})}</tbody></table></Card>;})}</div>}
   </div>;
@@ -7877,7 +7898,7 @@ function Calculator({token,clients}){
       const sumItems=(items,k)=>items.reduce((s,it)=>s+(it[k]||0),0);
 
       // Aéreo Courier Comercial (A) — omitido si hay marca. Mínimo facturable: 5 kg China, 25 kg USA.
-      if(!hasBrand&&fact>0){const factBill=Math.max(fact,minKgAereoDe(origin));const{rate,cost}=getFleteRate("aereo_a_china",factBill);const flete=factBill*rate;const fCost=factBill*cost;
+      if(!hasBrand&&fact>0){const factBill=Math.max(fact,minKgAereoDe(origin,undefined,client));const{rate,cost}=getFleteRate("aereo_a_china",factBill);const flete=factBill*rate;const fCost=factBill*cost;
         const certFlFict=factBill*certAerFict;const segFict=(totalFob+certFlFict)*0.01;const cifFict=totalFob+certFlFict+segFict;
         const certFlReal=totWeight*certAerReal;const segReal=(totalFob+certFlReal)*0.01;const cifReal=totalFob+certFlReal+segReal;
         const validProds=products.filter(p=>Number(p.unit_price)>0);
@@ -11401,7 +11422,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           dq("operation_items",{token,filters:`?operation_id=eq.${o.id}&select=*`}),
           dq("operation_packages",{token,filters:`?operation_id=eq.${o.id}&select=*`}),
           o.client_id?dq("client_tariff_overrides",{token,filters:`?client_id=eq.${o.client_id}&select=*`}):Promise.resolve([]),
-          o.client_id?dq("clients",{token,filters:`?id=eq.${o.client_id}&select=tax_condition`}):Promise.resolve([]),
+          o.client_id?dq("clients",{token,filters:`?id=eq.${o.client_id}&select=tax_condition,min_kg_aereo`}):Promise.resolve([]),
           dq("flight_invoice_items",{token,filters:`?operation_id=eq.${o.id}&select=quantity,unit_price_declared_usd`}),
         ]);
         const its=Array.isArray(it)?it:[];if(!its.length)continue;
@@ -18290,7 +18311,7 @@ function QuotesList({token,abrirId,onAbierta}){
   },[token,selQuote]);
   useEffect(()=>{(async()=>{const [q,cl,tf,cc,op]=await Promise.all([
     dq("quotes",{token,filters:"?select=*&order=created_at.desc"}),
-    dqTodos("clients",{token,filters:"?select=id,first_name,last_name,whatsapp,client_code,tax_condition&order=client_code.asc"}),
+    dqTodos("clients",{token,filters:"?select=id,first_name,last_name,whatsapp,client_code,tax_condition,min_kg_aereo&order=client_code.asc"}),
     dq("tariffs",{token,filters:"?select=*&order=sort_order.asc"}),
     dq("calc_config",{token,filters:"?select=*"}),
     dqTodos("operations",{token,filters:"?select=id,client_id,operation_code,created_at,status,declared_value_usd"})
@@ -19103,7 +19124,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     const [tf,cc,cl]=await Promise.all([
       dq("tariffs",{token,filters:"?select=*&order=sort_order.asc"}),
       dq("calc_config",{token,filters:"?select=*"}),
-      dqTodos("clients",{token,filters:"?select=id,first_name,last_name,whatsapp,client_code,tax_condition,created_at&order=client_code.asc"})
+      dqTodos("clients",{token,filters:"?select=id,first_name,last_name,whatsapp,client_code,tax_condition,min_kg_aereo,created_at&order=client_code.asc"})
     ]);
     setTariffs(Array.isArray(tf)?tf:[]);
     const cfg={};(Array.isArray(cc)?cc:[]).forEach(r=>{cfg[r.key]=Number(r.value);});setConfig(cfg);
@@ -19199,7 +19220,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     let pf=0,totCBM=0,totGW=0;
     pks.forEach(p=>{const q=Number(p.quantity||1);const gw=Number(p.gross_weight_kg||0);const l=Number(p.length_cm||0),w=Number(p.width_cm||0),h=Number(p.height_cm||0);const b=gw*q;const v=l&&w&&h?((l*w*h)/5000)*q:0;pf+=Math.max(b,v);totGW+=b;totCBM+=l&&w&&h?((l*w*h)/1000000)*q:0;});
     const totFob=items.reduce((s,it)=>s+Number(it.unit_price_usd||0)*Number(it.quantity||1),0);
-    const aereoMinKg=minKgAereoDe(origin);
+    const aereoMinKg=minKgAereoDe(origin,undefined,client);
     const certFlRate=isAereo?(isRI?(config.cert_flete_aereo_real||2.5):(config.cert_flete_aereo_ficticio||3.5)):(config.cert_flete_maritimo_ficticio||100);
     const certFl=isAereo?(isRI?totGW*certFlRate:Math.max(pf,aereoMinKg)*certFlRate):totCBM*certFlRate;
     const seguro=(totFob+certFl)*0.01;
@@ -19315,7 +19336,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     const pctN=(v,def)=>(v==null||String(v).trim()==="")?def:toN(v);
     const items=products.filter(p=>toN(p.unit_price)>0).map(p=>({description:(p.description||"").trim(),unit_price_usd:toN(p.unit_price),quantity:Number(p.quantity||1),import_duty_rate:pctN(p.ncm?.import_duty_rate,0),statistics_rate:pctN(p.ncm?.statistics_rate,0),iva_rate:pctN(p.ncm?.iva_rate,21),internos_rate:p.ncm?.internos_rate??null,iva_additional_rate:20,iigg_rate:6,iibb_rate:5,ncm_code:p.ncm?.ncm_code||null,package_ids:Array.isArray(p.package_ids)&&p.package_ids.length?p.package_ids:null}));
     const pks=pkgs.map(pkCalc);
-    const client={tax_condition:taxCond};
+    const client={tax_condition:taxCond,min_kg_aereo:clientId?allClients.find(c=>c.id===clientId)?.min_kg_aereo:null};
     const all=channelsForOrigin(origin).map(ch=>{
       const opLike={channel:CHANNEL_MAP[ch.key],origin,shipping_to_door:false,shipping_cost:0,has_battery:hasBattery,has_phones:false};
       try{const r=calcOpBudget(opLike,items,pks,tariffs||[],config||{},clientOverrides,client);const bd=computeBreakdown(ch.key,items,pks,client);return{...ch,...r,bd};}catch(e){console.error("calc",ch.key,e);return null;}
@@ -20253,7 +20274,7 @@ function AdminDashboard({session,onLogout}){
   useEffect(()=>{(async()=>{
     const todos=[];
     for(let desde=0;;desde+=1000){
-      const pag=await dq("clients",{token,filters:"?select=id,first_name,last_name,client_code&order=first_name.asc",headers:{"Range-Unit":"items",Range:`${desde}-${desde+999}`}});
+      const pag=await dq("clients",{token,filters:"?select=id,first_name,last_name,client_code,min_kg_aereo&order=first_name.asc",headers:{"Range-Unit":"items",Range:`${desde}-${desde+999}`}});
       if(!Array.isArray(pag)||pag.length===0)break;
       todos.push(...pag);
       if(pag.length<1000)break;

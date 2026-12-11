@@ -4,7 +4,7 @@
 import { fetchDolar } from "../../../../lib/dolar";
 import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta, consultaRetiroEspecial, mapaRetiroEspecial, claveLugar, esHoraExacta, horarioTxt } from "../../../../lib/retiro-lugar";
 import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
-import { franquiciaDe, baseConFranquicia, tasaInternos } from "../../../../lib/calc";
+import { franquiciaDe, baseConFranquicia, tasaInternos, minKgPropio } from "../../../../lib/calc";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
@@ -121,7 +121,7 @@ async function loadHermanas(op) {
 }
 
 async function loadOpData(token) {
-  const opRes = await sbFetch(`/operations?delivery_public_token=eq.${encodeURIComponent(token)}&select=*,clients(first_name,last_name,client_code,street,floor_apt,postal_code,city,province,tax_condition,dni,email,whatsapp)&limit=1`);
+  const opRes = await sbFetch(`/operations?delivery_public_token=eq.${encodeURIComponent(token)}&select=*,clients(first_name,last_name,client_code,street,floor_apt,postal_code,city,province,tax_condition,min_kg_aereo,dni,email,whatsapp)&limit=1`);
   if (opRes.status >= 400 || !Array.isArray(opRes.body) || opRes.body.length === 0) return null;
   return opRes.body[0];
 }
@@ -340,7 +340,7 @@ export async function GET(req, { params }) {
   {
     const bFl = Number(op.budget_flete || 0);
     const bat = Number(op.budget_tax_detail?.battExtra || 0);
-    const minKg = String(op.origin || "China") === "USA" ? 25 : 5;
+    const minKg = String(op.origin || "China") === "USA" ? 25 : (minKgPropio(op.clients) ?? 5); // el cliente puede tener un mínimo propio
     if (String(op.channel || "").includes("aereo") && bFl > 0 && pesoFacturable >= minKg) {
       fleteDetalle = { usd_por_kg: Math.round(((bFl - bat) / pesoFacturable) * 100) / 100, kg: Math.round(pesoFacturable * 100) / 100, bateria: Math.round(bat * 100) / 100 };
     }

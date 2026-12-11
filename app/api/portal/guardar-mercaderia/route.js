@@ -42,7 +42,7 @@ async function guardarCotizacion({ op, clientId, items }) {
     svc(`/rest/v1/tariffs?select=*`),
     svc(`/rest/v1/calc_config?select=key,value`),
     svc(`/rest/v1/client_tariff_overrides?client_id=eq.${clientId}&select=tariff_id,custom_rate`),
-    svc(`/rest/v1/clients?id=eq.${clientId}&select=id,first_name,last_name,client_code,tax_condition&limit=1`),
+    svc(`/rest/v1/clients?id=eq.${clientId}&select=id,first_name,last_name,client_code,tax_condition,min_kg_aereo&limit=1`),
   ]);
   const pkgs = arr(pk), tariffs = arr(tf), cfgRows = arr(cf), client = (arr(cl) || [])[0];
   if (!pkgs || !tariffs || !cfgRows || !client) throw new Error("no se pudieron leer bultos, tarifas o cliente");

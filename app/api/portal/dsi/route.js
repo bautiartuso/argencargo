@@ -31,7 +31,7 @@ export async function GET(req) {
   if (!UUID.test(opId)) return json({ error: "op_invalida" }, 400);
   const firmado = q.get("s") && q.get("s") === firmaLink(`dsi:${opId}`);
 
-  const [op] = lista(await svc(`/rest/v1/operations?id=eq.${opId}&select=id,operation_code,channel,origin,created_at,client_id,clients(auth_user_id,tax_condition,first_name,last_name,street,floor_apt,city,province,postal_code)&limit=1`));
+  const [op] = lista(await svc(`/rest/v1/operations?id=eq.${opId}&select=id,operation_code,channel,origin,created_at,client_id,clients(auth_user_id,tax_condition,min_kg_aereo,first_name,last_name,street,floor_apt,city,province,postal_code)&limit=1`));
   if (!op) return json({ error: "no_encontrada" }, 404);
   let quien = null;
   if (!firmado) {
@@ -90,7 +90,7 @@ export async function GET(req) {
   const pf = lista(bultosR).reduce((a, p) => { const q = Number(p.quantity || 1); const b = Number(p.gross_weight_kg || 0) * q; const l = Number(p.length_cm || 0), w = Number(p.width_cm || 0), h = Number(p.height_cm || 0); const v = l && w && h ? (l * w * h / 5000) * q : 0; return a + Math.max(b, v); }, 0);
   // El mismo flete aéreo ficticio que usa la calculadora (calc_config.cert_flete_aereo_ficticio).
   const tasaFlete = Number(lista(cfgR)[0]?.value) || 3.25;
-  const kg = pf > 0 ? Math.max(pf, minKgAereoDe(op.origin, op.created_at ? Date.parse(op.created_at) : Date.now())) : 0;
+  const kg = pf > 0 ? Math.max(pf, minKgAereoDe(op.origin, op.created_at ? Date.parse(op.created_at) : Date.now(), op.clients)) : 0;
   const fleteDeclarado = kg > 0 ? Math.round(kg * tasaFlete * 100) / 100 : null;
   // Monotributistas y consumidores finales: el contacto y el destinatario son el cliente, con su
   // domicilio cargado en el sistema. CUIT, condición y el resto quedan como en la guía.

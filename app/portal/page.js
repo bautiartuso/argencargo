@@ -1739,7 +1739,7 @@ function CalculatorPage({token,client,preset}){
   // Por debajo de esa densidad de valor no conviene marítimo (costos fijos de despacho + tránsito
   // comen el ahorro vs aéreo/courier). Ej: 0,5 m³ → mín. USD 125; 3 m³ → mín. USD 750.
   // Peso facturable mínimo para aéreo desde China (canal A Courier y canal B Integral): 5 kg.
-  const MIN_KG_AEREO_CHINA=minKgAereoDe("China"); // 10 kg desde el 25/09/2026 (antes 5)
+  const MIN_KG_AEREO_CHINA=minKgAereoDe("China",undefined,client); // 10 kg desde el 25/09/2026 (antes 5); el cliente puede tener uno propio
   // Courier comercial desde USA (habilitado 12/09/2026): misma tarifa que China, mínimo 25 kg.
   const MIN_KG_AEREO_USA=25;
   const isRestricted=products.some(p=>{
