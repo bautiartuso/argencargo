@@ -2797,10 +2797,9 @@ function AccountPage({token,client,onOpenOp}){
   const COLS="minmax(0,1fr) 98px 98px";
   const celda={textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",lineHeight:"20px"};
 
-  return <div style={{maxWidth:860}}>
-    {/* 1 · Estado de cuenta: una frase y un solo número */}
+  return <div>
+    {/* 1 · Estado de la cuenta: una frase y un solo número */}
     <div style={{margin:"2px 0 28px",paddingBottom:26,borderBottom:"1px solid rgba(255,255,255,0.08)"}}>
-      <p style={{...lblS,margin:"0 0 14px"}}>{t("acc.stateTitle")}</p>
       {loading?<p style={{margin:0,fontSize:"clamp(40px,11.5vw,54px)",fontWeight:800,color:"rgba(255,255,255,0.25)",lineHeight:1.05}}>…</p>
       :!isDebt&&!isCredit?<p style={{margin:0,fontSize:"clamp(32px,9vw,42px)",fontWeight:800,color:"#fff",letterSpacing:"-0.03em",lineHeight:1.1}}>{t("acc.hEven")}</p>
       :<>
