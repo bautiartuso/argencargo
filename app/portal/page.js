@@ -2714,7 +2714,10 @@ function AccountPage({token,client,onOpenOp}){
       else{
         if(Number(o.budget_flete)>0.005)lineas.push([tx("imports.freight"),Number(o.budget_flete)]);
         if(Number(o.budget_seguro)>0.005)lineas.push([tx("op.cargoInsurance"),Number(o.budget_seguro)]);
-        if(Number(o.budget_taxes)>0.005)lineas.push([tx("imports.taxes"),Number(o.budget_taxes)]);
+        // Los impuestos van solo si son parte de lo que se cobra. En la entrega directa a responsables inscriptos
+        // los paga el cliente por su cuenta y el total no los trae: antes salían sumados y restados como "Bonificación".
+        const imp=Number(o.budget_taxes||0);const sinImp=Number(o.budget_flete||0)+Number(o.budget_seguro||0)+Number(o.budget_surcharge||0)+ship;
+        if(imp>0.005&&Math.abs(bt-sinImp-imp)<=Math.abs(bt-sinImp))lineas.push([tx("imports.taxes"),imp]);
         if(Number(o.budget_surcharge)>0.005)lineas.push([tx("op.overweight"),Number(o.budget_surcharge)]);
       }
       if(ship>0.005)lineas.push([tx("op.homeDelivery"),ship]);
@@ -2741,13 +2744,13 @@ function AccountPage({token,client,onOpenOp}){
 
   // ── Libro: importaciones (lo que costaron) y pagos, con el saldo que va quedando (lib/cuenta-libro) ──
   const opPorId={};ops.forEach(o=>{opPorId[o.id]=o;});
-  // Formato libro diario (14/12/2026, pedido de Bautista: "más formato de una cuenta corriente, de un libro diario"):
-  // un bloque por mes, el más nuevo primero; adentro los renglones van en el orden en que pasaron, así el saldo se lee
-  // de arriba hacia abajo. `previo` es el saldo con el que arrancó el mes.
-  const filasLibro=armarLibro({movs,ops,pendientes:Object.fromEntries(pend.map(m=>[m.o.id,r2(m.costo-m.desc)])),neto}).filas;
+  // Libro (14/12/2026). Bautista: "que sea fácil de leer, fácil de explicar". Lo más nuevo arriba, un solo importe
+  // (resta la importación, suma el pago) y el saldo que queda; sin debe/haber. Los meses son solo un título.
+  const filasLibro=armarLibro({movs,ops,pendientes:Object.fromEntries(pend.map(m=>[m.o.id,r2(m.costo-m.desc)])),neto}).filas.slice().reverse();
   const mesesLibro=[];
-  filasLibro.forEach((f,i)=>{const k=String(f.dia).slice(0,7);let b=mesesLibro[mesesLibro.length-1];if(!b||b.k!==k){b={k,mes:mesDe(f.dia),previo:i?filasLibro[i-1].saldo:null,filas:[]};mesesLibro.push(b);}b.filas.push(f);});
-  mesesLibro.reverse();
+  filasLibro.forEach((f)=>{const k=String(f.dia).slice(0,7);let b=mesesLibro[mesesLibro.length-1];if(!b||b.k!==k){b={k,mes:mesDe(f.dia),filas:[]};mesesLibro.push(b);}b.filas.push(f);});
+  // Saldo a favor que se usó en cada importación (movimientos que el libro absorbe dentro de su renglón).
+  const credPorOp={};movs.forEach(m=>{if(m.operation_id&&m.type==="applied"&&Number(m.amount_usd)<0)credPorOp[m.operation_id]=r2((credPorOp[m.operation_id]||0)-Number(m.amount_usd));});
   const conCodigo=(k,code)=>{const [a,b]=tx(k,{op:"§"}).split("§");return <>{a}<span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:"0.92em",fontWeight:700,color:GOLD_LIGHT,whiteSpace:"nowrap"}}>{code}</span>{b}</>;};
   const concepto=(f)=>{
     if(f.tipo==="cargo")return conCodigo("acc.lnImport",f.code);
@@ -2762,7 +2765,7 @@ function AccountPage({token,client,onOpenOp}){
     if(f.clase==="applied")return f.amt<0?(f.code?conCodigo("acc.lnCreditUsedOp",f.code):tx("acc.lnCreditUsedGen")):(f.code?conCodigo("acc.lnDebtAdded",f.code):tx("acc.lnDebtPaidGen"));
     return f.mov?.description||"";
   };
-  const notaDe=(f)=>f.tipo==="pagoOp"?notaCliente(f.nota):f.tipo==="pagoCC"?String(f.mov?.description||"").split(" · ").slice(3).join(" · ").trim():(f.tipo==="ajuste"||f.tipo==="reintegro")?String(f.mov?.description||"").trim():"";
+  const notaDe=(f)=>f.tipo==="cargo"?(()=>{const c=credPorOp[f.opId]||0;return c<=0.005?"":c>=-f.amt-0.01?tx("acc.paidWithCredit"):tx("acc.partWithCredit",{monto:usd2(c)});})():f.tipo==="pagoOp"?notaCliente(f.nota):f.tipo==="pagoCC"?String(f.mov?.description||"").split(" · ").slice(3).join(" · ").trim():(f.tipo==="ajuste"||f.tipo==="reintegro")?String(f.mov?.description||"").trim():"";
 
   // ── Estilos ──
   const lblS={fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.5)",margin:"0 0 10px",textTransform:"uppercase",letterSpacing:"0.1em"};
@@ -2792,16 +2795,19 @@ function AccountPage({token,client,onOpenOp}){
     </div>}
     {m.pagado>m.aPagar+0.005?linea(t("acc.overpaidBy"),m.pagado-m.aPagar,{total:true,signed:true,color:"#4ade80"}):linea(t("acc.leftToPay"),m.saldo,{total:true,color:"#fb923c"})}
   </div>;
-  // De qué está hecho el costo de una importación del libro (solo si las líneas cierran con lo cobrado).
+  // De qué está hecho el costo de una importación del libro. Si se cobró distinto al presupuesto guardado, la
+  // diferencia va como un renglón más; solo se omite cuando difiere más de un 10 % (el desglose no la explicaría).
   const Costo=(f)=>{const m=modelo(opPorId[f.opId]);const cargo=-f.amt;
-    if(!m||!m.lineas.length||Math.abs(r2(m.costo-m.desc)-cargo)>0.02)return null;
+    if(!m||!m.lineas.length)return null;
+    const dif=r2(cargo-(m.costo-m.desc));
+    if(Math.abs(dif)>Math.max(1,cargo*0.1))return null;
     return <div style={cajaDet}>
       {m.lineas.map(([l,v],i)=><div key={i}>{linea(l,v)}</div>)}
       {m.desc>0.005&&linea(t("acc.discountApplied"),-m.desc,{signed:true,color:"#4ade80"})}
+      {Math.abs(dif)>0.02&&linea(t(dif>0?"acc.cOther":"acc.cBonus"),dif)}
       {linea(t(m.isGI?"acc.cGoodsLanded":"acc.importCost"),cargo,{total:true})}
     </div>;};
   const sal=(v)=><>{v<-0.005?"−":""}{num(Math.abs(v))}</>;
-  const colorSaldo=(v)=>v<-0.005?"#fca5a5":v>0.005?"#86efac":"rgba(255,255,255,0.6)";
 
   return <div>
     {/* 1 · Estado de la cuenta: una frase y un solo número */}
@@ -2837,18 +2843,17 @@ function AccountPage({token,client,onOpenOp}){
       </div>;})}</div>
     </div>}
 
-    {/* 3 · Libro diario: fecha · concepto · debe · haber · saldo, un bloque por mes */}
+    {/* 3 · Libro: fecha · concepto · importe · saldo, lo más nuevo arriba */}
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,marginBottom:8}}>
       <p style={{...lblS,margin:0}}>{t("acc.ledgerTitle")}</p>
       <span style={{fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>{t("acc.inUsd")}</span>
     </div>
     {loading?<SkeletonTable rows={4} cols={3} hideHeader/>:filasLibro.length===0?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>{t("acc.ledgerEmpty")}</p>
     :<div className="acl">
-      <div className="acl-r acl-head"><span className="acl-f">{t("acc.colDate")}</span><span className="acl-c">{t("acc.colConcept")}</span><span className="acl-d">{t("acc.colDebit")}</span><span className="acl-h">{t("acc.colCredit")}</span><span className="acl-s">{t("acc.colBalance")}</span></div>
+      <div className="acl-r acl-head"><span className="acl-f">{t("acc.colDate")}</span><span className="acl-c">{t("acc.colConcept")}</span><span className="acl-i">{t("acc.colAmount")}</span><span className="acl-s">{t("acc.colBalance")}</span></div>
       {mesesLibro.map((b)=><div key={b.k} className="acl-mes">
         <p className="acl-mt">{b.mes}</p>
-        {b.previo!=null&&<div className="acl-r acl-prev"><span className="acl-f"/><span className="acl-c">{t("acc.lnOpening")}</span><span className="acl-d acl-v"/><span className="acl-h acl-v"/><span className="acl-s" style={{color:colorSaldo(b.previo)}}>{sal(b.previo)}</span></div>}
-        {b.filas.map((f)=>{const debe=f.amt<0;const esCargo=f.tipo==="cargo";const op=esCargo&&!!abierto[f.id];const nota=notaDe(f);
+        {b.filas.map((f)=>{const resta=f.amt<0;const esCargo=f.tipo==="cargo";const det=esCargo?Costo(f):null;const op=esCargo&&!!abierto[f.id];const nota=notaDe(f);
           const metodo=f.tipo==="pagoOp"||f.tipo==="pagoCC"?metodoTxt(f.metodo):"";
           const cuerpo=<>
             <span className="acl-f">{fechaCorta(f.dia)}</span>
@@ -2856,26 +2861,26 @@ function AccountPage({token,client,onOpenOp}){
               <span className="acl-t">{concepto(f)}{metodo&&<span className="acl-m"> · {metodo}</span>}{f.pendiente&&<span className="acl-p"> · {t("acc.toPay")}</span>}{esCargo&&<svg className="acl-ch" aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" style={{transform:op?"rotate(180deg)":"none"}}><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
               {(nota||f.recibo)&&<span className="acl-sub">{nota&&<span style={{overflowWrap:"anywhere"}}>{nota}</span>}{f.recibo&&<a className="acl-a" href={f.recibo} target="_blank" rel="noreferrer">{t("acc.receipt")} ↗</a>}</span>}
             </span>
-            <span className={debe?"acl-d":"acl-d acl-v"}>{debe&&<><span className="acl-sg">−</span>{num(-f.amt)}</>}</span>
-            <span className={debe?"acl-h acl-v":"acl-h"}>{!debe&&<><span className="acl-sg">+</span>{num(f.amt)}</>}</span>
-            <span className="acl-s" style={{color:colorSaldo(f.saldo)}}><span className="acl-sl">{t("acc.colBalance")} </span>{sal(f.saldo)}</span>
+            <span className={resta?"acl-i":"acl-i acl-mas"}>{resta?"−":"+"}{num(Math.abs(f.amt))}</span>
+            <span className="acl-s"><span className="acl-sl">{t("acc.colBalance")} </span>{sal(f.saldo)}</span>
           </>;
           return <div key={f.id}>
             {esCargo?<button className="acl-r acl-btn" onClick={()=>toggle(f.id)} aria-expanded={op}>{cuerpo}</button>:<div className="acl-r">{cuerpo}</div>}
             {op&&<div className="acl-det">
-              {Costo(f)}
-              {f.code&&onOpenOp&&<button onClick={()=>onOpenOp(f.code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} {f.code} →</button>}
+              {det}
+              {f.code&&onOpenOp&&<button onClick={()=>onOpenOp(f.code)} style={{marginTop:det?10:0,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} {f.code} →</button>}
             </div>}
           </div>;})}
       </div>)}
     </div>}
     {/* Todo por clases (nada de grid en el style): en el celular cada renglón pasa a dos líneas, con el importe
-        con signo arriba y el saldo abajo. */}
+        arriba y el saldo abajo. */}
     <style>{`.acl{border-top:1px solid rgba(255,255,255,.16)}
-.acl-r{display:grid;grid-template-columns:64px minmax(0,1fr) 108px 108px 116px;column-gap:14px;align-items:baseline;width:100%;margin:0;padding:10px 0;border:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0;background:none;text-align:left;font:inherit;color:inherit}
-.acl-head{padding:9px 0;border-bottom:1px solid rgba(255,255,255,.16)}
+.acl-r{display:grid;grid-template-columns:64px minmax(0,1fr) 124px 124px;column-gap:14px;align-items:baseline;width:100%;margin:0;padding:10px 0;border:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0;background:none;text-align:left;font:inherit;color:inherit}
+.acl-head{padding:9px 0;border-bottom:0}
 .acl-head span{font-size:10px!important;font-weight:800!important;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.45)!important}
-.acl-mt{margin:0;padding:26px 0 9px;font-size:14.5px;font-weight:800;color:#fff;letter-spacing:-.01em;border-bottom:1px solid rgba(255,255,255,.16)}
+.acl-mt{margin:0;padding:22px 0 9px;font-size:14.5px;font-weight:800;color:#fff;letter-spacing:-.01em;border-bottom:1px solid rgba(255,255,255,.16)}
+.acl-mes:first-of-type .acl-mt{padding-top:10px}
 .acl-f{font-size:12.5px;color:rgba(255,255,255,.55);font-variant-numeric:tabular-nums;white-space:nowrap;line-height:20px}
 .acl-c{min-width:0}
 .acl-t{display:block;font-size:13.5px;font-weight:600;color:#fff;line-height:20px}
@@ -2884,12 +2889,11 @@ function AccountPage({token,client,onOpenOp}){
 .acl-ch{margin-left:7px;color:#8CC8F5;vertical-align:-1px;transition:transform .15s}
 .acl-sub{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:2px;margin-top:2px;font-size:11.5px;color:rgba(255,255,255,.5);line-height:18px}
 .acl-a{color:#8CC8F5;font-weight:700;text-decoration:underline;text-underline-offset:3px;padding:3px 0;white-space:nowrap}
-.acl-d,.acl-h,.acl-s{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13.5px;line-height:20px}
-.acl-d{color:#fff;font-weight:600}
-.acl-h{color:#4ade80;font-weight:700}
-.acl-s{font-weight:700}
-.acl-sg,.acl-sl{display:none}
-.acl-prev .acl-c{font-size:12.5px;color:rgba(255,255,255,.55);line-height:20px}
+.acl-i,.acl-s{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13.5px;line-height:20px}
+.acl-i{color:#fff;font-weight:700}
+.acl-mas{color:#4ade80}
+.acl-s{color:rgba(255,255,255,.72);font-weight:600}
+.acl-sl{display:none}
 .acl-btn{cursor:pointer}
 .acl-btn:hover{background:rgba(255,255,255,.03)}
 .acl-det{padding:6px 0 14px 78px;border-bottom:1px solid rgba(255,255,255,.06)}
@@ -2898,14 +2902,10 @@ function AccountPage({token,client,onOpenOp}){
 .acl-r{grid-template-columns:48px minmax(0,1fr) auto;grid-template-rows:auto 1fr;column-gap:10px;row-gap:1px;padding:11px 0;align-items:start}
 .acl-f{grid-column:1;grid-row:1 / span 2}
 .acl-c{grid-column:2;grid-row:1 / span 2}
-.acl-d,.acl-h{grid-column:3;grid-row:1;align-self:start}
-.acl-s{grid-column:3;grid-row:2;align-self:start;font-size:11.5px;font-weight:600;line-height:17px}
-.acl-v{display:none}
-.acl-sg{display:inline}
+.acl-i{grid-column:3;grid-row:1}
+.acl-s{grid-column:3;grid-row:2;font-size:11.5px;font-weight:600;line-height:17px;color:rgba(255,255,255,.6)}
 .acl-sl{display:inline;color:rgba(255,255,255,.4);font-weight:500}
-.acl-prev .acl-s{grid-row:1;font-size:13px;line-height:20px}
-.acl-prev .acl-sl{display:none}
-.acl-mt{padding-top:22px}
+.acl-mt{padding-top:20px}
 .acl-det{padding-left:0}
 }`}</style>
   </div>;
