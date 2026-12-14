@@ -4,6 +4,8 @@
 // manda nada: el texto va a la caja de mensaje (WhatsApp Web por la extensión, o el chat del CRM) y lo
 // manda quien atiende. Los audios, fotos y documentos no se leen.
 // Va con el modelo principal y sin respaldo: el económico y el de respaldo escriben con otra voz.
+// Las instrucciones y la base de respuestas son iguales en cada pedido: van con caché de prompt (5 min),
+// así los toques seguidos pagan esa parte al 10 %. Por eso la base se lee en un orden fijo.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText, limpiarJson, esSinSaldo } from "../../../../lib/anthropic";
 import { VOZ_BAUTI } from "../../../../lib/crm-mensaje";
@@ -57,7 +59,7 @@ export async function POST(req) {
   const deQuien = con.client_id ? `or=(client_id.eq.${con.client_id},crm_contact_id.eq.${con.id})` : `crm_contact_id=eq.${con.id}`;
   const [msgs, base, cliente, ops, cots] = await Promise.all([
     leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=not.in.(reaction,revoke,edit,unsupported)&select=direction,type,text,ts&order=ts.desc&limit=40`),
-    leer(`/crm_respuestas?estado=eq.publicada&select=categoria,pregunta,respuesta&order=categoria.asc,orden.asc`),
+    leer(`/crm_respuestas?estado=eq.publicada&select=categoria,pregunta,respuesta&order=categoria.asc,orden.asc,created_at.asc,id.asc`),
     con.client_id ? leer(`/clients?id=eq.${con.client_id}&select=first_name,last_name,tax_condition`) : [],
     con.client_id ? leer(`/operations?client_id=eq.${con.client_id}&status=not.in.(cancelada,operacion_cerrada)&delivery_completed_at=is.null&select=operation_code,status,channel,description,eta&order=created_at.desc&limit=6`) : [],
     leer(`/quotes?${deQuien}&select=quote_number,status,created_at,channel_name&order=created_at.desc&limit=3`),
@@ -79,7 +81,7 @@ export async function POST(req) {
   const pedido = `PERSONA\n${persona}\n\nCHAT (lo más viejo arriba; ahora son las ${diaHora(new Date().toISOString())})\n${chat}`;
 
   try {
-    const out = await callClaudeText({ system: sistema(baseTxt), user: pedido, max_tokens: 700, json_schema: SCHEMA, feature: "crm-responder", sin_respaldo: true });
+    const out = await callClaudeText({ system: [{ type: "text", text: sistema(baseTxt), cache_control: { type: "ephemeral" } }], user: pedido, max_tokens: 700, json_schema: SCHEMA, feature: "crm-responder", sin_respaldo: true });
     let r = null;
     try { r = JSON.parse(limpiarJson(out)); } catch {}
     const texto = String(r?.texto || "").replace(/\*\*/g, "").trim().slice(0, 2500);
