@@ -9894,10 +9894,10 @@ function PedidoDsiVuelo({flight,token,onAdjuntar,onCambio,onCerrar,cargados}){
       {(m.guias||[]).length>1&&(()=>{const manif=m.adjuntos.filter(a=>!a.guia&&(enPdf[a.id]||[]).length).length;return <p style={{margin:"6px 0 0",fontSize:11.5,color:"#93c5fd"}}>Este mail trae {m.guias.length} guías ({m.guias.map(g=>g.guia).join(" · ")}){manif>1?` y ${manif} guías aéreas`:""}. Elegí solo lo de esta guía: lo que es de otra aparece tachado.</p>;})()}
       {abierto===m.id&&<p style={{margin:"8px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.75)",whiteSpace:"pre-wrap",lineHeight:1.5,maxHeight:260,overflowY:"auto"}}>{m.texto}</p>}
       {m.adjuntos.length>0?<div style={{display:"flex",flexDirection:"column",gap:6,marginTop:8}}>{m.adjuntos.map(a=>{const yaAca=Object.values(cargados||{}).some(l=>(l||[]).some(d=>docEsAdjunto(d,m.id,m.fecha,a.nombre)));
-        // Guía aérea compartida: si el mail trae un solo archivo sin número de guía (el manifiesto), sirve para
-        // todos los vuelos del mail aunque ya se haya cargado en otro. Con varios manifiestos, el usado se tacha.
-        const manifiestos=m.adjuntos.filter(x=>!x.guia).length;
-        const compartida=a.usadoEn?.tipo==="guia_aerea"&&manifiestos===1&&!yaAca;
+        // Guía aérea compartida (14/12/2026): la misma guía aérea puede ir en varios vuelos, así que la que ya
+        // se cargó en otro nunca se tacha por eso, traiga el mail uno o varios manifiestos. La DSI sí es una
+        // por vuelo: esa se sigue tachando.
+        const compartida=a.usadoEn?.tipo==="guia_aerea"&&!yaAca;
         const usadoOtro=a.usadoEn&&!yaAca&&!compartida;const otra=(a.guia&&a.guia!==d.guia)||(!a.guia&&(enPdf[a.id]||[]).length>0&&!enPdf[a.id].includes(d.guia))||!!usadoOtro;return <div key={a.id} style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",opacity:otra?0.85:1}}>
         <span style={{flex:"1 1 160px",minWidth:0,fontSize:12.5,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={otra?`${a.nombre} · es de otra guía`:a.nombre}>📎 <span style={otra?{color:"#f87171",textDecoration:"line-through",textDecorationThickness:2}:{color:"#fff"}}>{a.nombre}</span>
           {otra&&<span style={{marginLeft:8,fontSize:10.5,fontWeight:800,padding:"2px 8px",borderRadius:999,background:"rgba(239,68,68,0.14)",color:"#f87171",border:"1px solid rgba(239,68,68,0.45)",textDecoration:"none"}}>{usadoOtro&&!(a.guia&&a.guia!==d.guia)?`ya usada en ${a.usadoEn.vuelo}${a.usadoEn.tipo==="guia_aerea"?" · guía aérea":a.usadoEn.tipo==="dsi"?" · DSI":""}`:`otra guía${a.guia?` · ${a.guia}`:""}`}</span>}
