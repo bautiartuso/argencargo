@@ -254,12 +254,13 @@ export async function POST(req, { params }) {
         const op = filas(await mb(`/operations?id=eq.${p.operation_id}&select=paid_at,delivered_at`))[0];
         if (op && !op.delivered_at) await mb(`/operations?id=eq.${p.operation_id}`, { method: "PATCH", body: JSON.stringify({ delivered_at: ahora, ...(op.paid_at ? { status: "cerrada" } : {}) }) });
       }
-      // 2) Lo que cobró se anota como cobro de la operación. Si no cierra, no se anota y queda el motivo.
+      // 2) Lo que cobró se anota como cobro de la operación (si pagó de más, lo que sobra va a su saldo a
+      //    favor). Si no se puede anotar, queda el motivo para revisarlo en Admin → Reparto.
       const anotado = entregado ? await anotarCobro({ base: p.base, opId: p.operation_id, cobros, quien: rep.nombre }) : null;
       if (anotado) await ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ anotado }) });
       // 3) Nota en la operación (Argencargo).
       if (p.base === "argencargo") {
-        const anotTxt = !anotado ? "" : anotado.ok ? `\nAnotado como cobro: USD ${anotado.usd.toLocaleString("es-AR")}${anotado.cubre ? " (queda cobrada)" : " (queda saldo)"}. El efectivo lo tiene ${rep.nombre} hasta que lo rinda.` : `\n⚠️ El cobro NO se anotó: ${anotado.motivo}. Revisar en Admin → Reparto.`;
+        const anotTxt = !anotado ? "" : anotado.ok ? `\nAnotado como cobro: USD ${anotado.usd.toLocaleString("es-AR")}${anotado.cubre ? " (queda cobrada)" : " (queda saldo)"}.${anotado.exceso > 0 ? ` Pagó USD ${anotado.exceso.toLocaleString("es-AR")} de más${anotado.a_favor ? ": quedó como saldo a favor" : ": falta dejarlo como saldo a favor"}.` : ""} El efectivo lo tiene ${rep.nombre} hasta que lo rinda.` : `\n⚠️ El cobro NO se anotó: ${anotado.motivo}. Revisar en Admin → Reparto.`;
         await ac("/op_communications", { method: "POST", body: JSON.stringify({ operation_id: p.operation_id, type: "note", direction: "in", content: entregado ? `🚚 ${rep.nombre} entregó el envío.\n${cobroTxt}${anotTxt}${foto_path ? "\nCon foto de la entrega (Admin → Reparto)" : ""}${nota ? `\nNota: ${nota}` : ""}` : `🚚 ${rep.nombre} no pudo entregar: ${MOTIVOS[motivo]}${nota ? `\nNota: ${nota}` : ""}` }) });
       }
       // 4) Entregada y cobrada completa: se cierra en el momento, sin esperar la pasada de cada hora.

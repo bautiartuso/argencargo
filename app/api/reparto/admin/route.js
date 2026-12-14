@@ -2,11 +2,13 @@
 // GET  → repartidores, viajes de los últimos 60 días con sus paradas y lo que falta cargar en algún auto.
 // POST → { accion }: repartidor (alta/edición) · tarifa (solo el valor por km) · borrar_repartidor ·
 //        link (link nuevo) · km (corregir kilómetros) · pagado (viaje pagado sí/no) ·
-//        rendido (la plata del viaje ya se rindió) · borrar_viaje ·
+//        rendido (la plata del viaje ya se rindió; reintenta anotar los cobros que faltaban) · borrar_viaje ·
 //        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje } from "../../../../lib/reparto";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
+import { cerrarEntregadas } from "../../../../lib/autocierre";
+import { waitUntil } from "@vercel/functions";
 
 export const dynamic = "force-dynamic";
 
@@ -96,7 +98,7 @@ export async function POST(req) {
   } else if (b.accion === "pagado") {
     // Pagar el viaje: el importe se reparte como flete local entre las operaciones que llevó (cada una en
     // su sistema). Marcarlo como no pagado deshace esos costos. Los viajes de prueba no anotan nada.
-    const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&select=id,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,repartidores(nombre,prueba),reparto_paradas(id,base,operation_id,operation_code,costo)`))[0];
+    const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.terminado&select=id,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,repartidores(nombre,prueba),reparto_paradas(id,base,operation_id,operation_code,costo,lat,lng)`))[0];
     if (!v) return error("Ese viaje no existe", 404);
     const paradas = v.reparto_paradas || [];
     // El flete local se anota en las operaciones: los retiros no tienen dónde anotarlo, así que el viaje
@@ -125,6 +127,8 @@ export async function POST(req) {
     const r = b.a_mano ? { ok: true, a_mano: true } : p.reparto_viajes?.repartidores?.prueba ? null : await anotarCobro({ base: p.base, opId: p.operation_id, cobros: p.cobros, quien: p.reparto_viajes?.repartidores?.nombre || "repartidor" });
     if (r) await ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ anotado: r }) });
     if (r && !r.ok) return json({ ...(await panel()), aviso: r.motivo });
+    // Entregada y cobrada completa: se cierra en el momento (MyBox ya la cierra al anotar el cobro).
+    if (r?.ok && !r.a_mano && p.base === "argencargo") waitUntil(cerrarEntregadas({ soloId: p.operation_id }).catch((e) => console.error("[reparto] cierre", e)));
   } else if (b.accion === "foto") {
     const p = filas(await ac(`/reparto_paradas?id=eq.${b.parada_id}&select=foto_path`))[0];
     const url = p?.foto_path ? await linkFoto(p.foto_path) : null;
@@ -137,7 +141,19 @@ export async function POST(req) {
       if (!ids.length) return json(await panel());
       filtro = `viaje_id=in.(${ids.join(",")})&rendido_at=is.null`;
     }
+    // Al rendir (14/12/2026), lo que cobró y no había quedado anotado en la operación se vuelve a intentar:
+    // la plata ya está en la oficina. Se leen antes de marcar, porque el filtro mira lo que falta rendir.
+    const sinAnotar = b.si === false ? [] : filas(await ac(`/reparto_paradas?${filtro}&cobros=not.is.null&base=neq.retiro&select=id,base,operation_id,operation_code,cobros,anotado,reparto_viajes(repartidores(nombre,prueba))`)).filter((p) => !p.anotado?.ok && !p.reparto_viajes?.repartidores?.prueba);
     await ac(`/reparto_paradas?${filtro}&cobros=not.is.null`, { method: "PATCH", body: JSON.stringify({ rendido_at: b.si === false ? null : ahora }) });
+    const fallas = [];
+    for (const p of sinAnotar) {
+      const r = await anotarCobro({ base: p.base, opId: p.operation_id, cobros: p.cobros, quien: p.reparto_viajes?.repartidores?.nombre || "repartidor" });
+      if (!r) continue;
+      await ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ anotado: r }) });
+      if (!r.ok) fallas.push(`${p.operation_code}: ${r.motivo}`);
+      else if (p.base === "argencargo") waitUntil(cerrarEntregadas({ soloId: p.operation_id }).catch((e) => console.error("[reparto] cierre", e)));
+    }
+    if (fallas.length) return json({ ...(await panel()), aviso: `Rendido. Sin anotar en la operación → ${fallas.join(" · ")}` });
   } else if (b.accion === "borrar_viaje") {
     // Solo viajes de prueba o sin ninguna entrega hecha: lo demás es historia de plata.
     const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&select=id,repartidores(prueba),reparto_paradas(estado)`))[0];
