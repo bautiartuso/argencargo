@@ -531,7 +531,9 @@ function OperationsList({ops,onSelect,client,token,onReload,itemsByOp={},pmtsByO
     if(op.is_collected||op.status==="operacion_cerrada")return{txt:bt>0?usd(bt):"—",tone:"ok",l:"Abonado"};
     if(bt<=0)return{txt:"Pendiente",tone:"muted",l:"A abonar"};
     const pmtTot=Number(pmtsByOp[op.id]||0);const ant=Number(op.total_anticipos||0);const cliPaid=Number(cliPmtsByOp[op.id]||0);
-    const saldo=Math.max(0,bt-cliPaid+Math.max(0,pmtTot-ant));
+    // Igual que el detalle y la cuenta corriente (14/12/2026): el saldo a favor aplicado y el descuento restan,
+    // la deuda anterior suma. Antes la lista los ignoraba y una operación cubierta con saldo a favor decía "Falta abonar".
+    const saldo=Math.round(Math.max(0,bt+Number(op.debt_applied_usd||0)-Number(op.credit_applied_usd||0)-Number(op.discount_applied_usd||0)-cliPaid+Math.max(0,pmtTot-ant))*100)/100;
     if(saldo<0.01)return{txt:usd(bt),tone:"ok",l:"Abonado"};
     return{txt:usd(saldo),tone:"due",l:"Falta abonar"};};
   const accionDe=(op)=>{const isGI=op.service_type==="gestion_integral";const hasItems=(itemsByOp[op.id]||0)>0;

@@ -31,6 +31,9 @@ const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
 const BASE_URL = process.env.PUBLIC_BASE_URL || "https://www.argencargo.com.ar";
 
+// Desde cuándo corre el aviso de "entregada, cubierta con saldo a favor" (las entregas anteriores no se avisan solas).
+const SALDO_FAVOR_DESDE = "2026-12-14T20:00:00Z";
+
 export const maxDuration = 60;
 
 const H60 = 60 * 3600 * 1000;
@@ -242,6 +245,44 @@ export async function GET(req) {
     }
   } catch (e) { console.error("[bot-entregas] ri_cobro", e.message); out.ri_error = e.message; }
 
+  // ── Entrega directa cubierta con saldo a favor (14/12/2026, pedido de Bautista) ──
+  // La carga llegó al domicilio y el saldo a favor cubrió toda la operación: en vez del total a abonar se le
+  // avisa que llegó y que no tiene nada para pagar. Solo cuando la cubrió el saldo a favor sin ningún otro
+  // cobro, una vez por op (sent_notifications.wa_saldo_favor) y en el mismo horario que el cobro. Corre para
+  // las entregas desde que existe el aviso (SALDO_FAVOR_DESDE): las anteriores no se avisan solas.
+  try {
+    const desdeS = new Date(Math.max(now - 7 * 86400000, Date.parse(SALDO_FAVOR_DESDE))).toISOString();
+    const rs = await sb(`/operations?delivery_completed_at=gte.${encodeURIComponent(desdeS)}&credit_applied_usd=gt.0&ri_entrega_directa=not.is.false&status=in.(entregada,operacion_cerrada)&select=channel,id,operation_code,description,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,sent_notifications,ri_entrega_directa,clients(first_name,whatsapp,tax_condition)`);
+    const candS = (Array.isArray(rs.body) ? rs.body : []).filter((op) => {
+      const c = op.clients || {}, n = op.sent_notifications || {};
+      const riDir = op.channel === "aereo_blanco" && (op.ri_entrega_directa === true || c.tax_condition === "responsable_inscripto");
+      return riDir && !n.wa_saldo_favor && !n.wa_ri_cobro && !n.silenciada && waNumber(c.whatsapp);
+    });
+    if (candS.length) {
+      const pr = await sb(`/operation_client_payments?operation_id=in.(${candS.map((o) => o.id).join(",")})&select=operation_id`);
+      if (!pr.ok || !Array.isArray(pr.body)) throw new Error("no se pudieron leer los cobros");
+      const conCobro = new Set(pr.body.map((x) => x.operation_id));
+      let estadoS = null;
+      for (const op of candS) {
+        if (conCobro.has(op.id)) continue;
+        const saldo = Number(op.budget_total || 0) + Number(op.debt_applied_usd || 0) - Number(op.total_anticipos || 0) - Number(op.credit_applied_usd || 0) - Number(op.discount_applied_usd || 0);
+        if (saldo > 0.01) continue;
+        out.saldo_favor = [...(out.saldo_favor || []), `${op.operation_code}${diaHabil ? "" : " · espera día hábil 9-20 h"}`];
+        if (dry) continue;
+        // La plantilla se da de alta en Meta apenas hay una op esperando, aunque sea fuera de horario.
+        if (estadoS === null) estadoS = (await ensureWaTemplate("ri_entregada_saldo_favor")) || "";
+        if (!diaHabil) continue;
+        if (estadoS !== "APPROVED") { out.saldo_favor_plantilla = `ri_entregada_saldo_favor: ${estadoS || "sin respuesta"} en Meta — se reintenta en 5 min`; continue; }
+        const c = op.clients || {};
+        const carga = op.description ? `${op.description} (${op.operation_code})` : op.operation_code;
+        const w = await sendWaTemplate(c.whatsapp, "ri_entregada_saldo_favor", [c.first_name || "Hola", carga]);
+        if (!w?.ok) { console.error("[bot-entregas] saldo a favor falló", op.operation_code, w?.error); out.saldo_favor_error = `${op.operation_code}: ${w?.error || "envío falló"}`; continue; }
+        await sb(`/operations?id=eq.${op.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sent_notifications: { ...(op.sent_notifications || {}), wa_saldo_favor: new Date().toISOString() } }) });
+        await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: op.id, type: "whatsapp", direction: "out", content: "Argy (ri_entregada_saldo_favor): carga entregada, cubierta con saldo a favor; nada para abonar." }) }).catch(() => {});
+      }
+    }
+  } catch (e) { console.error("[bot-entregas] saldo a favor", e.message); out.saldo_favor_error = e.message; }
+
   // ── Recordatorio de pago (01/12/2026, pedido de Bautista: "quiero que se lo mande el bot, no yo") ──
   // Operación ya entregada que sigue con saldo: el bot recuerda solo cada 3 días, hasta 3 veces, con el
   // texto que arma lib/recordatorio-pago.js (sin monto si el total en pesos no subió). Cuenta desde el último contacto
@@ -434,6 +475,9 @@ export async function GET(req) {
     try {
       const q = await sb(`/wa_template_queue?sent_at=is.null&attempts=lt.10&order=id.asc&limit=10`);
       for (const row of (Array.isArray(q.body) ? q.body : [])) {
+        // Plantilla del sistema que Meta todavía no aprobó: se da de alta y se espera, sin gastar intentos.
+        const est = await ensureWaTemplate(row.template);
+        if (est && est !== "APPROVED") { out.plantillas_cola = [...(out.plantillas_cola || []), `${row.id} ${row.template} · ${est} en Meta`]; continue; }
         const r = await sendWaTemplate(row.to_phone, row.template, Array.isArray(row.params) ? row.params : []);
         const err = r?.ok ? null : String(r?.error?.message || r?.error || "sin respuesta").slice(0, 500);
         await sb(`/wa_template_queue?id=eq.${row.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(err ? { attempts: Number(row.attempts || 0) + 1, error: err } : { sent_at: new Date().toISOString(), error: null }) });
