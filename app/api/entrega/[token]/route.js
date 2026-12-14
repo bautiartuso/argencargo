@@ -135,6 +135,10 @@ async function kgDeOps(ids) {
   return kgDeBultos(Array.isArray(r.body) ? r.body : []);
 }
 
+// Un envío ya coordinado conserva el precio con el que se coordinó (decisión de Bautista, 11/12/2026):
+// si es la misma zona y la operación va sola, vale el costo guardado y no la regla de hoy.
+const costoGuardado = (op, match, extras) => (op?.delivery_choice === "propio" && Number(op.delivery_cost_usd || 0) > 0 && match && op.delivery_zone === match.name && !op.delivery_group_id && !(extras > 0) ? Number(op.delivery_cost_usd) : null);
+
 async function loadDeliveryPricing() {
   const [configRes, locRes] = await Promise.all([
     sbFetch(`/calc_config?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`),
@@ -177,7 +181,7 @@ export async function GET(req, { params }) {
       extraOk = (Array.isArray(r.body) ? r.body : []).map((x) => x.id);
     }
     const kg = await kgDeOps([op.id, ...extraOk]);
-    return Response.json({ zone: m ? m.name : null, price: m ? computeDeliveryCostUsd(m, cfg, kg) : null });
+    return Response.json({ zone: m ? m.name : null, price: m ? (costoGuardado(op, m, extraOk.length) ?? computeDeliveryCostUsd(m, cfg, kg)) : null });
   }
   // Registro de apertura del link (primera vez, última vez, cantidad) — lo ven Entregas y Argy.
   // En desarrollo no cuenta: si no, probar el link en local marca que el cliente lo abrió.
@@ -237,7 +241,7 @@ export async function GET(req, { params }) {
   const match = matchLocality(client.city, client.province, localities, client.postal_code);
   // El envío se cotiza con el peso de ESTA op. Si el cliente tilda hermanas para coordinarlas juntas,
   // el link vuelve a cotizar con ?cotizar=1&extra=… (21/10/2026: antes sumaba todas las hermanas de entrada).
-  const price = match ? computeDeliveryCostUsd(match, cfg, kgDeBultos(pkgs)) : null;
+  const price = match ? (costoGuardado(op, match, 0) ?? computeDeliveryCostUsd(match, cfg, kgDeBultos(pkgs))) : null;
 
   // Tarifa preferencial: la op la tiene cuando el flete que se le cobra no sale de la tarifa de
   // lista — sea por descuento manual, por tarifa custom del cliente, por volumen o por lo que sea.
@@ -600,7 +604,7 @@ export async function POST(req, { params }) {
   let deliveryCost = 0, deliveryZone = null;
   if (delivery_choice === "propio") {
     if (!match) return Response.json({ error: "No encontramos una zona de envío propio para tu localidad" }, { status: 400 });
-    deliveryCost = computeDeliveryCostUsd(match, cfg, await kgDeOps([op.id, ...extraOps.map((x) => x.id)]));
+    deliveryCost = costoGuardado(op, match, extraOps.length) ?? computeDeliveryCostUsd(match, cfg, await kgDeOps([op.id, ...extraOps.map((x) => x.id)]));
     deliveryZone = match.name;
   }
 

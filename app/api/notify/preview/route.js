@@ -121,7 +121,7 @@ export async function POST(req) {
       feedbackLink: `${BASE_URL}/feedback?op=${opCode}&s=${firmaLink(opCode)}`,
       retiroLink: `${BASE_URL}/retiro/ejemplo`,
       importTotal: "USD 1.250,00",
-      envioCost: "USD 13,00",
+      envioCost: "USD 9,00",
       totalAbonar: "USD 1.263,00",
       ajustesTxt: "Descuento por demora: -USD 20,00",
     };
