@@ -181,6 +181,8 @@ function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta
   const fin = useRef(null);
   const area = useRef(null);
   useEffect(() => { fin.current?.scrollIntoView?.({ block: "end" }); }, [msgs?.length]);
+  // La caja crece con el texto aunque no se haya tipeado (un borrador, una plantilla) y vuelve a su alto al vaciarse.
+  useEffect(() => { const a = area.current; if (a) { a.style.height = "auto"; a.style.height = `${Math.min(a.scrollHeight, 140)}px`; } }, [texto]);
   const ventana = c.last_in_at && Date.now() - new Date(c.last_in_at).getTime() < 24 * 3600e3;
   const puedeApi = envio?.enabled && ventana && envio.usados < envio.cap;
   const linkWa = `https://wa.me/${c.phone}${texto.trim() ? `?text=${encodeURIComponent(texto.trim())}` : ""}`;
@@ -216,7 +218,7 @@ function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta
     const r = await api("/api/crm/responder", { contact_id: c.id }).catch(() => null);
     setPensando(false);
     if (!r?.ok) { toast(r?.error || "No se pudo armar la respuesta", "error"); return; }
-    if (r.texto) { setTexto(r.texto); setTimeout(() => { const a = area.current; if (a) { a.style.height = "auto"; a.style.height = `${Math.min(a.scrollHeight, 140)}px`; a.focus(); } }, 0); }
+    if (r.texto) { setTexto(r.texto); setTimeout(() => area.current?.focus(), 0); }
     setNota(r.aviso || (r.texto ? "" : "No se pudo armar una respuesta"));
   };
   const sub = [fmtTel(c.phone), c.wa_name && c.name && c.wa_name !== c.name ? `~${c.wa_name}` : null, c.source === "ad" ? `Anuncio: ${c.campaign_name || c.ad_headline || "sin nombre"}` : null].filter(Boolean).join(" · ");
