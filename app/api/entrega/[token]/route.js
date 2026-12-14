@@ -127,7 +127,7 @@ async function loadOpData(token) {
 }
 
 
-// Peso bruto real de los bultos de varias ops (para el recargo por peso del envío a domicilio).
+// Peso facturable de los bultos de varias ops (de ahí sale el recargo por volumen del envío a domicilio).
 async function kgDeOps(ids) {
   const v = (ids || []).filter(Boolean);
   if (!v.length) return 0;

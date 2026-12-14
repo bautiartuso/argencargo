@@ -6,7 +6,7 @@
 // registrado quién aceptó o rechazó. Tampoco viajan costos internos: ni costo unitario del
 // proveedor, ni costos reales, ni honorarios. A cada producto se le manda solo su "peso" (parte
 // del FOB total) para prorratear el precio final.
-import { DELIVERY_CFG_KEYS, matchLocality, computeDeliveryCostUsd } from "../../../../lib/delivery";
+import { DELIVERY_CFG_KEYS, matchLocality, computeDeliveryCostUsd, kgEquivalente } from "../../../../lib/delivery";
 import { clienteDe } from "../../../../lib/gi-prospecto";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
@@ -72,8 +72,8 @@ const cargaDe = (prods, pkgs) => {
   return { kg, cbm };
 };
 
-// Envío a domicilio con las MISMAS tarifas que Argencargo (lib/delivery.js): CABA por peso, GBA por
-// km + peso. Si la ficha del cliente tiene localidad conocida, se ofrece esa; si no, CABA y "a coordinar".
+// Envío a domicilio con las MISMAS tarifas que Argencargo (lib/delivery.js): Capital fijo, el resto
+// por km, y recargo por volumen. Si la ficha del cliente tiene localidad conocida, se ofrece esa; si no, CABA y "a coordinar".
 const opcionesEntrega = async (cliente, kg) => {
   const [cfgR, locR] = await Promise.all([
     sbFetch(`/calc_config?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`),
@@ -177,7 +177,7 @@ export async function GET(req, { params }) {
     },
     productos,
     carga: { kg, cbm },
-    entrega: await opcionesEntrega(cl, kg),
+    entrega: await opcionesEntrega(cl, kgEquivalente(kg, cbm)),
     settings: { ...OFICINA, terms_and_conditions: (Array.isArray(settingsRes.body) && settingsRes.body[0]?.terms_and_conditions) || "" },
   });
 }
@@ -216,7 +216,8 @@ export async function POST(req, { params }) {
 
   let deliveryCost = 0;
   if (!["oficina", "coordinar", "interior_coordinar"].includes(zone)) {
-    const ent = await opcionesEntrega(quote.gi_quote_requests?.clients, cargaDe(quote.gi_quote_products || [], quote.gi_quote_packages).kg);
+    const cg = cargaDe(quote.gi_quote_products || [], quote.gi_quote_packages);
+    const ent = await opcionesEntrega(quote.gi_quote_requests?.clients, kgEquivalente(cg.kg, cg.cbm));
     if (zone === "CABA") deliveryCost = ent.caba;
     else if (ent.domicilio && zone === ent.domicilio.zona) deliveryCost = ent.domicilio.costo;
     else return Response.json({ error: "Zona de entrega inválida" }, { status: 400 });
