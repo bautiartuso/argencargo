@@ -89,6 +89,7 @@
       const clave = chat ? JSON.stringify([chat.tel, chat.lid, chat.nombre, chat.grupo]) : "";
       if (clave !== ultima) {
         ultima = clave; turno += 1; actual = { ac: "chat", id: turno, chat };
+        finAccion();
         pintarTira(null); pintarRapidas([]); pintarTag(null);
         btnDiag.hidden = !(chat && !chat.grupo && !chat.tel);
         enviar();
@@ -122,10 +123,30 @@
     hayTira = tira.childNodes.length > 0;
     ubicar();
   }
+  // Una acción que resuelve el CRM (¿Qué responder?): se le avisa al panel y él manda el texto para
+  // escribir. Mientras tanto el botón queda en "Pensando…". Una sola a la vez.
+  let listaRapidas = [], accion = null, relojAccion = null;
+  function finAccion() { clearTimeout(relojAccion); accion = null; }
+  function pedirAccion(a) {
+    if (accion || !puenteListo) return;
+    accion = { a, turno };
+    try { marco.contentWindow?.postMessage({ ac: "accion", id: turno, a }, EXT); } catch {}
+    relojAccion = setTimeout(() => { if (!accion) return; finAccion(); pintarRapidas(listaRapidas); avisar("No hubo respuesta. Probá de nuevo."); }, 75000);
+    pintarRapidas(listaRapidas);
+  }
   function pintarRapidas(lista) {
+    listaRapidas = Array.isArray(lista) ? lista : [];
     rapidas.replaceChildren();
-    for (const r of (Array.isArray(lista) ? lista : []).slice(0, 16)) {
+    for (const r of listaRapidas.slice(0, 16)) {
       if (!r?.l) continue;
+      if (/^[a-z_]{2,24}$/.test(String(r.a || ""))) {
+        const espera = accion && accion.a === r.a && accion.turno === turno;
+        const b = crear("button", { type: "button", className: `ac-accion${espera ? " ac-espera" : ""}`, textContent: espera ? "Pensando…" : String(r.l) });
+        b.disabled = !!accion;
+        b.addEventListener("click", () => pedirAccion(String(r.a)));
+        rapidas.append(b);
+        continue;
+      }
       // Con dirección en vez de texto es una acción (Generar cotización): abre el sistema en otra pestaña.
       const u = /^https:\/\/www\.argencargo\.com\.ar\//.test(String(r.u || "")) ? String(r.u) : "";
       if (u) { rapidas.append(crear("a", { className: "ac-accion", href: u, target: "_blank", rel: "noopener", textContent: String(r.l) })); continue; }
@@ -303,7 +324,7 @@
 
   // Escribe el texto en la caja de WhatsApp (no lo envía). Si no se puede, lo deja copiado.
   let relojAviso = null;
-  const avisar = (txt) => { const a = crear("span", { className: "ac-aviso", textContent: txt }); rapidas.prepend(a); clearTimeout(relojAviso); relojAviso = setTimeout(() => a.remove(), 3500); };
+  const avisar = (txt, ms = 3500) => { rapidas.querySelector(".ac-aviso")?.remove(); const a = crear("span", { className: "ac-aviso", textContent: txt }); rapidas.prepend(a); rapidas.scrollLeft = 0; clearTimeout(relojAviso); relojAviso = setTimeout(() => a.remove(), ms); };
   function escribir(texto) {
     const caja = document.querySelector('#main footer [contenteditable="true"]') || document.querySelector('#main [contenteditable="true"][role="textbox"]');
     const copiar = () => navigator.clipboard?.writeText(texto).then(() => avisar("Copiado. Pegalo en el mensaje."), () => avisar("No se pudo escribir el mensaje."));
@@ -335,6 +356,12 @@
     if (!d || typeof d !== "object") return;
     if (e.origin === EXT && d.ac === "puente") { puenteListo = true; enviar(); return; }
     if (d.ac === "ficha" && origenes.includes(e.origin) && d.id === turno) { pintarTira(d.tira || null); pintarRapidas(d.rapidas || []); pintarTag(d.tag || null); }
+    // El CRM contesta una acción: el texto va a la caja (nunca se envía) y, si hay, una nota para quien atiende.
+    if (d.ac === "escribir" && origenes.includes(e.origin) && d.id === turno) {
+      finAccion(); pintarRapidas(listaRapidas);
+      if (d.t) escribir(String(d.t).slice(0, 4000));
+      if (d.aviso) avisar(String(d.aviso).slice(0, 160), 9000);
+    }
   });
 
   // ── Diagnóstico: estructura de la pantalla, sin nombres, teléfonos ni mensajes ──

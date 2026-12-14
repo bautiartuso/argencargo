@@ -7,6 +7,9 @@
 // Cómo se hablan:
 //   extensión → página : postMessage { ac: "chat", id, chat: { tel, lid, nombre, grupo } }   (o #tel=…&nombre=… en la URL)
 //   página → extensión : postMessage { ac: "ficha", id, tira, rapidas, tag } a web.whatsapp.com
+//   ¿Qué responder? (14/12/2026): la rápida { l, a: "responder" } es una acción; al tocarla la extensión
+//   manda { ac: "accion", id, a }, la página pide el borrador a /api/crm/responder y contesta
+//   { ac: "escribir", id, t, aviso }: la extensión lo escribe en la caja (no lo envía).
 //   (una rápida con `u` en vez de `t` es una acción: abre esa dirección del sistema en otra pestaña)
 // La página nunca recibe ni guarda mensajes: solo el teléfono o el nombre del chat abierto.
 // Adentro de WhatsApp Web el navegador le da a esta página un almacenamiento aparte: la sesión se
@@ -15,7 +18,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { ToastStack, DialogHost, toast } from "../../../lib/ui";
 import { dq, arr, ac, sesionInicial, saveSession, clearSession, usarSesionPropia, ensureFresh, inp } from "../../gi/_base";
 import Ficha, { ESTADO_OP, TAG_FISCAL } from "../_ficha";
-import { W, fmtTel, usd } from "../_comun";
+import { W, fmtTel, usd, api } from "../_comun";
 import { fechaDM } from "../../../lib/crm-seguimiento";
 
 const WA_WEB = "https://web.whatsapp.com";
@@ -162,7 +165,7 @@ function Accesos({ token, lista, onCambio }) {
   </div>;
 }
 
-function Panel({ sesion, perfil, chat, turno, onSalir }) {
+function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
   const token = sesion.access_token;
   // `admin` acá decide si se muestra la plata (saldos, facturado): la ven el admin y el vendedor.
   const vendedor = perfil.role === "empleado" && !!perfil.is_vendedor;
@@ -181,7 +184,7 @@ function Panel({ sesion, perfil, chat, turno, onSalir }) {
   const avisar = useCallback((datos, nombre) => {
     ultimo.current = { datos, nombre };
     const n = primerNombre(nombre);
-    enviarAExt({ ...datos, rapidas: [...(respProd.current ? [{ l: "Respuesta del producto", t: respProd.current }] : []), ...fijasRef.current.map((t) => ({ l: t.label || "Acceso", t: interpFija(t.body, n) })), ...(datos.acciones || []), ...(datos.rapidas || [])] });
+    enviarAExt({ ...datos, rapidas: [...(datos.primero || []), ...(respProd.current ? [{ l: "Respuesta del producto", t: respProd.current }] : []), ...fijasRef.current.map((t) => ({ l: t.label || "Acceso", t: interpFija(t.body, n) })), ...(datos.acciones || []), ...(datos.rapidas || [])] });
   }, [enviarAExt]);
   const alProducto = (txt) => { respProd.current = txt || null; if (ultimo.current) avisarRef.current(ultimo.current.datos, ultimo.current.nombre); };
   const avisarRef = useRef(avisar); avisarRef.current = avisar;
@@ -244,7 +247,21 @@ function Panel({ sesion, perfil, chat, turno, onSalir }) {
   const crearSuelta = async () => { setCreando(true); const f = await crearFicha({ tel: chat.tel, waNombre: chat.nombre }); setCreando(false); if (f) setEst({ v: "ficha", c: f }); };
   const noEs = () => { recordar(claveChat(chat), null); setEst({ v: "elegir" }); avisar({ tira: null, rapidas: [] }, chat.nombre); };
   const alCambiar = (p) => setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...p } } : e));
-  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; avisar({ tira: armarTira({ c: est.c, d, admin }), rapidas: armarRapidas({ c: est.c, d, admin }), acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
+  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; avisar({ tira: armarTira({ c: est.c, d, admin }), rapidas: armarRapidas({ c: est.c, d, admin }), primero: [{ l: "¿Qué responder?", a: "responder" }], acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
+
+  // ¿Qué responder?: la extensión avisa que tocaron el botón; se arma el borrador y vuelve para que lo
+  // escriba en la caja. Siempre se contesta (aunque sea con un aviso) para que el botón no quede esperando.
+  const estRef = useRef(est); estRef.current = est;
+  useEffect(() => {
+    if (!accion || accion.a !== "responder" || accion.id !== turno) return;
+    const volver = (datos) => { if (window.top !== window) { try { window.top.postMessage({ ac: "escribir", id: accion.id, ...datos }, WA_WEB); } catch {} } };
+    const e = estRef.current;
+    if (e.v !== "ficha") { volver({ aviso: "Este chat todavía no tiene ficha en el CRM." }); return; }
+    (async () => {
+      const r = await api("/api/crm/responder", { contact_id: e.c.id }).catch(() => null);
+      volver(r?.ok ? { t: r.texto || "", aviso: r.aviso || (r.texto ? "" : "No se pudo armar una respuesta.") } : { aviso: r?.error || "No se pudo armar la respuesta." });
+    })();
+  }, [accion?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   let cuerpo;
   if (est.v === "cargando") cuerpo = <Linea c={W.mute}>Cargando…</Linea>;
@@ -283,6 +300,7 @@ export default function PanelPage() {
   const [cargando, setCargando] = useState(true);
   const [chat, setChat] = useState(null); // null = todavía no se sabe · { nada: true } = sin chat abierto
   const [turno, setTurno] = useState(0);
+  const [accion, setAccion] = useState(null); // { id, a, n }: un botón de acción tocado en WhatsApp Web
   const validar = async (s) => {
     const p = await dq("profiles", { token: s.access_token, filters: `?id=eq.${s.user.id}&select=id,role,email,is_vendedor` });
     const prof = arr(p)[0];
@@ -310,6 +328,7 @@ export default function PanelPage() {
     if (u.get("tel") || u.get("nombre")) setChat({ tel: digitos(u.get("tel")) || null, nombre: u.get("nombre") || null, lid: null });
     else if (window.parent === window) setChat({ nada: true });
     const oir = (e) => {
+      if (e.data?.ac === "accion" && String(e.origin).startsWith("chrome-extension://")) { setAccion((x) => ({ id: Number(e.data.id) || 0, a: String(e.data.a || ""), n: (x?.n || 0) + 1 })); return; }
       if (!e.data || e.data.ac !== "chat" || !String(e.origin).startsWith("chrome-extension://")) return;
       const ch = e.data.chat;
       setTurno(Number(e.data.id) || 0);
@@ -326,7 +345,7 @@ export default function PanelPage() {
   else if (!chat || chat.nada) cuerpo = <div style={{ padding: 16 }}><Linea c={W.mute}>{chat ? "Abrí un chat." : "Cargando…"}</Linea></div>;
   else if (chat.grupo) cuerpo = <div style={{ padding: 16 }}><Linea c={W.mute}>Es un grupo.</Linea></div>;
   else if (!chat.tel && !chat.nombre) cuerpo = <div style={{ padding: 16 }}><Linea c={W.mute}>No se pudo leer este chat.</Linea></div>;
-  else cuerpo = <Panel key={`${chat.tel || ""}|${chat.lid || ""}|${chat.nombre || ""}`} sesion={sesion} perfil={perfil} chat={chat} turno={turno} onSalir={() => { clearSession(); setSesion(null); setPerfil(null); }} />;
+  else cuerpo = <Panel key={`${chat.tel || ""}|${chat.lid || ""}|${chat.nombre || ""}`} sesion={sesion} perfil={perfil} chat={chat} turno={turno} accion={accion} onSalir={() => { clearSession(); setSesion(null); setPerfil(null); }} />;
 
   return <div style={{ minHeight: "100vh", background: W.bg, color: W.txt, fontFamily: FUENTE }}>
     <style>{`html,body{background:${W.bg} !important;margin:0}*{-webkit-tap-highlight-color:transparent}::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,0.12);border-radius:3px}`}</style>

@@ -176,6 +176,8 @@ function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta
   const [enviando, setEnviando] = useState(false);
   const [aviso, setAviso] = useState(null);
   const [plantillas, setPlantillas] = useState(false);
+  const [pensando, setPensando] = useState(false);
+  const [nota, setNota] = useState("");
   const fin = useRef(null);
   const area = useRef(null);
   useEffect(() => { fin.current?.scrollIntoView?.({ block: "end" }); }, [msgs?.length]);
@@ -207,6 +209,16 @@ function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta
     setAviso({ t: r.error || "No se pudo mandar", link: linkWa });
   };
   const copiar = async () => { try { await navigator.clipboard.writeText(texto); toast("Copiado"); } catch {} };
+  // ¿Qué responder? (14/12/2026): arma un borrador con lo último del chat y lo deja en la caja. No envía nada.
+  const sugerir = async () => {
+    if (pensando) return;
+    setPensando(true); setNota("");
+    const r = await api("/api/crm/responder", { contact_id: c.id }).catch(() => null);
+    setPensando(false);
+    if (!r?.ok) { toast(r?.error || "No se pudo armar la respuesta", "error"); return; }
+    if (r.texto) { setTexto(r.texto); setTimeout(() => { const a = area.current; if (a) { a.style.height = "auto"; a.style.height = `${Math.min(a.scrollHeight, 140)}px`; a.focus(); } }, 0); }
+    setNota(r.aviso || (r.texto ? "" : "No se pudo armar una respuesta"));
+  };
   const sub = [fmtTel(c.phone), c.wa_name && c.name && c.wa_name !== c.name ? `~${c.wa_name}` : null, c.source === "ad" ? `Anuncio: ${c.campaign_name || c.ad_headline || "sin nombre"}` : null].filter(Boolean).join(" · ");
 
   return <div style={{ display: "flex", flexDirection: "column", height: alto, minWidth: 0, background: W.fondo }}>
@@ -230,6 +242,10 @@ function Conversacion({ ctx, c, msgs, envio, setEnvio, alto, movil, fichaAbierta
     </div>
     <div style={{ background: W.bg, padding: "8px 12px 10px", flexShrink: 0 }}>
       {aviso && <div style={{ display: "flex", gap: 10, alignItems: "center", fontSize: 12.5, color: "#f5c26b", padding: "2px 6px 8px" }}><span style={{ flex: 1 }}>{aviso.t}.</span><a href={aviso.link} target="_blank" rel="noreferrer" style={{ color: W.acento, fontWeight: 700, textDecoration: "none" }}>Mandar desde WhatsApp ↗</a></div>}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "0 6px 8px" }}>
+        <button type="button" onClick={sugerir} disabled={pensando} style={{ flexShrink: 0, height: 30, padding: "0 14px", borderRadius: 999, border: `1px solid ${W.acento}`, background: pensando ? "transparent" : W.acento, color: pensando ? W.sub : W.sobreAcento, fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: pensando ? "default" : "pointer" }}>{pensando ? "Pensando…" : "¿Qué responder?"}</button>
+        {nota && <span style={{ minWidth: 0, fontSize: 12.5, color: "#f5c26b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={nota}>{nota}</span>}
+      </div>
       {plantillas && <Plantillas ctx={ctx} c={c} onElegir={(t) => { setTexto(t); setPlantillas(false); setTimeout(() => area.current?.focus(), 0); }} onCerrar={() => setPlantillas(false)} />}
       <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
         <button onClick={() => setPlantillas((v) => !v)} title="Plantillas" style={{ ...botonRedondo, width: 42, height: 42, color: plantillas ? W.acento : W.sub }}><Ico s={22} d={["M12 5v14", "M5 12h14"]} /></button>

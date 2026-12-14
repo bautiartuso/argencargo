@@ -1,6 +1,6 @@
 // Página puente de la extensión. WhatsApp Web no deja incrustar sitios de afuera, pero sí una página
 // de la propia extensión: esta carga el panel del CRM y le pasa cuál es el chat abierto.
-// No guarda nada: solo reenvía { ac: "chat" } hacia el CRM.
+// No guarda nada: solo reenvía { ac: "chat" } y las acciones ({ ac: "accion" }, ¿Qué responder?) hacia el CRM.
 const BASE_FIJA = "https://www.argencargo.com.ar";
 const WA = "https://web.whatsapp.com";
 const marco = document.getElementById("crm");
@@ -13,6 +13,7 @@ window.addEventListener("message", (e) => {
   const d = e.data;
   if (!d || typeof d !== "object") return;
   if (e.origin === WA && d.ac === "chat") { ultimo = { ac: "chat", id: d.id, chat: d.chat || null }; mandar(); }
+  else if (e.origin === WA && d.ac === "accion") { if (marco.contentWindow) marco.contentWindow.postMessage({ ac: "accion", id: d.id, a: String(d.a || "").slice(0, 24) }, base); }
   else if (e.origin === base && d.ac === "listo") mandar();
 });
 
