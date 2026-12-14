@@ -70,7 +70,7 @@ async function familiaFijar(fam, ncm, desc) {
 }
 
 async function searchDB(ncmCode) {
-  let r = await fetch(`${SB_URL}/rest/v1/ncm_database?ncm_code=eq.${ncmCode}&select=ncm_code,description,die,te,iva,iva_nota&limit=5`, { headers: { apikey: SB_KEY } });
+  let r = await fetch(`${SB_URL}/rest/v1/ncm_database?ncm_code=eq.${ncmCode}&select=ncm_code,description,die,te,iva,iva_nota&order=die.desc.nullslast&limit=5`, { headers: { apikey: SB_KEY } });
   let d = await r.json();
   if (Array.isArray(d) && d.length > 0) return d;
   const prefix6 = ncmCode.substring(0, 7);
