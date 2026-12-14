@@ -628,13 +628,14 @@ function MovementModal({ type, token, editing, onClose, onSaved }) {
   const showComprobante = isIngreso;
 
   const uploadFile = useCallback(async (file) => {
-    if (!file || !file.type?.startsWith("image/")) { toast.error("Solo imágenes"); return; }
+    const esPdf = file?.type === "application/pdf";
+    if (!file || (!esPdf && !file.type?.startsWith("image/"))) { toast.error("Tiene que ser una foto o un PDF"); return; }
     if (file.size > 8 * 1024 * 1024) { toast.error("Máx 8 MB"); return; }
     setUploading(true);
     try {
-      const ext = (file.name?.split(".").pop() || file.type.split("/")[1] || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const ext = esPdf ? "pdf" : (file.name?.split(".").pop() || file.type.split("/")[1] || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
       const filename = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
-      file = await comprimirImagen(file, { maxLado: 2000 });
+      if (!esPdf) file = await comprimirImagen(file, { maxLado: 2000 });
       const r = await fetch(`${SB_URL}/storage/v1/object/solfin-comprobantes/${filename}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, apikey: SB_KEY, "Content-Type": file.type, "x-upsert": "false" },
@@ -655,7 +656,7 @@ function MovementModal({ type, token, editing, onClose, onSaved }) {
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const it of items) {
-        if (it.type?.startsWith("image/")) {
+        if (it.type?.startsWith("image/") || it.type === "application/pdf") {
           const file = it.getAsFile();
           if (file) { uploadFile(file); e.preventDefault(); break; }
         }
@@ -727,18 +728,20 @@ function MovementModal({ type, token, editing, onClose, onSaved }) {
         <Field label="Comprobante (opcional) — pegá con ⌘V / Ctrl+V o subí un archivo">
           {imageUrl ? (
             <div style={{ position: "relative", borderRadius: 10, overflow: "hidden", border: `1px solid ${T.border}`, background: T.bgSurfaceHi }}>
-              <a href={imageUrl} target="_blank" rel="noreferrer" style={{ display: "block" }}>
-                <img src={imageUrl} alt="Comprobante" style={{ display: "block", maxWidth: "100%", maxHeight: 280, margin: "0 auto" }} />
+              <a href={imageUrl} target="_blank" rel="noreferrer" style={{ display: "block", textDecoration: "none" }}>
+                {/\.pdf($|\?)/i.test(imageUrl)
+                  ? <span style={{ display: "flex", alignItems: "center", gap: 10, padding: "18px 16px", color: T.text, fontSize: 13, fontWeight: 700 }}><span style={{ padding: "3px 7px", borderRadius: 5, background: "#ef4444", color: "#fff", fontSize: 10.5, fontWeight: 800 }}>PDF</span>Ver comprobante</span>
+                  : <img src={imageUrl} alt="Comprobante" style={{ display: "block", maxWidth: "100%", maxHeight: 280, margin: "0 auto" }} />}
               </a>
               <button onClick={() => setImageUrl("")} type="button" style={{ position: "absolute", top: 6, right: 6, padding: "4px 8px", fontSize: 11, fontWeight: 700, borderRadius: 6, border: `1px solid ${T.red}55`, background: "rgba(0,0,0,0.55)", color: T.red, cursor: "pointer" }}>× Quitar</button>
             </div>
           ) : (
-            <label style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, padding: "22px 14px", border: `1px dashed ${T.border}`, borderRadius: 10, background: T.bgSurfaceHi, cursor: uploading ? "wait" : "pointer", textAlign: "center" }}>
+            <label onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); uploadFile(e.dataTransfer.files?.[0]); }} style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 6, padding: "22px 14px", border: `1px dashed ${T.border}`, borderRadius: 10, background: T.bgSurfaceHi, cursor: uploading ? "wait" : "pointer", textAlign: "center" }}>
               <span style={{ fontSize: 22 }}>{uploading ? "⏳" : "📎"}</span>
               <span style={{ fontSize: 12, color: T.textMuted }}>
-                {uploading ? "Subiendo…" : <>Clic para elegir archivo · o pegá una imagen del portapapeles</>}
+                {uploading ? "Subiendo…" : <>Arrastrá el comprobante, pegalo con ⌘V o hacé clic · foto o PDF</>}
               </span>
-              <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ""; }} disabled={uploading} style={{ display: "none" }} />
+              <input type="file" accept="image/*,application/pdf" onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadFile(f); e.target.value = ""; }} disabled={uploading} style={{ display: "none" }} />
             </label>
           )}
         </Field>

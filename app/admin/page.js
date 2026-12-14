@@ -1249,29 +1249,27 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
   const [newCobro,setNewCobro]=useState({monto:"",metodo:"transferencia",moneda:"USD",comision:"2,5",tc:"",fecha:hoyAR(),receipt_url:"",receipt_name:"",receipt_kb:0,destino:"financiera"});
   const [savingCobro,setSavingCobro]=useState(false);
   const [uploadingReceipt,setUploadingReceipt]=useState(false);
+  const [sobreRecibo,setSobreRecibo]=useState(false);
   // Badge de destino ARS + miniatura del comprobante, para las tablas de cobros de la op.
   const pmtExtras=(p)=>{
     if(!p.ars_destination&&!p.receipt_url)return null;
     const aFin=p.ars_destination==="financiera";
     return <span style={{display:"inline-flex",alignItems:"center",gap:6,marginLeft:p.notes?6:0,verticalAlign:"middle"}}>
       {p.ars_destination&&<span title={aFin?"Entró a la cuenta corriente de SOLFIN":"Entró a cuenta propia — no toca la CC de la financiera"} style={{fontSize:9.5,fontWeight:700,padding:"2px 6px",borderRadius:4,whiteSpace:"nowrap",background:aFin?"rgba(96,165,250,0.14)":"rgba(255,255,255,0.07)",color:aFin?"#60a5fa":"rgba(255,255,255,0.5)"}}>{aFin?"→ SOLFIN":"→ propia"}{aFin&&Number(p.commission_pct||0)>0?` · ${Number(p.commission_pct)}%`:""}</span>}
-      {p.receipt_url&&<a href={p.receipt_url} target="_blank" rel="noreferrer" title="Ver comprobante" style={{flexShrink:0,width:22,height:22,borderRadius:4,overflow:"hidden",border:"1px solid rgba(255,255,255,0.15)",display:"inline-block"}}>
+      {p.receipt_url&&(esPdfUrl(p.receipt_url)
+        ?<a href={p.receipt_url} target="_blank" rel="noreferrer" title="Ver comprobante" style={{flexShrink:0,padding:"3px 6px",borderRadius:4,border:"1px solid rgba(255,255,255,0.15)",fontSize:9.5,fontWeight:800,color:"rgba(255,255,255,0.75)",textDecoration:"none"}}>PDF</a>
+        :<a href={p.receipt_url} target="_blank" rel="noreferrer" title="Ver comprobante" style={{flexShrink:0,width:22,height:22,borderRadius:4,overflow:"hidden",border:"1px solid rgba(255,255,255,0.15)",display:"inline-block"}}>
         <img src={p.receipt_url} alt="" style={{width:"100%",height:"100%",objectFit:"cover",display:"block"}}/>
-      </a>}
+      </a>)}
     </span>;
   };
+  // Foto o PDF (14/12/2026: antes solo imagen y sin arrastrar). Misma subida que la de Gestión de pagos.
   const uploadCobroReceipt=async(file)=>{
-    if(!file)return;
-    if(!file.type?.startsWith("image/")){alertDialog("El comprobante tiene que ser una imagen");return;}
-    if(file.size>8*1024*1024){alertDialog("El comprobante no puede pesar mas de 8 MB");return;}
+    if(!file||uploadingReceipt)return;
     setUploadingReceipt(true);
     try{
-      const ext=(file.name?.split(".").pop()||file.type.split("/")[1]||"png").toLowerCase().replace(/[^a-z0-9]/g,"");
-      const filename=`${op.operation_code}_${Date.now()}_${Math.random().toString(36).slice(2,8)}.${ext}`;
-      file=await comprimirImagen(file,{maxLado:2000});
-      const r=await fetch(`${SB_URL}/storage/v1/object/solfin-comprobantes/${filename}`,{method:"POST",headers:{Authorization:`Bearer ${token}`,apikey:SB_KEY,"Content-Type":file.type,"x-upsert":"false"},body:file});
-      if(!r.ok)throw new Error((await r.text().catch(()=>""))||"Error subiendo el comprobante");
-      setNewCobro(p=>({...p,receipt_url:`${SB_URL}/storage/v1/object/public/solfin-comprobantes/${filename}`,receipt_name:file.name||"comprobante",receipt_kb:Math.max(1,Math.round(file.size/1024))}));
+      const url=await agpSubir(file,token,op.operation_code);
+      setNewCobro(p=>({...p,receipt_url:url,receipt_name:file.name||"comprobante",receipt_kb:0}));
     }catch(e){alertDialog("Error: "+e.message);}
     setUploadingReceipt(false);
   };
@@ -1282,7 +1280,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     const onPaste=(e)=>{
       const items=e.clipboardData?.items||[];
       for(const it of items){
-        if(it.type?.startsWith("image/")){
+        if(it.type?.startsWith("image/")||it.type==="application/pdf"){
           const f=it.getAsFile();
           if(f){uploadCobroReceipt(f);e.preventDefault();break;}
         }
@@ -4303,21 +4301,24 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
 
         {/* Comprobante: solo transferencia. En efectivo y USDT no hay nada que adjuntar. */}
         {newCobro.metodo==="transferencia"&&<>
-        <p style={{fontSize:10.5,fontWeight:700,color:"rgba(255,255,255,0.45)",margin:"0 0 8px",textTransform:"uppercase",letterSpacing:"0.06em"}}>Comprobante — pegá con ⌘V / Ctrl+V o subí un archivo</p>
+        <p style={{fontSize:10.5,fontWeight:700,color:"rgba(255,255,255,0.45)",margin:"0 0 8px",textTransform:"uppercase",letterSpacing:"0.06em"}}>Comprobante</p>
         {newCobro.receipt_url
           ?<div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:9,padding:"16px 14px",borderRadius:10,background:"rgba(34,197,94,0.04)",border:"1px solid rgba(34,197,94,0.35)",marginBottom:14}}>
-            <a href={newCobro.receipt_url} target="_blank" rel="noreferrer" title="Abrir en tamaño completo">
+            {esPdfUrl(newCobro.receipt_url)
+              ?<a href={newCobro.receipt_url} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:10,padding:"10px 16px",borderRadius:9,border:"1px solid rgba(255,255,255,0.18)",background:"rgba(0,0,0,0.25)",color:"#fff",fontSize:13,fontWeight:700,textDecoration:"none"}}><span style={{padding:"3px 7px",borderRadius:5,background:"#ef4444",fontSize:10.5,fontWeight:800,letterSpacing:"0.04em"}}>PDF</span>Ver comprobante</a>
+              :<a href={newCobro.receipt_url} target="_blank" rel="noreferrer" title="Abrir en tamaño completo">
               <img src={newCobro.receipt_url} alt="comprobante" style={{display:"block",maxHeight:300,maxWidth:"100%",borderRadius:8,border:"1px solid rgba(255,255,255,0.15)",objectFit:"contain"}}/>
-            </a>
+            </a>}
             <span style={{fontSize:12.5,color:"rgba(255,255,255,0.6)"}}>
               {newCobro.receipt_name||"comprobante"}{newCobro.receipt_kb?` · ${newCobro.receipt_kb} KB`:""}
               <span onClick={()=>setNewCobro(p=>({...p,receipt_url:"",receipt_name:"",receipt_kb:0}))} title="Quitar comprobante" style={{marginLeft:10,color:"#ff6b6b",cursor:"pointer",fontWeight:600}}>× Quitar</span>
             </span>
           </div>
-          :<label style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:6,padding:"26px 14px",border:"1px dashed rgba(255,255,255,0.16)",borderRadius:10,background:"rgba(255,255,255,0.02)",cursor:uploadingReceipt?"wait":"pointer",marginBottom:14}}>
+          :<label onDragOver={e=>{e.preventDefault();setSobreRecibo(true);}} onDragLeave={()=>setSobreRecibo(false)} onDrop={e=>{e.preventDefault();setSobreRecibo(false);uploadCobroReceipt(e.dataTransfer.files?.[0]);}}
+            style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:6,padding:"26px 14px",border:`1.5px ${sobreRecibo?"solid":"dashed"} ${sobreRecibo?GOLD:"rgba(255,255,255,0.16)"}`,borderRadius:10,background:sobreRecibo?"rgba(184,149,106,0.1)":"rgba(255,255,255,0.02)",cursor:uploadingReceipt?"wait":"pointer",marginBottom:14,transition:"border-color 120ms, background 120ms"}}>
             <span style={{fontSize:20}}>{uploadingReceipt?"⏳":"📎"}</span>
-            <span style={{fontSize:12,color:"rgba(255,255,255,0.45)"}}>{uploadingReceipt?"Subiendo…":"Clic para elegir archivo · o pegá una imagen con ⌘V / Ctrl+V"}</span>
-            <input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0];if(f)uploadCobroReceipt(f);e.target.value="";}} disabled={uploadingReceipt} style={{display:"none"}}/>
+            <span style={{fontSize:12,color:sobreRecibo?GOLD_LIGHT:"rgba(255,255,255,0.45)",fontWeight:sobreRecibo?700:400}}>{uploadingReceipt?"Subiendo…":sobreRecibo?"Soltalo acá":"Arrastrá el comprobante, pegalo con ⌘V o hacé clic · foto o PDF"}</span>
+            <input type="file" accept="image/*,application/pdf" onChange={e=>{const f=e.target.files?.[0];if(f)uploadCobroReceipt(f);e.target.value="";}} disabled={uploadingReceipt} style={{display:"none"}}/>
           </label>}
 
         </>}
@@ -7247,18 +7248,13 @@ function RegistrarPagoCC({token,cl,onDone}){
   const usd=enPesos?(t>0?Math.round(m/t*100)/100:0):Math.round(m*100)/100;
   const comArs=metodo==="transferencia"&&solfin?Math.round(m*c)/100:0;
   const subir=async(file)=>{
-    if(!file?.type?.startsWith("image/")){toast("El comprobante tiene que ser una imagen","error");return;}
+    if(!file||subiendo)return;
     setSubiendo(true);
-    try{
-      const f=await comprimirImagen(file,{maxLado:2000});
-      const name=`CC_${cl.client_code||"cli"}_${Date.now()}_${Math.random().toString(36).slice(2,7)}.jpg`;
-      const r=await fetch(`${SB_URL}/storage/v1/object/solfin-comprobantes/${name}`,{method:"POST",headers:{Authorization:`Bearer ${token}`,apikey:SB_KEY,"Content-Type":f.type||"image/jpeg","x-upsert":"false"},body:f});
-      if(!r.ok)throw new Error("no se pudo subir");
-      setRecibo(`${SB_URL}/storage/v1/object/public/solfin-comprobantes/${name}`);
-    }catch(e){toast("Error subiendo el comprobante: "+e.message,"error");}
+    try{setRecibo(await agpSubir(file,token,`CC_${cl.client_code||"cli"}`));}
+    catch(e){toast("Error subiendo el comprobante: "+e.message,"error");}
     setSubiendo(false);
   };
-  useEffect(()=>{const pegar=(e)=>{const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/"));if(it){const f=it.getAsFile();if(f){e.preventDefault();subir(f);}}};document.addEventListener("paste",pegar);return()=>document.removeEventListener("paste",pegar);},[]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{const pegar=(e)=>{const it=[...(e.clipboardData?.items||[])].find(i=>i.type.startsWith("image/")||i.type==="application/pdf");if(it){const f=it.getAsFile();if(f){e.preventDefault();subir(f);}}};document.addEventListener("paste",pegar);return()=>document.removeEventListener("paste",pegar);},[]); // eslint-disable-line react-hooks/exhaustive-deps
   const guardar=async()=>{
     if(!(m>0)){toast("Cargá el monto","error");return;}
     if(enPesos&&!(t>0)){toast("Cargá el tipo de cambio","error");return;}
@@ -7296,10 +7292,10 @@ function RegistrarPagoCC({token,cl,onDone}){
     </div>}
     <div style={{display:"flex",gap:12,marginTop:12,flexWrap:"wrap",alignItems:"center"}}>
       <input value={nota} onChange={e=>setNota(e.target.value)} placeholder="Nota (opcional)" style={{...campo,flex:"1 1 240px",width:"auto",fontVariantNumeric:"normal"}}/>
-      {recibo?<span style={{display:"inline-flex",alignItems:"center",gap:8}}><a href={recibo} target="_blank" rel="noreferrer"><img src={recibo} alt="" loading="lazy" decoding="async" style={{width:40,height:40,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)"}}/></a><button type="button" onClick={()=>setRecibo(null)} style={{background:"transparent",border:"none",color:"#f87171",cursor:"pointer",fontSize:13}}>✕</button></span>
-      :<label style={{display:"inline-flex",alignItems:"center",gap:8,height:40,padding:"0 14px",borderRadius:10,border:"1px dashed rgba(232,201,155,0.45)",background:"rgba(184,149,106,0.06)",color:GOLD_LIGHT,fontSize:12.5,fontWeight:700,cursor:subiendo?"wait":"pointer"}}>
-        <input type="file" accept="image/*" onChange={e=>{const f=e.target.files?.[0];if(f)subir(f);e.target.value="";}} style={{display:"none"}}/>
-        {subiendo?"Subiendo…":"📎 Comprobante (o pegalo con ⌘V)"}
+      {recibo?<span style={{display:"inline-flex",alignItems:"center",gap:8}}><a href={recibo} target="_blank" rel="noreferrer" style={{textDecoration:"none"}}>{esPdfUrl(recibo)?<span style={{display:"inline-flex",alignItems:"center",justifyContent:"center",width:40,height:40,borderRadius:8,border:"1px solid rgba(255,255,255,0.2)",background:"rgba(0,0,0,0.3)",color:"#fff",fontSize:11,fontWeight:800}}>PDF</span>:<img src={recibo} alt="" loading="lazy" decoding="async" style={{width:40,height:40,objectFit:"cover",borderRadius:8,border:"1px solid rgba(255,255,255,0.2)"}}/>}</a><button type="button" onClick={()=>setRecibo(null)} style={{background:"transparent",border:"none",color:"#f87171",cursor:"pointer",fontSize:13}}>✕</button></span>
+      :<label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();subir(e.dataTransfer.files?.[0]);}} style={{display:"inline-flex",alignItems:"center",gap:8,height:40,padding:"0 14px",borderRadius:10,border:"1px dashed rgba(232,201,155,0.45)",background:"rgba(184,149,106,0.06)",color:GOLD_LIGHT,fontSize:12.5,fontWeight:700,cursor:subiendo?"wait":"pointer"}}>
+        <input type="file" accept="image/*,application/pdf" onChange={e=>{const f=e.target.files?.[0];if(f)subir(f);e.target.value="";}} style={{display:"none"}}/>
+        {subiendo?"Subiendo…":"📎 Comprobante · arrastralo o pegalo con ⌘V"}
       </label>}
     </div>
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginTop:14,padding:"12px 14px",borderRadius:12,background:"rgba(34,197,94,0.07)",border:"1px solid rgba(34,197,94,0.3)"}}>
@@ -15754,6 +15750,7 @@ async function agpTcRef(token){
   try{const r=await dq("cc_solfin_movements",{token,filters:"?provisional_rate=not.is.null&select=provisional_rate&order=date.desc,created_at.desc&limit=1"});const v=Number(Array.isArray(r)&&r[0]?.provisional_rate);if(v>0)return v;}catch{}
   return 0;
 }
+const esPdfUrl=(u)=>/\.pdf($|\?)/i.test(String(u||""));
 async function agpSubir(file,token,prefijo){
   const esPdf=file.type==="application/pdf";
   if(!esPdf&&!file.type?.startsWith("image/"))throw new Error("El comprobante tiene que ser una foto o un PDF");
