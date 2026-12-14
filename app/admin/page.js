@@ -34,6 +34,7 @@ import RepartoPanel from "./components/RepartoPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
+import { DOLARIZACION_EMBED, difCambioCobro, dolarizacionDe, faltaDolarizar } from "../../lib/cobro-dolarizado";
 import { CARRIER_LOGOS } from "../../lib/carrier-logos";
 const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
 const carrierKey=(c)=>{const x=String(c||"").toLowerCase().replace(/[^a-z]/g,"");return x.includes("fedex")?"fedex":x.includes("dhl")?"dhl":x.includes("ups")?"ups":null;};
@@ -513,7 +514,7 @@ function OperationsList({token,onSelect,onNew,onOpenEntrega}){
   const [etapa,setEtapa]=useState(()=>{try{return localStorage.getItem("ac_ops_etapa")||"proceso";}catch{return "proceso";}});
   useEffect(()=>{try{localStorage.setItem("ac_ops_etapa",etapa);}catch{}},[etapa]);
   const [subEtapa,setSubEtapa]=useState("");
-  const [ops,setOps]=useState([]);const [pmtsByOp,setPmtsByOp]=useState({});const [cliPmtsByOp,setCliPmtsByOp]=useState({});const [cliComByOp,setCliComByOp]=useState({});const [ncmMissingByOp,setNcmMissingByOp]=useState({});const [opsWithFlight,setOpsWithFlight]=useState(()=>new Set());const [vueloDeOp,setVueloDeOp]=useState({});const [lo,setLo]=useState(true);
+  const [ops,setOps]=useState([]);const [pmtsByOp,setPmtsByOp]=useState({});const [cliPmtsByOp,setCliPmtsByOp]=useState({});const [cliComByOp,setCliComByOp]=useState({});const [cliDifByOp,setCliDifByOp]=useState({});const [ncmMissingByOp,setNcmMissingByOp]=useState({});const [opsWithFlight,setOpsWithFlight]=useState(()=>new Set());const [vueloDeOp,setVueloDeOp]=useState({});const [lo,setLo]=useState(true);
   const [search,setSearch]=useState(()=>loadOpsFilters().search||"");
   const [fStatuses,setFStatuses]=useState([]);
   const [fChannels,setFChannels]=useState(()=>{const v=loadOpsFilters().fChannels;return Array.isArray(v)?v:[];});
@@ -569,7 +570,7 @@ function OperationsList({token,onSelect,onNew,onOpenEntrega}){
   };
   // Peso por estado: mayor valor = más cerca de entrega (aparece arriba)
   const STATUS_WEIGHT={entregada:8,en_aduana:7,arribo_argentina:6,en_transito:5,en_preparacion:4,en_deposito_origen:3,pendiente:2,operacion_cerrada:0,cancelada:0};
-  useEffect(()=>{(async()=>{const [o,pm,cp,it,fo,fl]=await Promise.all([dq("operations",{token,filters:"?select=*,clients(first_name,last_name,client_code)&order=created_at.desc"}),dq("payment_management",{token,filters:"?select=operation_id,client_amount_usd,client_paid,client_paid_amount_usd,giro_amount_usd,giro_status,cost_comision_giro"}),dq("operation_client_payments",{token,filters:"?select=operation_id,amount_usd,amount_ars,exchange_rate,currency,commission_pct"}),dq("operation_items",{token,filters:"?select=operation_id,ncm_code,description"}),dq("flight_operations",{token,filters:"?select=operation_id,flight_id"}).catch(()=>[]),dq("flights",{token,filters:"?select=id,status,invoice_presented_at"}).catch(()=>[])]);setOps(Array.isArray(o)?o:[]);const m={};(Array.isArray(pm)?pm:[]).forEach(p=>{if(!m[p.operation_id])m[p.operation_id]=[];m[p.operation_id].push(p);});setPmtsByOp(m);const cmap={};const comMap={};(Array.isArray(cp)?cp:[]).forEach(p=>{cmap[p.operation_id]=(cmap[p.operation_id]||0)+Number(p.amount_usd||0);const pct=Number(p.commission_pct||0);if(pct>0){const rt=Number(p.exchange_rate||0);const cu=p.currency==="ARS"&&rt>0?(Number(p.amount_ars||0)*(pct/100))/rt:Number(p.amount_usd||0)*(pct/100);comMap[p.operation_id]=(comMap[p.operation_id]||0)+cu;}});setCliPmtsByOp(cmap);setCliComByOp(comMap);const nmap={};(Array.isArray(it)?it:[]).forEach(r=>{const desc=(r.description||"").trim();if(desc&&!isValidNcmCode(r.ncm_code))nmap[r.operation_id]=true;});setNcmMissingByOp(nmap);setOpsWithFlight(new Set((Array.isArray(fo)?fo:[]).map(r=>r.operation_id).filter(Boolean)));const fmap={};(Array.isArray(fl)?fl:[]).forEach(f=>{fmap[f.id]=f;});const vmap={};(Array.isArray(fo)?fo:[]).forEach(r=>{const f=fmap[r.flight_id];if(!f||!r.operation_id)return;const cerrado=f.status!=="preparando"||!!f.invoice_presented_at;if(cerrado||!vmap[r.operation_id])vmap[r.operation_id]=cerrado?"cerrado":"abierto";});setVueloDeOp(vmap);setLo(false);})();},[token]);
+  useEffect(()=>{(async()=>{const [o,pm,cp,it,fo,fl]=await Promise.all([dq("operations",{token,filters:"?select=*,clients(first_name,last_name,client_code)&order=created_at.desc"}),dq("payment_management",{token,filters:"?select=operation_id,client_amount_usd,client_paid,client_paid_amount_usd,giro_amount_usd,giro_status,cost_comision_giro"}),dq("operation_client_payments",{token,filters:"?select=operation_id,amount_usd,amount_ars,exchange_rate,currency,commission_pct,"+DOLARIZACION_EMBED}),dq("operation_items",{token,filters:"?select=operation_id,ncm_code,description"}),dq("flight_operations",{token,filters:"?select=operation_id,flight_id"}).catch(()=>[]),dq("flights",{token,filters:"?select=id,status,invoice_presented_at"}).catch(()=>[])]);setOps(Array.isArray(o)?o:[]);const m={};(Array.isArray(pm)?pm:[]).forEach(p=>{if(!m[p.operation_id])m[p.operation_id]=[];m[p.operation_id].push(p);});setPmtsByOp(m);const cmap={};const comMap={};const difMap={};(Array.isArray(cp)?cp:[]).forEach(p=>{const dif=difCambioCobro(p);if(dif)difMap[p.operation_id]=(difMap[p.operation_id]||0)+dif;cmap[p.operation_id]=(cmap[p.operation_id]||0)+Number(p.amount_usd||0);const pct=Number(p.commission_pct||0);if(pct>0){const rt=Number(p.exchange_rate||0);const cu=p.currency==="ARS"&&rt>0?(Number(p.amount_ars||0)*(pct/100))/rt:Number(p.amount_usd||0)*(pct/100);comMap[p.operation_id]=(comMap[p.operation_id]||0)+cu;}});setCliPmtsByOp(cmap);setCliComByOp(comMap);setCliDifByOp(difMap);const nmap={};(Array.isArray(it)?it:[]).forEach(r=>{const desc=(r.description||"").trim();if(desc&&!isValidNcmCode(r.ncm_code))nmap[r.operation_id]=true;});setNcmMissingByOp(nmap);setOpsWithFlight(new Set((Array.isArray(fo)?fo:[]).map(r=>r.operation_id).filter(Boolean)));const fmap={};(Array.isArray(fl)?fl:[]).forEach(f=>{fmap[f.id]=f;});const vmap={};(Array.isArray(fo)?fo:[]).forEach(r=>{const f=fmap[r.flight_id];if(!f||!r.operation_id)return;const cerrado=f.status!=="preparando"||!!f.invoice_presented_at;if(cerrado||!vmap[r.operation_id])vmap[r.operation_id]=cerrado?"cerrado":"abierto";});setVueloDeOp(vmap);setLo(false);})();},[token]);
   // Saldo pendiente del cliente. Considera:
   // - pagos ya recibidos (collected_amount si la op está cobrada, o operation_client_payments si es GI)
   // - crédito aplicado de CC (credit_applied_usd)
@@ -662,7 +663,8 @@ function OperationsList({token,onSelect,onNew,onOpenEntrega}){
         comision=cashUsd*(pct/100);
       }
     }
-    return ing-cost-comision+pmtGan;
+    // Diferencia de cambio de los cobros en pesos ya dolarizados por la CC (lib/cobro-dolarizado.js).
+    return ing-cost-comision+Number(cliDifByOp[o.id]||0)+pmtGan;
   };
   const sorted=[...filtered].sort((a,b)=>{
     // Buscando (22/10/2026): las más nuevas arriba. El orden por etapa/ETA dejaba las viejas primero.
@@ -1255,7 +1257,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     if(!p.ars_destination&&!p.receipt_url)return null;
     const aFin=p.ars_destination==="financiera";
     return <span style={{display:"inline-flex",alignItems:"center",gap:6,marginLeft:p.notes?6:0,verticalAlign:"middle"}}>
-      {p.ars_destination&&<span title={aFin?"Entró a la cuenta corriente de SOLFIN":"Entró a cuenta propia — no toca la CC de la financiera"} style={{fontSize:9.5,fontWeight:700,padding:"2px 6px",borderRadius:4,whiteSpace:"nowrap",background:aFin?"rgba(96,165,250,0.14)":"rgba(255,255,255,0.07)",color:aFin?"#60a5fa":"rgba(255,255,255,0.5)"}}>{aFin?"→ SOLFIN":"→ propia"}{aFin&&Number(p.commission_pct||0)>0?` · ${Number(p.commission_pct)}%`:""}</span>}
+      {p.ars_destination&&<span title={aFin?"Entró a la cuenta corriente de SOLFIN":"Entró a cuenta propia — no toca la CC de la financiera"} style={{fontSize:9.5,fontWeight:700,padding:"2px 6px",borderRadius:4,whiteSpace:"nowrap",background:aFin?"rgba(96,165,250,0.14)":"rgba(255,255,255,0.07)",color:aFin?"#60a5fa":"rgba(255,255,255,0.5)"}}>{aFin?"→ SOLFIN":"→ propia"}{aFin&&Number(p.commission_pct||0)>0?` · ${Number(p.commission_pct)}%`:""}{aFin&&dolarizacionDe(p)?.dolar_rate?` · dolarizado a ${Number(dolarizacionDe(p).dolar_rate).toLocaleString("es-AR",{maximumFractionDigits:2})}`:""}</span>}
       {p.receipt_url&&(esPdfUrl(p.receipt_url)
         ?<a href={p.receipt_url} target="_blank" rel="noreferrer" title="Ver comprobante" style={{flexShrink:0,padding:"3px 6px",borderRadius:4,border:"1px solid rgba(255,255,255,0.15)",fontSize:9.5,fontWeight:800,color:"rgba(255,255,255,0.75)",textDecoration:"none"}}>PDF</a>
         :<a href={p.receipt_url} target="_blank" rel="noreferrer" title="Ver comprobante" style={{flexShrink:0,width:22,height:22,borderRadius:4,overflow:"hidden",border:"1px solid rgba(255,255,255,0.15)",display:"inline-block"}}>
@@ -1395,7 +1397,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     const sp=await dq("operation_supplier_payments",{token,filters:`?operation_id=eq.${op.id}&select=*&order=payment_date.asc`});setSupplierPayments(Array.isArray(sp)?sp:[]);
     // Vuelo de la op (para mostrar el flete como fila virtual en Costos GI: fecha + código de vuelo).
     const fo=await dq("flight_operations",{token,filters:`?operation_id=eq.${op.id}&select=cost_share_usd,tax_share_usd,tax_share_ars,flights(flight_code,dispatched_at,created_at,payment_method,cost_battery,battery_photo_urls,flight_operations(operation_id))`}).catch(()=>[]);const foRow=Array.isArray(fo)&&fo[0]?fo[0]:null;setOpFlight(foRow);setOpFlights(Array.isArray(fo)?fo:[]);setFlightInfo(op.service_type==="gestion_integral"?foRow:null);
-    const cp=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=*&order=payment_date.asc`});setClientPayments(Array.isArray(cp)?cp:[]);
+    const cp=await dq("operation_client_payments",{token,filters:`?operation_id=eq.${op.id}&select=*,${DOLARIZACION_EMBED}&order=payment_date.asc`});setClientPayments(Array.isArray(cp)?cp:[]);
     await loadCCBalance();setLo(false);
     // Auto-sincronizar el presupuesto después de cargar la op (en caso de que esté desactualizado).
     // El usuario quiere que el budget esté siempre sincronizado, sin botón manual.
@@ -3814,7 +3816,10 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       // Fallback a collection_fee_pct para ops viejas cargadas con el formulario anterior.
       const comision=comisionPagos>0?comisionPagos:(isTransf?cobroUsd*(feePct/100):0);
       const comisionPctShown=cobroUsd>0?Math.round((comision/cobroUsd)*1000)/10:feePct;
-      const ingresoNeto=cobro-comision;
+      // Cobros en pesos a la financiera: valen lo que dio la dolarización real de la CC; hasta que se
+      // dolarizan, el TC anotado en el cobro (mismo criterio que Gestión de pagos).
+      const difCambio=clientPayments.reduce((s2,p)=>s2+difCambioCobro(p),0);const sinDolarizar=clientPayments.some(faltaDolarizar);
+      const ingresoNeto=cobro-comision+difCambio;
       // Gestión de pagos: solo contar plata real (cobros confirmados y giros confirmados).
       //  - pmtRevenue: client_paid_amount_usd (o budgeted) cuando client_paid=true. Sino 0.
       //  - pmtCosts: giro_amount_usd solo si giro_status="confirmado". Comisión: idem (sale cuando el giro se hace).
@@ -4252,7 +4257,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
                 {p.notes&&<span style={{color:"rgba(255,255,255,0.4)"}}> · {p.notes}</span>}
               </td>
               <td style={{padding:"9px 8px",fontSize:12,color:"rgba(255,255,255,0.5)",textTransform:"capitalize",whiteSpace:"nowrap",width:110}}>{(p.payment_method||"—").replace("_"," ")}</td>
-              <td style={{padding:"9px 8px",whiteSpace:"nowrap",width:120}}>{p.ars_destination&&<span title={aFin?"Entró a la cuenta corriente de SOLFIN":"Entró a cuenta propia"} style={{fontSize:9.5,fontWeight:700,padding:"2px 6px",borderRadius:4,background:aFin?"rgba(96,165,250,0.14)":"rgba(255,255,255,0.07)",color:aFin?"#60a5fa":"rgba(255,255,255,0.5)"}}>{aFin?"→ SOLFIN":"→ propia"}{aFin&&Number(p.commission_pct||0)>0?` · ${Number(p.commission_pct)}%`:""}</span>}</td>
+              <td style={{padding:"9px 8px",whiteSpace:"nowrap",width:120}}>{p.ars_destination&&<span title={aFin?"Entró a la cuenta corriente de SOLFIN":"Entró a cuenta propia"} style={{fontSize:9.5,fontWeight:700,padding:"2px 6px",borderRadius:4,background:aFin?"rgba(96,165,250,0.14)":"rgba(255,255,255,0.07)",color:aFin?"#60a5fa":"rgba(255,255,255,0.5)"}}>{aFin?"→ SOLFIN":"→ propia"}{aFin&&Number(p.commission_pct||0)>0?` · ${Number(p.commission_pct)}%`:""}{aFin&&dolarizacionDe(p)?.dolar_rate?` · dolarizado a ${Number(dolarizacionDe(p).dolar_rate).toLocaleString("es-AR",{maximumFractionDigits:2})}`:""}</span>}</td>
               <td style={{padding:"9px 8px",whiteSpace:"nowrap",width:120}}>{p.receipt_url&&<a href={p.receipt_url} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:5,padding:"3px 9px",fontSize:11,fontWeight:600,borderRadius:6,border:"1px solid rgba(255,255,255,0.14)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.7)",textDecoration:"none"}}>📎 Comprobante</a>}</td>
               <td style={{padding:"9px 8px",textAlign:"right",fontSize:13,fontWeight:700,color:"#22c55e",whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums",width:120}}>USD {Number(p.amount_usd).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</td>
               <td style={{padding:"9px 4px",textAlign:"right",width:70,whiteSpace:"nowrap"}}>
@@ -4900,7 +4905,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           <div style={{background:"rgba(34,197,94,0.06)",borderRadius:14,padding:"14px 16px",border:"1px solid rgba(34,197,94,0.22)"}}><p style={{fontSize:10.5,fontWeight:800,color:"rgba(255,255,255,0.5)",margin:"0 0 6px",letterSpacing:"0.1em"}}>COBRO NETO</p><p style={{fontSize:23,fontWeight:800,letterSpacing:"-0.02em",fontVariantNumeric:"tabular-nums",color:"#22c55e",margin:0}}>USD {ingresoNeto.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</p></div>
           <div style={{background:"rgba(255,80,80,0.06)",borderRadius:14,padding:"14px 16px",border:"1px solid rgba(255,80,80,0.22)"}}><p style={{fontSize:10.5,fontWeight:800,color:"rgba(255,255,255,0.5)",margin:"0 0 6px",letterSpacing:"0.1em"}}>COSTOS</p><p style={{fontSize:23,fontWeight:800,letterSpacing:"-0.02em",fontVariantNumeric:"tabular-nums",color:"#ff6b6b",margin:0}}>USD {totalCostos.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</p></div>
         </div>
-        {rw("Cobro bruto",cobro)}{comision>0&&rw(`Comisión financiera (${comisionPctShown}%)`,-comision,false,"#ff6b6b")}{rw("Cobro neto",ingresoNeto)}{movsDeuda.length>0&&<div style={{margin:"8px 0 4px",padding:"10px 14px",borderRadius:10,background:"rgba(96,165,250,0.07)",border:"1px solid rgba(96,165,250,0.25)",fontSize:12.5,color:"rgba(255,255,255,0.75)",lineHeight:1.55}}>
+        {rw("Cobro bruto",cobro)}{comision>0&&rw(`Comisión financiera (${comisionPctShown}%)`,-comision,false,"#ff6b6b")}{Math.abs(difCambio)>=0.005&&rw("Diferencia de cambio",difCambio,false,difCambio>0?"#4ade80":"#ff6b6b")}{rw(sinDolarizar?"Cobro neto · falta dolarizar":"Cobro neto",ingresoNeto)}{movsDeuda.length>0&&<div style={{margin:"8px 0 4px",padding:"10px 14px",borderRadius:10,background:"rgba(96,165,250,0.07)",border:"1px solid rgba(96,165,250,0.25)",fontSize:12.5,color:"rgba(255,255,255,0.75)",lineHeight:1.55}}>
           {recibeDeuda>0.005&&<div><b style={{color:"#93c5fd"}}>+USD {recibeDeuda.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</b> que el cliente pagó después, junto con {[...new Set(movsDeuda.filter(m=>m.a===op.id).map(m=>m.deCodigo))].join(", ")}. Ya cuentan en el cobro de esta operación.</div>}
           {cedeDeuda>0.005&&<div><b style={{color:"#93c5fd"}}>−USD {cedeDeuda.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</b> de este cobro eran deuda de {[...new Set(movsDeuda.filter(m=>m.de===op.id).map(m=>m.aCodigo))].join(", ")} y van a esa operación.</div>}
         </div>}{discountApplied>0&&<div style={{display:"flex",justifyContent:"space-between",padding:"6px 0"}}><span style={{fontSize:12,color:"rgba(255,255,255,0.4)",fontStyle:"italic"}}>Descuento aplicado (no cobrado)</span><span style={{fontSize:12,fontWeight:600,color:"#fbbf24"}}>USD {discountApplied.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</span></div>}
@@ -8801,7 +8806,7 @@ function FinancePanel({token}){
     dq("agent_account_movements",{token,filters:"?select=*&order=date.desc"}),
     dq("agent_signups",{token,filters:"?select=auth_user_id,first_name,last_name"}),
     dq("operation_supplier_payments",{token,filters:"?select=*&order=payment_date.asc"}),
-    dq("operation_client_payments",{token,filters:"?select=*&order=payment_date.asc"}),
+    dq("operation_client_payments",{token,filters:"?select=*,"+DOLARIZACION_EMBED+"&order=payment_date.asc"}),
     // Deuda tarjeta USD: finance_entries USD pendientes
     dq("finance_entries",{token,filters:"?select=*,operations(operation_code),credit_cards(id,name,brand)&payment_method=eq.tarjeta_credito&is_paid=eq.false&currency=eq.USD&order=card_closing_date.asc"}),
     // Deuda tarjeta ARS: finance_entries ARS pendientes (mostrar resumen, detalle en Dollarización)
@@ -8995,6 +9000,10 @@ function FinancePanel({token}){
       const comUsd=p.currency==="ARS"&&rateCom>0?(Number(p.amount_ars||0)*(pctCom/100))/rateCom:Number(p.amount_usd||0)*(pctCom/100);
       if(comUsd>0.005)ledger.push({date:p.payment_date,ts:tsOf(p.payment_date,p.created_at),type:"gasto",origen:"client_pmt",code,desc:`Comisión financiera ${pctCom}% ${code} — ${cc}`,amount:Math.round(comUsd*100)/100,detail:p.currency==="ARS"&&p.amount_ars?`ARS ${Math.round(Number(p.amount_ars)*(pctCom/100)).toLocaleString("es-AR")} @ ${p.exchange_rate}`:""});
     }
+    // Diferencia de cambio: lo que dio de más o de menos la dolarización real de esos pesos contra el
+    // TC anotado en el cobro. Entra el día que la CC terminó de dolarizarlos.
+    const dz=dolarizacionDe(p);const difUsd=Math.round(difCambioCobro(p)*100)/100;
+    if(dz&&Math.abs(difUsd)>=0.005){const fd=dz.dolar_date||p.payment_date;ledger.push({date:fd,ts:tsOf(fd,p.created_at),type:difUsd>0?"ingreso":"gasto",origen:"client_pmt",code,desc:`Diferencia de cambio ${code} — ${cc}`,amount:Math.abs(difUsd),detail:`Cobrado a ${p.exchange_rate}${dz.dolar_rate?` · dolarizado a ${dz.dolar_rate}`:""}`});}
   });
   // Gestión de pagos: al libro diario entra SOLO el resultado neto de cada gestión, no el bruto.
   // Antes se empujaba el pago del cliente completo como ingreso y el giro completo como gasto, y eso
@@ -11120,7 +11129,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
     setFlightOpsData(Array.isArray(r)?r:[]);
     // Cobros de las ops del vuelo: hacen falta para descontar la comision real de cada transferencia
     // al calcular lo cobrado NETO en el detalle financiero.
-    const cps=await dq("operation_client_payments",{token,filters:`?operation_id=in.(${opIds.join(",")})&select=operation_id,amount_usd,amount_ars,exchange_rate,currency,commission_pct`}).catch(()=>[]);
+    const cps=await dq("operation_client_payments",{token,filters:`?operation_id=in.(${opIds.join(",")})&select=operation_id,amount_usd,amount_ars,exchange_rate,currency,commission_pct,${DOLARIZACION_EMBED}`}).catch(()=>[]);
     setFlightCliPmts(Array.isArray(cps)?cps:[]);
     const fos=await dq("flight_operations",{token,filters:`?operation_id=in.(${opIds.join(",")})&select=operation_id,flight_id,tax_share_usd`}).catch(()=>[]);
     const acc={};(Array.isArray(fos)?fos:[]).forEach(x=>{if(x.flight_id!==flight.id)acc[x.operation_id]=(acc[x.operation_id]||0)+Number(x.tax_share_usd||0);});
@@ -12285,7 +12294,8 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         },0);
         // Si no se cobro, el ingreso es 0 (no se asume el presupuesto).
         const cobrado=o.is_collected?(usdOf(o)+Number(o.credit_applied_usd||0)):0;
-        const cobradoNeto=Math.max(0,cobrado-comOp);
+        const difOp=flightCliPmts.filter(p=>p.operation_id===o.id).reduce((s,p)=>s+difCambioCobro(p),0);
+        const cobradoNeto=Math.max(0,cobrado-comOp+(cobrado>0?difOp:0));
         ingBruto+=cobrado;comisionTot+=comOp;
         // Se prorratea lo cobrado entre los conceptos facturados de esa op.
         // Factor de prorrateo: que porcion de lo facturado se cobro realmente. Se capea en 1 porque
@@ -17141,7 +17151,7 @@ function FinanceDashboard({token}){
   // Por mes (26/10/2026): Caja (lo que entró y salió) o Resultado (lo que dejó cada mes); mes abierto en detalle.
   const [mesModo,setMesModo]=useState("caja");const [devMesSel,setDevMesSel]=useState(null);const [conceptoAbierto,setConceptoAbierto]=useState(null);const [verTodoConcepto,setVerTodoConcepto]=useState(false);
   const celu=useEsCelu();
-  useEffect(()=>{(async()=>{const [o,c,q,fe,pm,am,sp,cp,ccm]=await Promise.all([dq("operations",{token,filters:"?select=*,clients(first_name,last_name,client_code,tax_condition)&order=created_at.desc"}),dq("clients",{token,filters:`?select=*&or=(account_balance_usd.neq.0,created_at.gte.${hoyAR().slice(0,7)}-01)`}),dq("quotes",{token,filters:"?select=*&order=created_at.desc"}),dq("finance_entries",{token,filters:"?select=*&order=date.desc"}),dq("payment_management",{token,filters:"?select=operation_id,client_amount_usd,client_paid_amount_usd,giro_amount_usd,cost_comision_giro,client_paid,client_paid_date,giro_status,giro_date,giro_payment_method,giro_tarjeta_paid,giro_tarjeta_paid_at"}),dq("agent_account_movements",{token,filters:"?select=*&order=date.desc"}),dq("operation_supplier_payments",{token,filters:"?select=*&order=payment_date.asc"}),dq("operation_client_payments",{token,filters:"?select=*&order=payment_date.asc"}),dq("client_account_movements",{token,filters:"?type=in.(overpayment,payment)&select=operation_id,client_id,type,amount_usd,movement_date,created_at"})]);setCcMovs(Array.isArray(ccm)?ccm:[]);setOps(Array.isArray(o)?o:[]);setClients(Array.isArray(c)?c:[]);setQuotes(Array.isArray(q)?q:[]);setFinEntries(Array.isArray(fe)?fe:[]);setAgentMvs(Array.isArray(am)?am:[]);setSupplierPmts(Array.isArray(sp)?sp:[]);setClientPmts(Array.isArray(cp)?cp:[]);const m={};(Array.isArray(pm)?pm:[]).forEach(p=>{if(!m[p.operation_id])m[p.operation_id]=[];m[p.operation_id].push(p);});setPmtsByOp(m);setLo(false);})();},[token]);
+  useEffect(()=>{(async()=>{const [o,c,q,fe,pm,am,sp,cp,ccm]=await Promise.all([dq("operations",{token,filters:"?select=*,clients(first_name,last_name,client_code,tax_condition)&order=created_at.desc"}),dq("clients",{token,filters:`?select=*&or=(account_balance_usd.neq.0,created_at.gte.${hoyAR().slice(0,7)}-01)`}),dq("quotes",{token,filters:"?select=*&order=created_at.desc"}),dq("finance_entries",{token,filters:"?select=*&order=date.desc"}),dq("payment_management",{token,filters:"?select=operation_id,client_amount_usd,client_paid_amount_usd,giro_amount_usd,cost_comision_giro,client_paid,client_paid_date,giro_status,giro_date,giro_payment_method,giro_tarjeta_paid,giro_tarjeta_paid_at"}),dq("agent_account_movements",{token,filters:"?select=*&order=date.desc"}),dq("operation_supplier_payments",{token,filters:"?select=*&order=payment_date.asc"}),dq("operation_client_payments",{token,filters:"?select=*,"+DOLARIZACION_EMBED+"&order=payment_date.asc"}),dq("client_account_movements",{token,filters:"?type=in.(overpayment,payment)&select=operation_id,client_id,type,amount_usd,movement_date,created_at"})]);setCcMovs(Array.isArray(ccm)?ccm:[]);setOps(Array.isArray(o)?o:[]);setClients(Array.isArray(c)?c:[]);setQuotes(Array.isArray(q)?q:[]);setFinEntries(Array.isArray(fe)?fe:[]);setAgentMvs(Array.isArray(am)?am:[]);setSupplierPmts(Array.isArray(sp)?sp:[]);setClientPmts(Array.isArray(cp)?cp:[]);const m={};(Array.isArray(pm)?pm:[]).forEach(p=>{if(!m[p.operation_id])m[p.operation_id]=[];m[p.operation_id].push(p);});setPmtsByOp(m);setLo(false);})();},[token]);
 
   const now=new Date();const thisMonth=now.getMonth();const thisYear=now.getFullYear();
   const today=isoAR(now);const weekAgo=isoAR(now-7*86400000);
@@ -17180,7 +17190,7 @@ function FinanceDashboard({token}){
       // al presupuesto — mismo criterio que el otro calcGan() y que el KPI de caja de arriba.
       const extraCharge=Number(o.extra_charge_usd||0);
       const cashForOp=extraCharge>0.01?cash:(bt>0?Math.min(cash,bt):cash);
-      baseIng=cashForOp+Number(o.credit_applied_usd||0)+Number(reparto.recibe[o.id]||0);
+      baseIng=cashForOp+Number(o.credit_applied_usd||0)+Number(reparto.recibe[o.id]||0)+(clientPmts||[]).filter(p=>p.operation_id===o.id).reduce((s,p)=>s+difCambioCobro(p),0);
     } else {
       baseIng=Number(o.budget_total||0);
     }
@@ -17218,7 +17228,7 @@ function FinanceDashboard({token}){
     const cobro=cashOp+Number(o.credit_applied_usd||0)+Number(reparto.recibe[o.id]||0);
     const comPagos=pagos.reduce((s2,x)=>{const pct=Number(x.commission_pct||0);if(pct<=0)return s2;const r=Number(x.exchange_rate||0);return s2+(x.currency==="ARS"&&r>0?(Number(x.amount_ars||0)*pct/100)/r:Number(x.amount_usd||0)*pct/100);},0);
     const comision=comPagos>0?comPagos:(o.collection_method==="transferencia"?cashOp*Number(o.collection_fee_pct||0)/100:0);
-    const neto=cobro-comision;
+    const neto=cobro-comision+pagos.reduce((s2,x)=>s2+difCambioCobro(x),0);
     const presTot=Object.values(pres).reduce((a,b)=>a+b,0);
     const factor=cobro>0.01&&presTot>0&&neto>0?neto/presTot:1;
     const cobrado={};Object.keys(pres).forEach(k=>{cobrado[k]=pres[k]*factor;});
@@ -17265,6 +17275,8 @@ function FinanceDashboard({token}){
     // cliente, pero a la cuenta entra el neto. Sin esta resta el cash disponible quedaba inflado
     // (el libro diario y la ganancia de Finalizadas ya la descontaban). Misma cuenta que el libro.
     cost+=clientPmts.filter(p=>Number(p.commission_pct||0)>0&&filtro(p.payment_date)).reduce((s,p)=>{const pct=Number(p.commission_pct);const r=Number(p.exchange_rate||0);return s+(p.currency==="ARS"&&r>0?(Number(p.amount_ars||0)*pct/100)/r:Number(p.amount_usd||0)*pct/100);},0);
+    // Diferencia de cambio de esos cobros, el día que la CC terminó de dolarizar sus pesos.
+    clientPmts.forEach(p=>{const dz=dolarizacionDe(p);if(!dz||!filtro(dz.dolar_date||p.payment_date))return;const d=difCambioCobro(p);if(d>0)ing+=d;else cost-=d;});
     ing+=Object.values(pmtsByOp).flat().filter(p=>p.client_paid&&filtro(p.client_paid_date)).reduce((s,p)=>s+Number(p.client_paid_amount_usd??p.client_amount_usd??0),0);
     ing+=ccMovs.filter(m=>m.type==="payment"&&filtro(m.movement_date||m.created_at?.slice(0,10))).reduce((s,m)=>s+Math.max(0,Number(m.amount_usd||0)),0);
     ing+=supplierPmts.filter(p=>p.is_paid&&p.type==="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);

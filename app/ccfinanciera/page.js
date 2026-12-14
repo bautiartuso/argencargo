@@ -5,6 +5,7 @@ import { ToastStack, toast } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import { comprimirImagen } from "../../lib/img";
 import { hoyAR } from "../../lib/fecha-ar";
+import { sincronizarDolarizacionOps } from "../../lib/cobro-dolarizado-sync";
 import { calcRepartoImpuestos, guardarImpuestosVuelo } from "../../lib/impuestos-vuelo";
 import { opsLiberadasAduana, etapaVueloEnTransito } from "../../lib/vuelo-etapa";
 import {
@@ -145,9 +146,19 @@ function Dashboard({ token, onLogout, embebido }) {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const r = await dq("cc_solfin_movements", { token, filters: "?select=*&order=date.desc,created_at.desc" });
-    setMovements(Array.isArray(r) ? r : []);
+    // De a mil: una lectura sola se corta en 1000 filas y el saldo quedaría mal.
+    const todos = []; let completo = false;
+    for (let off = 0; off < 100000; off += 1000) {
+      const r = await dq("cc_solfin_movements", { token, filters: `?select=*&order=date.desc,created_at.desc,id.desc&limit=1000&offset=${off}` });
+      if (!Array.isArray(r)) break;
+      todos.push(...r);
+      if (r.length < 1000) { completo = true; break; }
+    }
+    setMovements(todos);
     setLoading(false);
+    // Con la cuenta entera a la vista se actualiza qué cobros de operaciones ya se dolarizaron y a
+    // cuánto: de ahí sale su ganancia real (lib/cobro-dolarizado.js).
+    if (completo) sincronizarDolarizacionOps(token, todos).catch(() => {});
   }, [token]);
 
   useEffect(() => { load(); }, [load]);
