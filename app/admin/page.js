@@ -12676,6 +12676,32 @@ function RefundForm({token,agentId,onSaved}){
   </div>;
 }
 
+// Deducción a mano en la cuenta del agente (14/12/2026, pedido de Bautista): un gasto que no es de un vuelo
+// ni de una operación. Monto a deducir y concepto; baja el saldo igual que el costo de un vuelo.
+function DeduccionForm({token,agentId,onSaved}){
+  const [date,setDate]=useState(hoyAR());
+  const [amount,setAmount]=useState("");
+  const [desc,setDesc]=useState("");
+  const [saving,setSaving]=useState(false);
+  const amt=Math.round((Number(String(amount).replace(",","."))||0)*100)/100;
+  const ok=amt>0&&desc.trim().length>0;
+  const save=async()=>{
+    if(!ok||saving)return;setSaving(true);
+    const r=await dq("agent_account_movements",{method:"POST",token,body:{agent_id:agentId,date,type:"deduccion",amount_usd:amt,description:desc.trim()}});
+    setSaving(false);
+    if(!Array.isArray(r)||!r[0]?.id){toast("No se pudo guardar la deducción","error");return;}
+    onSaved();
+  };
+  return <div style={{background:"rgba(255,80,80,0.04)",border:"1px solid rgba(255,80,80,0.18)",borderRadius:10,padding:"12px 14px",marginBottom:14}}>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 2fr 1fr",gap:10,alignItems:"end"}}>
+      <Inp label="Fecha" type="date" value={date} onChange={setDate}/>
+      <Inp label="Monto a deducir (USD)" type="number" value={amount} onChange={setAmount} step="0.01"/>
+      <Inp label="Concepto" value={desc} onChange={setDesc}/>
+      <Btn small onClick={save} disabled={saving||!ok}>{saving?"...":"Guardar"}</Btn>
+    </div>
+  </div>;
+}
+
 function AgentesTab({signups,ST,lo,token,approve,reject,ccDe,saldoDe,volDe}){
   // Agentes (03/10/2026): son pocos, así que todo va desplegado. Por agente: datos, cuenta corriente
   // (saldo, anticipos, devoluciones y movimientos) y sus tarifas (las carga el agente desde su panel).
@@ -13392,6 +13418,7 @@ function AgentsPanel({token}){
   const [showAnticipoForm,setShowAnticipoForm]=useState(null);
   const [movsAbiertos,setMovsAbiertos]=useState(()=>new Set()); // agentes con todos los movimientos a la vista
   const [showRefundForm,setShowRefundForm]=useState(null);
+  const [showDedForm,setShowDedForm]=useState(null);
   const [expandedOp,setExpandedOp]=useState(null);
   const [depositItems,setDepositItems]=useState([]);
   const [repackReqs,setRepackReqs]=useState([]);
@@ -13932,12 +13959,14 @@ function AgentsPanel({token}){
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10,gap:12,flexWrap:"wrap"}}>
           <p style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.1em",margin:0}}>Movimientos de la cuenta <span style={{textTransform:"none",letterSpacing:0,fontWeight:600,color:"rgba(255,255,255,0.3)"}}>· {movsAll.length}</span></p>
           <div style={{display:"flex",gap:8,alignItems:"center"}}>
-            <Btn small onClick={()=>{setShowAnticipoForm(showAnticipoForm===a.auth_user_id?null:a.auth_user_id);setShowRefundForm(null);}}>+ Cargar anticipo</Btn>
-            <Btn small variant="secondary" onClick={()=>{setShowRefundForm(showRefundForm===a.auth_user_id?null:a.auth_user_id);setShowAnticipoForm(null);}}>↩ Devolución</Btn>
+            <Btn small onClick={()=>{setShowAnticipoForm(showAnticipoForm===a.auth_user_id?null:a.auth_user_id);setShowRefundForm(null);setShowDedForm(null);}}>+ Cargar anticipo</Btn>
+            <Btn small variant="secondary" onClick={()=>{setShowDedForm(showDedForm===a.auth_user_id?null:a.auth_user_id);setShowAnticipoForm(null);setShowRefundForm(null);}}>− Deducción</Btn>
+            <Btn small variant="secondary" onClick={()=>{setShowRefundForm(showRefundForm===a.auth_user_id?null:a.auth_user_id);setShowAnticipoForm(null);setShowDedForm(null);}}>↩ Devolución</Btn>
           </div>
         </div>
         {showAnticipoForm===a.auth_user_id&&<AnticipoForm token={token} agentId={a.auth_user_id} onSaved={()=>{setShowAnticipoForm(null);load();flash("Anticipo cargado");}}/>}
         {showRefundForm===a.auth_user_id&&<RefundForm token={token} agentId={a.auth_user_id} onSaved={()=>{setShowRefundForm(null);load();flash("Devolución cargada");}}/>}
+        {showDedForm===a.auth_user_id&&<DeduccionForm token={token} agentId={a.auth_user_id} onSaved={()=>{setShowDedForm(null);load();flash("Deducción cargada");}}/>}
         {(()=>{
           // Acuerdo del 28/10/2026 (agent_signups.cc_descuenta_al_pickup): el costo del vuelo se descuenta
           // cuando el courier hace el pick-up (lo hace la base sola). Mientras tanto se muestra acá aparte.
@@ -13959,7 +13988,7 @@ function AgentsPanel({token}){
             <td style={{padding:"8px 12px"}}>{(()=>{const cfg=m.type==="anticipo"?{lbl:"ANTICIPO",bg:"rgba(34,197,94,0.15)",fg:"#22c55e"}:m.type==="refund"?{lbl:"DEVOLUCIÓN",bg:"rgba(96,165,250,0.15)",fg:"#60a5fa"}:{lbl:"DEDUCCIÓN",bg:"rgba(255,80,80,0.15)",fg:"#ff6b6b"};return <span style={{fontSize:10,padding:"2px 8px",borderRadius:4,fontWeight:700,background:cfg.bg,color:cfg.fg}}>{cfg.lbl}</span>;})()}</td>
             <td style={{padding:"8px 12px",fontWeight:700,color:m.type==="anticipo"?"#22c55e":m.type==="refund"?"#60a5fa":"#ff6b6b"}}>{(()=>{const isCredit=m.type==="anticipo"||m.type==="refund";const monto=isCredit&&m.amount_received_usd!=null?Number(m.amount_received_usd):Number(m.amount_usd||0);return `${isCredit?"+":"-"}${usd(monto)}`;})()}</td>
             <td style={{padding:"8px 12px",color:"rgba(255,255,255,0.5)"}}>{m.description||"—"}</td>
-            <td style={{padding:"8px 12px",fontFamily:"monospace",color:IC,fontSize:11}}>{fl?fl.flight_code:"—"}</td>
+            <td style={{padding:"8px 12px",fontFamily:"monospace",color:IC,fontSize:11}}>{fl?fl.flight_code:m.type==="deduccion"&&!m.flight_id&&!m.operation_id&&!m.forward_id?<button title="Borrar esta deducción" onClick={async()=>{if(!await confirmDialog(`¿Borrar la deducción de ${usd(m.amount_usd)} (${m.description||"sin concepto"})?`,{title:"Borrar deducción",confirmText:"Borrar"}))return;await dq("agent_account_movements",{method:"DELETE",token,filters:`?id=eq.${m.id}&type=eq.deduccion&flight_id=is.null&operation_id=is.null&forward_id=is.null`});load();flash("Deducción borrada");}} style={{padding:"2px 8px",borderRadius:6,border:"1px solid rgba(255,255,255,0.14)",background:"transparent",color:"rgba(255,255,255,0.5)",fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>Borrar</button>:"—"}</td>
           </tr>;})}</tbody>
         </table>
         {movsAll.length>6&&<button onClick={()=>setMovsAbiertos(p=>{const n=new Set(p);n.has(a.auth_user_id)?n.delete(a.auth_user_id):n.add(a.auth_user_id);return n;})} style={{display:"block",width:"100%",marginTop:8,padding:"9px 0",borderRadius:10,border:"1px dashed rgba(255,255,255,0.14)",background:"transparent",color:"rgba(255,255,255,0.6)",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{abiertos?"Ver menos ▲":`Ver todos los movimientos (${movsAll.length}) ▼`}</button>}
