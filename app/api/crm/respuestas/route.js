@@ -1,6 +1,6 @@
-// POST /api/crm/respuestas { pregunta } — el vendedor deja una pregunta que no encontró en Respuestas
+// POST /api/crm/respuestas { pregunta } — el vendedor deja una pregunta que no encontró en el Chatbot
 // (08/12/2026). Queda pendiente en crm_respuestas y le llega un aviso al dueño por Telegram; cuando
-// la contesta desde Respuestas → Sin responder, pasa a publicada y queda para siempre.
+// la contesta desde Chatbot → Sin responder, pasa a publicada y queda para siempre.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { tgNotify } from "../../../../lib/telegram";
 
@@ -21,6 +21,6 @@ export async function POST(req) {
   });
   const fila = (await r.json().catch(() => null))?.[0];
   if (!r.ok || !fila) return Response.json({ error: "No se pudo guardar" }, { status: 500 });
-  await tgNotify(`❓ <b>Pregunta desde el CRM</b>\n${esc(pregunta)}\n\nSe contesta en CRM → Respuestas → Sin responder.`).catch(() => null);
+  await tgNotify(`❓ <b>Pregunta desde el CRM</b>\n${esc(pregunta)}\n\nSe contesta en CRM → Chatbot → Sin responder.`).catch(() => null);
   return Response.json({ ok: true, fila });
 }
