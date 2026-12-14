@@ -2810,15 +2810,15 @@ function AccountPage({token,client,onOpenOp}){
   const sal=(v)=><>{v<-0.005?"−":""}{num(Math.abs(v))}</>;
 
   return <div>
-    {/* 1 · Estado de la cuenta: una frase y un solo número */}
-    <div style={{margin:"2px 0 28px",paddingBottom:26,borderBottom:"1px solid rgba(255,255,255,0.08)"}}>
-      {loading?<p style={{margin:0,fontSize:"clamp(40px,11.5vw,54px)",fontWeight:800,color:"rgba(255,255,255,0.25)",lineHeight:1.05}}>…</p>
-      :!isDebt&&!isCredit?<p style={{margin:0,fontSize:"clamp(32px,9vw,42px)",fontWeight:800,color:"#fff",letterSpacing:"-0.03em",lineHeight:1.1}}>{t("acc.hEven")}</p>
+    {/* 1 · Estado de la cuenta en un renglón: la frase a la izquierda y el número a la derecha (14/12/2026, Bautista:
+        "el inicio de la cuenta queda como muy abajo"). Sin aclaración debajo ni línea divisoria. */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",flexWrap:"wrap",columnGap:16,rowGap:2,margin:"0 0 22px"}}>
+      {loading?<p style={{margin:0,fontSize:"clamp(26px,7.5vw,36px)",fontWeight:800,color:"rgba(255,255,255,0.25)",lineHeight:1.15}}>…</p>
+      :!isDebt&&!isCredit?<p style={{margin:0,fontSize:"clamp(24px,7vw,32px)",fontWeight:800,color:"#fff",letterSpacing:"-0.03em",lineHeight:1.15}}>{t("acc.hEven")}</p>
       :<>
-        <p style={{margin:0,fontSize:16,fontWeight:600,color:"rgba(255,255,255,0.78)",lineHeight:1.3}}>{isDebt?t("acc.sDebt"):t("acc.sCredit")}</p>
-        <p style={{margin:"6px 0 0",fontSize:"clamp(40px,11.5vw,54px)",fontWeight:800,color:colorNeto,letterSpacing:"-0.035em",fontVariantNumeric:"tabular-nums",lineHeight:1.05,whiteSpace:"nowrap"}}><span style={{fontSize:"0.4em",fontWeight:700,letterSpacing:"0.02em",marginRight:8,opacity:0.8}}>USD</span>{num(Math.abs(neto))}</p>
+        <p style={{margin:0,fontSize:17,fontWeight:700,color:"rgba(255,255,255,0.85)",lineHeight:1.3}}>{isDebt?t("acc.sDebt"):t("acc.sCredit")}</p>
+        <p style={{margin:"0 0 0 auto",fontSize:"clamp(26px,7.5vw,36px)",fontWeight:800,color:colorNeto,letterSpacing:"-0.03em",fontVariantNumeric:"tabular-nums",lineHeight:1.15,whiteSpace:"nowrap"}}><span style={{fontSize:"0.45em",fontWeight:700,letterSpacing:"0.02em",marginRight:7,opacity:0.8}}>USD</span>{num(Math.abs(neto))}</p>
       </>}
-      {!loading&&isCredit&&<p style={{fontSize:12.5,color:"rgba(255,255,255,0.55)",margin:"12px 0 0",lineHeight:1.5}}>{t("acc.creditNote")}</p>}
     </div>
 
     {/* 2 · Por pagar ahora */}
