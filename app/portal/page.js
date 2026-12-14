@@ -2861,7 +2861,7 @@ function AccountPage({token,client,onOpenOp}){
               <span className="acl-t">{concepto(f)}{metodo&&<span className="acl-m"> · {metodo}</span>}{f.pendiente&&<span className="acl-p"> · {t("acc.toPay")}</span>}{esCargo&&<svg className="acl-ch" aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" style={{transform:op?"rotate(180deg)":"none"}}><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
               {(nota||f.recibo)&&<span className="acl-sub">{nota&&<span style={{overflowWrap:"anywhere"}}>{nota}</span>}{f.recibo&&<a className="acl-a" href={f.recibo} target="_blank" rel="noreferrer">{t("acc.receipt")} ↗</a>}</span>}
             </span>
-            <span className={resta?"acl-i":"acl-i acl-mas"}>{resta?"−":"+"}{num(Math.abs(f.amt))}</span>
+            <span className={resta?"acl-i acl-menos":"acl-i acl-mas"}>{resta?"−":"+"}{num(Math.abs(f.amt))}</span>
             <span className="acl-s"><span className="acl-sl">{t("acc.colBalance")} </span>{sal(f.saldo)}</span>
           </>;
           return <div key={f.id}>
@@ -2892,6 +2892,7 @@ function AccountPage({token,client,onOpenOp}){
 .acl-i,.acl-s{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13.5px;line-height:20px}
 .acl-i{color:#fff;font-weight:700}
 .acl-mas{color:#4ade80}
+.acl-menos{color:#f87171}
 .acl-s{color:rgba(255,255,255,.72);font-weight:600}
 .acl-sl{display:none}
 .acl-btn{cursor:pointer}
