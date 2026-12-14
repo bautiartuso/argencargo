@@ -2741,7 +2741,13 @@ function AccountPage({token,client,onOpenOp}){
 
   // ── Libro: importaciones (lo que costaron) y pagos, con el saldo que va quedando (lib/cuenta-libro) ──
   const opPorId={};ops.forEach(o=>{opPorId[o.id]=o;});
-  const libro=armarLibro({movs,ops,pendientes:Object.fromEntries(pend.map(m=>[m.o.id,r2(m.costo-m.desc)])),neto}).filas.slice().reverse();
+  // Formato libro diario (14/12/2026, pedido de Bautista: "más formato de una cuenta corriente, de un libro diario"):
+  // un bloque por mes, el más nuevo primero; adentro los renglones van en el orden en que pasaron, así el saldo se lee
+  // de arriba hacia abajo. `previo` es el saldo con el que arrancó el mes.
+  const filasLibro=armarLibro({movs,ops,pendientes:Object.fromEntries(pend.map(m=>[m.o.id,r2(m.costo-m.desc)])),neto}).filas;
+  const mesesLibro=[];
+  filasLibro.forEach((f,i)=>{const k=String(f.dia).slice(0,7);let b=mesesLibro[mesesLibro.length-1];if(!b||b.k!==k){b={k,mes:mesDe(f.dia),previo:i?filasLibro[i-1].saldo:null,filas:[]};mesesLibro.push(b);}b.filas.push(f);});
+  mesesLibro.reverse();
   const conCodigo=(k,code)=>{const [a,b]=tx(k,{op:"§"}).split("§");return <>{a}<span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:"0.92em",fontWeight:700,color:GOLD_LIGHT,whiteSpace:"nowrap"}}>{code}</span>{b}</>;};
   const concepto=(f)=>{
     if(f.tipo==="cargo")return conCodigo("acc.lnImport",f.code);
@@ -2756,11 +2762,9 @@ function AccountPage({token,client,onOpenOp}){
     if(f.clase==="applied")return f.amt<0?(f.code?conCodigo("acc.lnCreditUsedOp",f.code):tx("acc.lnCreditUsedGen")):(f.code?conCodigo("acc.lnDebtAdded",f.code):tx("acc.lnDebtPaidGen"));
     return f.mov?.description||"";
   };
-  const emoji=(f)=>f.tipo==="cargo"?"📦":f.tipo==="pagoOp"||f.tipo==="pagoCC"?"💵":f.tipo==="ajuste"?"✏️":f.tipo==="reintegro"?"↩️":f.tipo==="inicio"?"📒":f.amt>0?"💰":"🧾";
   const notaDe=(f)=>f.tipo==="pagoOp"?notaCliente(f.nota):f.tipo==="pagoCC"?String(f.mov?.description||"").split(" · ").slice(3).join(" · ").trim():(f.tipo==="ajuste"||f.tipo==="reintegro")?String(f.mov?.description||"").trim():"";
 
   // ── Estilos ──
-  const card={background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,overflow:"hidden"};
   const lblS={fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.5)",margin:"0 0 10px",textTransform:"uppercase",letterSpacing:"0.1em"};
   const MONO="'JetBrains Mono','SF Mono',monospace";
   const chipOp=(code)=>code?<span role="link" tabIndex={0} onClick={(e)=>{e.stopPropagation();onOpenOp?.(code);}} onKeyDown={(e)=>{if(e.key==="Enter"){e.stopPropagation();onOpenOp?.(code);}}} style={{padding:"1px 8px",borderRadius:6,border:"1px solid rgba(232,208,152,0.35)",background:"rgba(184,149,106,0.1)",color:GOLD_LIGHT,fontFamily:MONO,fontSize:11.5,fontWeight:700,cursor:onOpenOp?"pointer":"default"}}>{code}</span>:null;
@@ -2796,8 +2800,8 @@ function AccountPage({token,client,onOpenOp}){
       {m.desc>0.005&&linea(t("acc.discountApplied"),-m.desc,{signed:true,color:"#4ade80"})}
       {linea(t(m.isGI?"acc.cGoodsLanded":"acc.importCost"),cargo,{total:true})}
     </div>;};
-  const COLS="minmax(0,1fr) 98px 98px";
-  const celda={textAlign:"right",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap",lineHeight:"20px"};
+  const sal=(v)=><>{v<-0.005?"−":""}{num(Math.abs(v))}</>;
+  const colorSaldo=(v)=>v<-0.005?"#fca5a5":v>0.005?"#86efac":"rgba(255,255,255,0.6)";
 
   return <div>
     {/* 1 · Estado de la cuenta: una frase y un solo número */}
@@ -2814,8 +2818,8 @@ function AccountPage({token,client,onOpenOp}){
     {/* 2 · Por pagar ahora */}
     {pend.length>0&&<div style={{marginBottom:26}}>
       <p style={lblS}>{t("acc.payNow")}</p>
-      <div style={card}>{pend.map((m,i)=>{const o=m.o;const op=!!abierto["p"+o.id];return <div key={o.id} style={{borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
-        <button onClick={()=>toggle("p"+o.id)} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"14px 16px",background:"none",border:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:"inherit"}}>
+      <div style={{borderTop:"1px solid rgba(255,255,255,0.16)",borderBottom:"1px solid rgba(255,255,255,0.06)"}}>{pend.map((m,i)=>{const o=m.o;const op=!!abierto["p"+o.id];return <div key={o.id} style={{borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
+        <button onClick={()=>toggle("p"+o.id)} style={{display:"flex",alignItems:"center",gap:12,width:"100%",padding:"14px 0",background:"none",border:"none",cursor:"pointer",textAlign:"left",font:"inherit",color:"inherit"}}>
           <div style={{flex:1,minWidth:0}}>
             <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>{chipOp(o.operation_code)}{m.isGI&&<span style={{fontSize:9.5,fontWeight:800,padding:"2px 8px",borderRadius:6,background:GOLD_GRADIENT,color:"#0A1628",letterSpacing:"0.06em",textTransform:"uppercase"}}>{t("acc.gi")}</span>}{o.status==="entregada"&&<span style={{fontSize:11,color:"#4ade80",fontWeight:700}}>{entregadaDirecta(o,client)?t("ol.delivered"):t("acc.readyForPickup")}</span>}</div>
             <p style={{margin:"4px 0 0",fontSize:12.5,color:"rgba(255,255,255,0.7)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{o.description||t("acc.noDesc")}</p>
@@ -2826,55 +2830,84 @@ function AccountPage({token,client,onOpenOp}){
             <span style={{display:"block",fontSize:10.5,color:SKY,fontWeight:700,marginTop:2}}>{op?t("acc.hideDetail"):t("acc.seeDetail")} {op?"▲":"▼"}</span>
           </div>
         </button>
-        {op&&<div style={{padding:"0 16px 14px"}}>
+        {op&&<div style={{padding:"0 0 14px"}}>
           {Desglose(m)}
           {onOpenOp&&<button onClick={()=>onOpenOp(o.operation_code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} →</button>}
         </div>}
       </div>;})}</div>
     </div>}
 
-    {/* 3 · Libro: concepto · importe · saldo */}
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,marginBottom:10}}>
+    {/* 3 · Libro diario: fecha · concepto · debe · haber · saldo, un bloque por mes */}
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,marginBottom:8}}>
       <p style={{...lblS,margin:0}}>{t("acc.ledgerTitle")}</p>
       <span style={{fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>{t("acc.inUsd")}</span>
     </div>
-    {loading?<SkeletonTable rows={4} cols={3} hideHeader/>:libro.length===0?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>{t("acc.ledgerEmpty")}</p>
-    :<div style={card}>
-      <div className="ac-lib-row" style={{display:"grid",gridTemplateColumns:COLS,gap:12,padding:"10px 16px",fontSize:10,fontWeight:800,letterSpacing:"0.09em",textTransform:"uppercase",color:"rgba(255,255,255,0.45)"}}>
-        <span>{t("acc.colConcept")}</span><span style={{textAlign:"right"}}>{t("acc.colAmount")}</span><span style={{textAlign:"right"}}>{t("acc.colBalance")}</span>
-      </div>
-      {libro.map((f,i)=>{const pos=f.amt>0;const esCargo=f.tipo==="cargo";const op=esCargo&&!!abierto[f.id];const mes=mesDe(f.dia);const mesPrev=i?mesDe(libro[i-1].dia):null;const nota=notaDe(f);
-        const metodo=f.tipo==="pagoOp"||f.tipo==="pagoCC"?metodoTxt(f.metodo):"";
-        const cuerpo=<>
-          <div style={{display:"flex",gap:10,minWidth:0}}>
-            <span aria-hidden="true" style={{fontSize:16,lineHeight:"20px",width:20,flexShrink:0,textAlign:"center"}}>{emoji(f)}</span>
-            <div style={{minWidth:0}}>
-              <p className="ac-lib-tit" style={{margin:0,fontSize:13.5,fontWeight:700,color:"#fff",lineHeight:"20px"}}>{concepto(f)}{metodo&&<span className="ac-lib-m1" style={{fontWeight:500,color:"rgba(255,255,255,0.6)"}}> · {metodo}</span>}</p>
-              <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",columnGap:10,rowGap:4,marginTop:3,fontSize:11.5,color:"rgba(255,255,255,0.5)",lineHeight:"18px"}}>
-                <span style={{whiteSpace:"nowrap"}}>{fechaCorta(f.dia)}</span>
-                {metodo&&<span className="ac-lib-m2" style={{display:"none",whiteSpace:"nowrap"}}>{metodo}</span>}
-                {f.pendiente&&<span style={{color:"#fb923c",fontWeight:700,whiteSpace:"nowrap"}}>{t("acc.toPay")}</span>}
-                {nota&&<span style={{overflowWrap:"anywhere"}}>{nota}</span>}
-                {f.recibo&&<a href={f.recibo} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:5,padding:"5px 12px",margin:"2px 0",fontSize:12,borderRadius:999,border:"1px solid rgba(140,200,245,0.4)",background:"rgba(140,200,245,0.1)",color:SKY,fontWeight:700,textDecoration:"none",whiteSpace:"nowrap"}}><span aria-hidden="true">📎</span>{t("acc.receipt")}</a>}
-                {esCargo&&<span style={{color:SKY,fontWeight:700,whiteSpace:"nowrap"}}>{op?t("acc.hideDetail"):t("acc.seeDetail")} {op?"▲":"▼"}</span>}
-              </div>
-            </div>
-          </div>
-          <span className="ac-lib-n" style={{...celda,fontSize:13.5,fontWeight:800,color:pos?"#4ade80":"#f87171"}}>{pos?"+":"−"}{num(Math.abs(f.amt))}</span>
-          <span className="ac-lib-n" style={{...celda,fontSize:13,fontWeight:600,color:f.saldo<-0.005?"#fca5a5":f.saldo>0.005?"#86efac":"rgba(255,255,255,0.6)"}}>{f.saldo<-0.005?"−":""}{num(Math.abs(f.saldo))}</span>
-        </>;
-        const fila={display:"grid",gridTemplateColumns:COLS,gap:12,alignItems:"start",width:"100%",padding:"12px 16px",borderTop:"1px solid rgba(255,255,255,0.06)",textAlign:"left"};
-        return <div key={f.id}>
-          {mes!==mesPrev&&<div style={{padding:"8px 16px 7px",background:"rgba(0,0,0,0.25)",borderTop:"1px solid rgba(255,255,255,0.06)",fontSize:11,fontWeight:800,letterSpacing:"0.08em",textTransform:"uppercase",color:"rgba(255,255,255,0.5)"}}>{mes}</div>}
-          {esCargo?<button className="ac-lib-row" onClick={()=>toggle(f.id)} style={{...fila,background:op?"rgba(255,255,255,0.03)":"none",borderLeft:"none",borderRight:"none",borderBottom:"none",cursor:"pointer",font:"inherit",color:"inherit"}}>{cuerpo}</button>
-          :<div className="ac-lib-row" style={fila}>{cuerpo}</div>}
-          {op&&<div style={{padding:"0 16px 14px 48px",background:"rgba(255,255,255,0.03)"}} className="ac-acc-det">
-            {Costo(f)}
-            {f.code&&onOpenOp&&<button onClick={()=>onOpenOp(f.code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} {f.code} →</button>}
-          </div>}
-        </div>;})}
+    {loading?<SkeletonTable rows={4} cols={3} hideHeader/>:filasLibro.length===0?<p style={{fontSize:13,color:"rgba(255,255,255,0.45)",margin:0}}>{t("acc.ledgerEmpty")}</p>
+    :<div className="acl">
+      <div className="acl-r acl-head"><span className="acl-f">{t("acc.colDate")}</span><span className="acl-c">{t("acc.colConcept")}</span><span className="acl-d">{t("acc.colDebit")}</span><span className="acl-h">{t("acc.colCredit")}</span><span className="acl-s">{t("acc.colBalance")}</span></div>
+      {mesesLibro.map((b)=><div key={b.k} className="acl-mes">
+        <p className="acl-mt">{b.mes}</p>
+        {b.previo!=null&&<div className="acl-r acl-prev"><span className="acl-f"/><span className="acl-c">{t("acc.lnOpening")}</span><span className="acl-d acl-v"/><span className="acl-h acl-v"/><span className="acl-s" style={{color:colorSaldo(b.previo)}}>{sal(b.previo)}</span></div>}
+        {b.filas.map((f)=>{const debe=f.amt<0;const esCargo=f.tipo==="cargo";const op=esCargo&&!!abierto[f.id];const nota=notaDe(f);
+          const metodo=f.tipo==="pagoOp"||f.tipo==="pagoCC"?metodoTxt(f.metodo):"";
+          const cuerpo=<>
+            <span className="acl-f">{fechaCorta(f.dia)}</span>
+            <span className="acl-c">
+              <span className="acl-t">{concepto(f)}{metodo&&<span className="acl-m"> · {metodo}</span>}{f.pendiente&&<span className="acl-p"> · {t("acc.toPay")}</span>}{esCargo&&<svg className="acl-ch" aria-hidden="true" width="11" height="11" viewBox="0 0 12 12" style={{transform:op?"rotate(180deg)":"none"}}><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>}</span>
+              {(nota||f.recibo)&&<span className="acl-sub">{nota&&<span style={{overflowWrap:"anywhere"}}>{nota}</span>}{f.recibo&&<a className="acl-a" href={f.recibo} target="_blank" rel="noreferrer">{t("acc.receipt")} ↗</a>}</span>}
+            </span>
+            <span className={debe?"acl-d":"acl-d acl-v"}>{debe&&<><span className="acl-sg">−</span>{num(-f.amt)}</>}</span>
+            <span className={debe?"acl-h acl-v":"acl-h"}>{!debe&&<><span className="acl-sg">+</span>{num(f.amt)}</>}</span>
+            <span className="acl-s" style={{color:colorSaldo(f.saldo)}}><span className="acl-sl">{t("acc.colBalance")} </span>{sal(f.saldo)}</span>
+          </>;
+          return <div key={f.id}>
+            {esCargo?<button className="acl-r acl-btn" onClick={()=>toggle(f.id)} aria-expanded={op}>{cuerpo}</button>:<div className="acl-r">{cuerpo}</div>}
+            {op&&<div className="acl-det">
+              {Costo(f)}
+              {f.code&&onOpenOp&&<button onClick={()=>onOpenOp(f.code)} style={{marginTop:10,padding:"8px 14px",fontSize:12,fontWeight:700,borderRadius:9,border:"1px solid rgba(140,200,245,0.35)",background:"rgba(140,200,245,0.08)",color:SKY,cursor:"pointer"}}>{t("acc.viewImport")} {f.code} →</button>}
+            </div>}
+          </div>;})}
+      </div>)}
     </div>}
-    <style>{`@media (max-width:600px){.ac-acc-det{padding-left:12px!important}.ac-lib-row{grid-template-columns:minmax(0,1fr) 74px 74px!important;gap:8px!important;padding-left:12px!important;padding-right:12px!important}.ac-lib-tit{font-size:13px!important}.ac-lib-n{font-size:12.5px!important}.ac-lib-m1{display:none!important}.ac-lib-m2{display:inline!important}}`}</style>
+    {/* Todo por clases (nada de grid en el style): en el celular cada renglón pasa a dos líneas, con el importe
+        con signo arriba y el saldo abajo. */}
+    <style>{`.acl{border-top:1px solid rgba(255,255,255,.16)}
+.acl-r{display:grid;grid-template-columns:64px minmax(0,1fr) 108px 108px 116px;column-gap:14px;align-items:baseline;width:100%;margin:0;padding:10px 0;border:0;border-bottom:1px solid rgba(255,255,255,.06);border-radius:0;background:none;text-align:left;font:inherit;color:inherit}
+.acl-head{padding:9px 0;border-bottom:1px solid rgba(255,255,255,.16)}
+.acl-head span{font-size:10px!important;font-weight:800!important;letter-spacing:.09em;text-transform:uppercase;color:rgba(255,255,255,.45)!important}
+.acl-mt{margin:0;padding:26px 0 9px;font-size:14.5px;font-weight:800;color:#fff;letter-spacing:-.01em;border-bottom:1px solid rgba(255,255,255,.16)}
+.acl-f{font-size:12.5px;color:rgba(255,255,255,.55);font-variant-numeric:tabular-nums;white-space:nowrap;line-height:20px}
+.acl-c{min-width:0}
+.acl-t{display:block;font-size:13.5px;font-weight:600;color:#fff;line-height:20px}
+.acl-m{font-weight:500;color:rgba(255,255,255,.55)}
+.acl-p{font-weight:700;color:#fb923c}
+.acl-ch{margin-left:7px;color:#8CC8F5;vertical-align:-1px;transition:transform .15s}
+.acl-sub{display:flex;flex-wrap:wrap;align-items:center;column-gap:12px;row-gap:2px;margin-top:2px;font-size:11.5px;color:rgba(255,255,255,.5);line-height:18px}
+.acl-a{color:#8CC8F5;font-weight:700;text-decoration:underline;text-underline-offset:3px;padding:3px 0;white-space:nowrap}
+.acl-d,.acl-h,.acl-s{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13.5px;line-height:20px}
+.acl-d{color:#fff;font-weight:600}
+.acl-h{color:#4ade80;font-weight:700}
+.acl-s{font-weight:700}
+.acl-sg,.acl-sl{display:none}
+.acl-prev .acl-c{font-size:12.5px;color:rgba(255,255,255,.55);line-height:20px}
+.acl-btn{cursor:pointer}
+.acl-btn:hover{background:rgba(255,255,255,.03)}
+.acl-det{padding:6px 0 14px 78px;border-bottom:1px solid rgba(255,255,255,.06)}
+@media (max-width:640px){
+.acl-head{display:none}
+.acl-r{grid-template-columns:48px minmax(0,1fr) auto;grid-template-rows:auto 1fr;column-gap:10px;row-gap:1px;padding:11px 0;align-items:start}
+.acl-f{grid-column:1;grid-row:1 / span 2}
+.acl-c{grid-column:2;grid-row:1 / span 2}
+.acl-d,.acl-h{grid-column:3;grid-row:1;align-self:start}
+.acl-s{grid-column:3;grid-row:2;align-self:start;font-size:11.5px;font-weight:600;line-height:17px}
+.acl-v{display:none}
+.acl-sg{display:inline}
+.acl-sl{display:inline;color:rgba(255,255,255,.4);font-weight:500}
+.acl-prev .acl-s{grid-row:1;font-size:13px;line-height:20px}
+.acl-prev .acl-sl{display:none}
+.acl-mt{padding-top:22px}
+.acl-det{padding-left:0}
+}`}</style>
   </div>;
 }
 function InternationalPaymentsPage({client,token}){
