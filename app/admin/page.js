@@ -15747,7 +15747,7 @@ const agpTxt=(v)=>v==null||v===""?"":String(v).replace(".",",");
 // anterior con el blue en 1730): "¿por qué no lo está actualizando el sistema?".
 async function agpTcRef(token){
   try{const r=await fetchDolar({signal:AbortSignal.timeout(2500)});if(r.ok){const d=await r.json();if(Number(d?.venta)>0)return Number(d.venta);}}catch{}
-  try{const r=await dq("cc_solfin_movements",{token,filters:"?provisional_rate=not.is.null&select=provisional_rate&order=date.desc,created_at.desc&limit=1"});const v=Number(Array.isArray(r)&&r[0]?.provisional_rate);if(v>0)return v;}catch{}
+  try{const r=await dq("cc_solfin_movements",{token,filters:"?provisional_rate=not.is.null&mybox_entry_id=is.null&select=provisional_rate&order=date.desc,created_at.desc&limit=1"});const v=Number(Array.isArray(r)&&r[0]?.provisional_rate);if(v>0)return v;}catch{}
   return 0;
 }
 const esPdfUrl=(u)=>/\.pdf($|\?)/i.test(String(u||""));
