@@ -11,7 +11,7 @@
 // y una operación conserva los suyos aunque se vuelva a generar.
 // Los PDF de dirección viven en un bucket privado (traen nombre y teléfono del depósito): no van al repo.
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { callClaudeText, limpiarJson, HAIKU_MODEL } from "../../../../lib/anthropic";
+import { callClaudeText, limpiarJson } from "../../../../lib/anthropic";
 import { etiquetasDe, etiquetasPdf } from "../../../../lib/etiqueta-lcl";
 import { guiaPdf } from "../../../../lib/guia-etiquetado";
 import { prefillEtiquetas } from "../../../../lib/op-desde-cotizacion";
@@ -49,8 +49,10 @@ const limpiar = (ps) => (Array.isArray(ps) ? ps : []).slice(0, 80).map((p) => ({
   cajas: (Array.isArray(p?.cajas) ? p.cajas : []).slice(0, 120).map((c) => ({ n: entero(c?.n, 2000), qty: entero(c?.qty, 1e6), largo: dec(c?.largo), ancho: dec(c?.ancho), alto: dec(c?.alto), peso: dec(c?.peso) })).filter((c) => c.n > 0),
 })).filter((p) => p.cajas.length || p.descripcion);
 // ── Nombre de cada producto en chino, para la guía del proveedor ──
-// Se traduce una vez (modelo barato, una fracción de centavo) y queda guardado con el producto; si la
-// descripción cambia se vuelve a traducir. Si falla, la guía sale igual con el nombre como está cargado.
+// Se traduce una sola vez y queda guardado con el producto; si la descripción cambia se vuelve a traducir.
+// Va con el modelo principal: el barato dejaba palabras sin traducir, y es lo que lee el proveedor (son
+// pocas palabras: menos de un centavo de dólar por operación). Si falla, la guía sale igual con el nombre
+// como está cargado.
 const CHINO = /[\u3400-\u9fff]/;
 const heredarZh = (ps, previos) => {
   const m = new Map((previos || []).filter((p) => p?.sku && p?.zh).map((p) => [p.sku, p]));
@@ -63,8 +65,8 @@ async function conChino(ps) {
   let zh = [];
   try {
     const out = await callClaudeText({
-      model: HAIKU_MODEL, feature: "etiquetado-zh", max_tokens: 2000,
-      system: "Traducís al chino simplificado nombres de productos de una importación, para que el proveedor chino reconozca cada uno en su propia lista de empaque. Usá el nombre corto y habitual del rubro, como lo escribiría una fábrica. Dejá tal cual los modelos, códigos, marcas, medidas y números. Si un nombre ya está en chino, devolvelo igual. Respondé SOLO con JSON: {\"zh\":[\"…\"]}, un texto por cada nombre y en el mismo orden.",
+      feature: "etiquetado-zh", max_tokens: 2000,
+      system: "Traducís al chino simplificado nombres de productos de una importación, para que el proveedor chino reconozca cada uno en su propia lista de empaque. Usá el nombre con el que la industria china llama a ese producto (el que pondría una fábrica en su packing list), corto. Traducí todo: no dejes palabras en español ni en inglés, salvo marcas, modelos, códigos, medidas y siglas técnicas (LED, USB, PVC). Si un nombre ya está en chino, devolvelo igual. Respondé SOLO con JSON: {\"zh\":[\"…\"]}, un texto por cada nombre y en el mismo orden.",
       user: JSON.stringify(nombres),
     });
     const j = JSON.parse(limpiarJson(out));
