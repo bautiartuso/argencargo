@@ -5064,7 +5064,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         cuit:opClient?.cuit||"",
         name:`${(opClient?.last_name||"").trim()} ${(opClient?.first_name||"").trim()}`.trim()||"",
         address:`${opClient?.street||""}${opClient?.floor_apt?" "+opClient.floor_apt:""}${opClient?.city?" - "+opClient.city:""}${opClient?.province?", "+opClient.province:""}`.trim(),
-        tax_condition:opClient?.tax_condition==="responsable_inscripto"?"IVA Responsable Inscripto":opClient?.tax_condition==="monotributo"?"Responsable Monotributo":opClient?.tax_condition==="exento"?"IVA Exento":"Consumidor Final",
+        tax_condition:opClient?.tax_condition==="responsable_inscripto"?"IVA Responsable Inscripto":opClient?.tax_condition==="monotributista"||opClient?.tax_condition==="monotributo"?"Responsable Monotributo":opClient?.tax_condition==="exento"?"IVA Exento":"Consumidor Final",
         exchange_rate:String(op.exchange_rate||op.collection_exchange_rate||""),
       };
       const [f,setF]=[facturaModal.form||defaults,(patch)=>setFacturaModal(p=>({...p,form:{...(p.form||defaults),...patch}}))];
@@ -12103,7 +12103,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
           </div>
         </div>:<>
         {(()=>{
-          const condCli=c=>c.tax_condition==="responsable_inscripto"?"RI":c.tax_condition==="monotributo"?"Monotributo":"Cons. final";
+          const condCli=c=>c.tax_condition==="responsable_inscripto"?"RI":c.tax_condition==="monotributista"||c.tax_condition==="monotributo"?"Monotributo":"Cons. final";
           const oficina=savedAddrs.find(a=>a.is_default)||savedAddrs.find(a=>/loreto/i.test(a.label||""))||savedAddrs.find(a=>/loreto/i.test(a.address||""));const oficinas=oficina?[oficina]:[];const guardados=savedAddrs;
           const Chip=({on,icon,main,sub,color,title,active,onDel})=><div style={{display:"inline-flex",alignItems:"stretch",borderRadius:11,border:`1px solid ${active?color:color+"44"}`,background:active?color+"22":color+"0d",transition:"all 120ms"}} onMouseEnter={e=>{e.currentTarget.style.background=color+"22";e.currentTarget.style.borderColor=color;}} onMouseLeave={e=>{e.currentTarget.style.background=active?color+"22":color+"0d";e.currentTarget.style.borderColor=active?color:color+"44";}}>
             <button type="button" onClick={on} title={title} style={{display:"inline-flex",alignItems:"center",gap:9,height:40,padding:"0 12px 0 9px",border:"none",background:"transparent",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left"}}>
@@ -20185,7 +20185,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
             <input className="qc-in" value={clientName} onChange={e=>{setClientName(e.target.value);setClientId("");setShowClientList(true);}} onFocus={()=>setShowClientList(true)} onBlur={()=>setTimeout(()=>setShowClientList(false),180)} placeholder="Código o nombre" style={clientId?{paddingRight:96}:undefined}/>
             {clientId&&<span className="qc-tag">DEL SISTEMA</span>}
             {showClientList&&(()=>{const q=clientName.trim().toLowerCase();const matches=allClients.filter(c=>{if(!q)return true;const s=`${c.client_code||""} ${c.first_name||""} ${c.last_name||""}`.toLowerCase();return s.includes(q);}).slice(0,8);return matches.length>0&&<div className="qc-drop">
-              {matches.map(c=>{const name=`${c.first_name||""} ${c.last_name||""}`.trim();const taxLabel=c.tax_condition==="responsable_inscripto"?"RI":c.tax_condition==="monotributo"?"Mono":"";return <div key={c.id} onMouseDown={e=>e.preventDefault()} onClick={()=>{setClientId(c.id);setClientName(name);if(c.tax_condition==="responsable_inscripto"||c.tax_condition==="monotributo")setTaxCond(c.tax_condition);setShowClientList(false);}}>
+              {matches.map(c=>{const name=`${c.first_name||""} ${c.last_name||""}`.trim();const regimenCli=c.tax_condition==="monotributista"?"monotributo":c.tax_condition;const taxLabel=regimenCli==="responsable_inscripto"?"RI":regimenCli==="monotributo"?"Mono":"";return <div key={c.id} onMouseDown={e=>e.preventDefault()} onClick={()=>{setClientId(c.id);setClientName(name);if(regimenCli==="responsable_inscripto"||regimenCli==="monotributo")setTaxCond(regimenCli);setShowClientList(false);}}>
                 <span><strong style={{fontFamily:"monospace",color:IC}}>{c.client_code||"—"}</strong> <span style={{color:"rgba(255,255,255,0.85)"}}>{name||"(sin nombre)"}</span></span>
                 {taxLabel&&<span style={{fontSize:10,fontWeight:700,padding:"2px 6px",borderRadius:4,background:"rgba(255,255,255,0.08)",color:"rgba(255,255,255,0.7)"}}>{taxLabel}</span>}
               </div>;})}
