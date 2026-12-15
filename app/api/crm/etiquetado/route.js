@@ -2,7 +2,7 @@
 //   GET                → operaciones para etiquetar, las ya generadas y los PDF de dirección de envío
 //   GET ?cuenta=1      → solo cuántas esperan (el globo del menú del CRM)
 //   GET ?op=AC-0000    → una operación LCL/FCL cualquiera, para etiquetarla aunque no esté en la lista
-//   GET ?zip=<op_id>   → el zip: «Outside labels.pdf» + el PDF de la dirección de envío
+//   GET ?zip=<op_id>   → el zip: «Outside labels.pdf» + la guía para el proveedor, en chino + el PDF de la dirección de envío
 //   POST {accion}      → guardar | generar | descartar | leer (packing con IA) | subir_direccion | quitar_direccion
 // Para etiquetar aparecen solas las operaciones LCL/FCL en su primera etapa, creadas desde que existe
 // esta pantalla, y las que alguien abrió por código y dejó guardadas a medias; salen de la lista al
@@ -11,8 +11,9 @@
 // y una operación conserva los suyos aunque se vuelva a generar.
 // Los PDF de dirección viven en un bucket privado (traen nombre y teléfono del depósito): no van al repo.
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { callClaudeText, limpiarJson } from "../../../../lib/anthropic";
+import { callClaudeText, limpiarJson, HAIKU_MODEL } from "../../../../lib/anthropic";
 import { etiquetasDe, etiquetasPdf } from "../../../../lib/etiqueta-lcl";
+import { guiaPdf } from "../../../../lib/guia-etiquetado";
 import { prefillEtiquetas } from "../../../../lib/op-desde-cotizacion";
 import { armarZip } from "../../../../lib/zip";
 
@@ -21,6 +22,7 @@ export const maxDuration = 60;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const DESDE = "2026-12-15";
 const CARPETA = "direcciones";
+const GUIA = "贴标说明 Labeling instructions.pdf";
 const sbh = (extra = {}) => { const k = process.env.SUPABASE_SERVICE_ROLE; return { apikey: k, Authorization: `Bearer ${k}`, ...extra }; };
 const leer = (p) => fetch(`${SB_URL}/rest/v1${p}`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
 const esUuid = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ""));
@@ -46,6 +48,34 @@ const limpiar = (ps) => (Array.isArray(ps) ? ps : []).slice(0, 80).map((p) => ({
   descripcion: String(p?.descripcion || "").replace(/\s+/g, " ").trim().slice(0, 160),
   cajas: (Array.isArray(p?.cajas) ? p.cajas : []).slice(0, 120).map((c) => ({ n: entero(c?.n, 2000), qty: entero(c?.qty, 1e6), largo: dec(c?.largo), ancho: dec(c?.ancho), alto: dec(c?.alto), peso: dec(c?.peso) })).filter((c) => c.n > 0),
 })).filter((p) => p.cajas.length || p.descripcion);
+// ── Nombre de cada producto en chino, para la guía del proveedor ──
+// Se traduce una vez (modelo barato, una fracción de centavo) y queda guardado con el producto; si la
+// descripción cambia se vuelve a traducir. Si falla, la guía sale igual con el nombre como está cargado.
+const CHINO = /[\u3400-\u9fff]/;
+const heredarZh = (ps, previos) => {
+  const m = new Map((previos || []).filter((p) => p?.sku && p?.zh).map((p) => [p.sku, p]));
+  return ps.map((p) => { const a = p.sku && m.get(p.sku); return a && a.descripcion === p.descripcion ? { ...p, zh: a.zh } : p; });
+};
+async function conChino(ps) {
+  const faltan = ps.filter((p) => !p.zh && p.descripcion);
+  if (!faltan.length) return { productos: ps, cambio: false };
+  const nombres = [...new Set(faltan.map((p) => p.descripcion))];
+  let zh = [];
+  try {
+    const out = await callClaudeText({
+      model: HAIKU_MODEL, feature: "etiquetado-zh", max_tokens: 2000,
+      system: "Traducís al chino simplificado nombres de productos de una importación, para que el proveedor chino reconozca cada uno en su propia lista de empaque. Usá el nombre corto y habitual del rubro, como lo escribiría una fábrica. Dejá tal cual los modelos, códigos, marcas, medidas y números. Si un nombre ya está en chino, devolvelo igual. Respondé SOLO con JSON: {\"zh\":[\"…\"]}, un texto por cada nombre y en el mismo orden.",
+      user: JSON.stringify(nombres),
+    });
+    const j = JSON.parse(limpiarJson(out));
+    if (Array.isArray(j?.zh) && j.zh.length === nombres.length) zh = j.zh;
+  } catch (e) { console.error("[etiquetado] nombres en chino", e?.message); }
+  const de = new Map(nombres.map((n, i) => [n, String(zh[i] || "").replace(/\s+/g, " ").trim().slice(0, 80)]));
+  let cambio = false;
+  const productos = ps.map((p) => { const t = !p.zh && de.get(p.descripcion); if (t && CHINO.test(t)) { cambio = true; return { ...p, zh: t }; } return p; });
+  return { productos, cambio };
+}
+
 const contar = (ps) => (ps || []).reduce((s, p) => s + (p.cajas || []).reduce((t, c) => t + (Number(c.n) || 0), 0), 0);
 const rangoSkus = (ps) => { const s = (ps || []).map((p) => p.sku).filter(Boolean); return s.length > 1 ? `${s[0]} a ${s[s.length - 1]}` : s[0] || ""; };
 const resumenDe = (ps, op) => (ps || []).map((p) => p.descripcion).filter(Boolean).join(" · ") || op.description || "";
@@ -121,8 +151,15 @@ export async function GET(req) {
     const cliente = op.clients?.client_code || "";
     const etiquetas = etiquetasDe(cliente, fila.productos || []);
     if (!etiquetas.length) return mal("No hay cajas cargadas", 404);
-    const archivos = [{ nombre: "Outside labels.pdf", datos: await etiquetasPdf(etiquetas) }];
-    if (fila.direccion) { const pdf = await bajarDireccion(fila.direccion); if (pdf) archivos.push({ nombre: fila.direccion, datos: pdf }); }
+    // Las generadas antes de que existiera la guía no tienen los nombres en chino: se completan acá y quedan guardados.
+    const { productos: conZh, cambio } = await conChino(fila.productos || []);
+    if (cambio) await fetch(`${SB_URL}/rest/v1/lcl_etiquetas?operation_id=eq.${zip}`, { method: "PATCH", headers: sbh({ "Content-Type": "application/json", Prefer: "return=minimal" }), body: JSON.stringify({ productos: conZh }) }).catch(() => null);
+    const direccion = fila.direccion ? await bajarDireccion(fila.direccion) : null;
+    const archivos = [
+      { nombre: "Outside labels.pdf", datos: await etiquetasPdf(etiquetas) },
+      { nombre: GUIA, datos: await guiaPdf({ cliente, operacion: op.operation_code, productos: conZh, direccion: direccion ? fila.direccion : "" }) },
+    ];
+    if (direccion) archivos.push({ nombre: fila.direccion, datos: direccion });
     const nombre = `${[cliente, op.operation_code, rangoSkus(fila.productos)].filter(Boolean).join(" - ")}.zip`;
     const ascii = nombre.replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "");
     return new Response(armarZip(archivos), { headers: { "Content-Type": "application/zip", "Content-Disposition": `attachment; filename="${ascii}"`, "x-nombre": encodeURIComponent(nombre), "Cache-Control": "no-store" } });
@@ -222,6 +259,7 @@ export async function POST(req) {
     const propios = new Set((fila?.productos || []).map((p) => p.sku).filter(Boolean));
     const vistos = new Set();
     let productos = limpiar(b.productos).map((p) => { const ok = p.sku && propios.has(p.sku) && !vistos.has(p.sku); if (ok) vistos.add(p.sku); return { ...p, sku: ok ? p.sku : "" }; });
+    productos = heredarZh(productos, fila?.productos);   // el nombre en chino ya traducido se conserva
     const dirs = await direcciones();
     const direccion = dirs.includes(b.direccion) ? b.direccion : dirs[0] || null;
 
@@ -245,6 +283,7 @@ export async function POST(req) {
     }
     const cola = [...libres, ...nuevos];
     productos = productos.map((p) => (p.sku ? p : { ...p, sku: cola.shift() }));
+    productos = (await conChino(productos)).productos;
     const f = await guardarFila({ productos, direccion, generated_at: new Date().toISOString(), generated_by: u.id, descartada_at: null });
     return f ? Response.json({ ok: true, productos: f.productos, etiquetas: contar(f.productos) }) : mal("No se pudieron guardar las etiquetas", 502);
   }

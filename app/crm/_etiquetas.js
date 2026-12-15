@@ -4,7 +4,8 @@
 // cuando el cliente toca «Avanzar» en el presupuesto, o las cargadas a mano). Por cada una: se sube el
 // packing (Excel, PDF o foto) y lo lee la IA, o se cargan las cajas a mano; «Generar» numera los SKU
 // (uno por producto, AC-00001 en adelante) y baja un zip con «Outside labels.pdf» (una etiqueta de
-// 100 × 150 mm por caja) y el PDF de la dirección de envío.
+// 100 × 150 mm por caja), la guía en chino para el proveedor (qué SKU es cada producto y qué números de
+// bulto le tocan) y el PDF de la dirección de envío.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { C, Btn, Titulo, Cargando, Vacio, Fila, Codigo, Volver, Opciones, inp } from "../gi/_base";
 import { api, fechaCorta, Accion } from "./_comun";
