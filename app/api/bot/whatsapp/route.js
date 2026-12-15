@@ -236,7 +236,7 @@ function motivoFecha(l, feriados) {
   return "";
 }
 function estadoAcred(acreditado, noAcredita) {
-  if (acreditado?.ok) return acreditado.cierra ? " · ✅ ACREDITADO (cobro cerrado)" : ` · 🟡 ACREDITADO PARCIAL (falta USD ${Number(acreditado.restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })})`;
+  if (acreditado?.ok) return acreditado.cierra ? ` · ✅ ACREDITADO (cobro cerrado${acreditado.tambien?.length ? `; cubre también ${acreditado.tambien.map((t) => t.op).join(" y ")}` : ""})` : ` · 🟡 ACREDITADO PARCIAL (falta USD ${Number(acreditado.restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })})`;
   if (acreditado?.duplicado) return " · ↩️ ya estaba acreditado (misma referencia)";
   if (noAcredita) return ` · ⛔ no acreditado: ${noAcredita}`;
   return "";
@@ -584,6 +584,7 @@ export async function POST(req) {
       let lectura = null;
       let opDest = null;
       let esperadoArs = null;
+      let esperadoGrupoUsd = null; // total de las operaciones coordinadas juntas, si lo pagado coincide con eso
       let tcBlue = 0;
       let acreditado = null;   // resultado de la acreditación automática (ok / duplicado)
       let noAcredita = "";     // motivo por el que NO se acreditó sola
@@ -625,6 +626,17 @@ export async function POST(req) {
               }
             }
           }
+          // Operaciones coordinadas juntas (15/12/2026): el aviso le pide un solo total. Si pagó eso, el monto
+          // esperado es el del grupo (no "pagó de más") y la acreditación lo reparte entre ellas.
+          if (lectura?.es_comprobante && Number(lectura.monto) > 0 && opDest?.entrega?.grupo) {
+            const grupo = (mias.operaciones || []).filter((o) => o.entrega?.grupo === opDest.entrega.grupo && Number(o.saldo_usd) > 0);
+            const totalGrupo = grupo.reduce((a, o) => a + Number(o.saldo_usd), 0);
+            const usdPagado = lectura.moneda === "USDT" || lectura.moneda === "USD" ? Number(lectura.monto) : tcBlue > 0 ? Number(lectura.monto) / tcBlue : 0;
+            if (grupo.length > 1 && usdPagado > 0 && Math.abs(totalGrupo - usdPagado) / totalGrupo <= 0.05) {
+              esperadoGrupoUsd = Math.round(totalGrupo * 100) / 100;
+              if (tcBlue > 0) esperadoArs = Math.round(totalGrupo * tcBlue);
+            }
+          }
           if (up.ok) {
             const fileUrl = `${SB_URL}/storage/v1/object/public/solfin-comprobantes/${path}`;
             guardado = fileUrl;
@@ -659,7 +671,7 @@ export async function POST(req) {
               if (Array.isArray(ya?.body) && ya.body.length) { acreditado = { duplicado: true, ref: refYa }; noAcredita = ""; }
             }
           }
-          const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, opDest ? Number(opDest.saldo_usd) || null : null) + estadoAcred(acreditado, noAcredita);
+          const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
           if (up.ok) {
             const fileUrl = guardado;
             if (opDest) {
@@ -732,7 +744,7 @@ export async function POST(req) {
           }
         }
       } catch (e) { console.error("[bot/whatsapp] media", e.message); }
-      const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, opDest ? Number(opDest.saldo_usd) || null : null) + estadoAcred(acreditado, noAcredita);
+      const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
       logContent = resumen;
       logExtra = { media_url: guardado ? guardado.split(" · ")[0] : null, media_type: msg.type === "document" ? "document" : "image" };
       await notifyAdmins(acreditado?.ok ? (acreditado.cierra ? "✅ Cobro acreditado por Argy" : "🟡 Cobro parcial acreditado por Argy") : "🧾 Comprobante por WhatsApp", `${phone}${opDest ? ` · ${opDest.op}` : ""} — ${resumen}${acreditado?.ok ? "" : ". Verificar y registrar el cobro a mano."}`);
@@ -757,11 +769,17 @@ export async function POST(req) {
         // que se le pasó el monto en pesos y el del pago, la diferencia queda para Argencargo y no se le
         // menciona. Solo un sobrante grande (pago duplicado, error) se deriva al equipo.
         const excedenteGrande = Number(acreditado.excedente || 0) > Math.max(5, Number(acreditado.saldo_antes || 0) * 0.06);
+        // El mismo pago cubrió otras operaciones coordinadas juntas: se le dice cuáles quedan pagas (o qué falta).
+        const tamb = Array.isArray(acreditado.tambien) ? acreditado.tambien : [];
+        const faltanG = tamb.filter((t) => Number(t.restante) > 0);
+        const grupoTxt = !tamb.length ? "" : !faltanG.length
+          ? ` El MISMO pago cubrió también ${tamb.map((t) => t.op).join(" y ")} (coordinadas juntas): TODAS quedan pagas, decíselo nombrándolas. NO digas que pagó de más.`
+          : ` El mismo pago se aplicó también a ${tamb.map((t) => t.op).join(" y ")}; ${faltanG.map((t) => `de ${t.op} FALTA ${usd(t.restante)}${acreditado.metodo === "cripto" ? "" : ` ≈ ${ars(t.restante * acreditado.tc)}`}`).join(", ")}: decíselo con claridad y pedile que transfiera el resto y mande el comprobante. NO digas que pagó de más.`;
         if (excedenteGrande) await notifyAdmins("💰 Pagó bastante de más", `${acreditado.op}: se acreditó ${pagoTxt} y sobran ${usd(acreditado.excedente)} sobre un saldo de ${usd(acreditado.saldo_antes)}. Revisar si corresponde devolver o dejar a favor.`).catch(() => {});
         text = acreditado.metodo === "cripto" && !acreditado.cierra
           ? `[PAGO PARCIAL acreditado por el sistema: ${pagoTxt} (cripto, se toma 1 USDT = 1 USD) de la operación ${acreditado.op}. FALTA ${usd(acreditado.restante)}. Decile con claridad que se acreditó ese pago y cuánto falta, y pedile que envíe el resto en USDT por TRC-20 a la misma billetera y mande el comprobante. ${entregaTxt}]`
           : acreditado.cierra
-          ? `[PAGO ACREDITADO ✅ por el sistema: ${pagoTxt} de la operación ${acreditado.op}. La carga queda PAGA, sin saldo.${excedenteGrande ? ` Pagó bastante de más (${usd(acreditado.excedente)}): decile que el equipo revisa esa diferencia y le escribe.` : acreditado.excedente > 0 ? " NO menciones ninguna diferencia, sobrante ni saldo a favor: está pago y listo." : ""} Confirmale que quedó acreditado (monto en *negrita*). ${entregaTxt}]`
+          ? `[PAGO ACREDITADO ✅ por el sistema: ${pagoTxt} de la operación ${acreditado.op}. La carga queda PAGA, sin saldo.${grupoTxt}${excedenteGrande ? ` Pagó bastante de más (${usd(acreditado.excedente)}): decile que el equipo revisa esa diferencia y le escribe.` : acreditado.excedente > 0 ? " NO menciones ninguna diferencia, sobrante ni saldo a favor: está pago y listo." : ""} Confirmale que quedó acreditado (monto en *negrita*). ${entregaTxt}]`
           : `[PAGO PARCIAL acreditado por el sistema: ${ars(acreditado.monto_ars)} (${usd(acreditado.usd)} al cambio del día — no le digas el valor del tipo de cambio) de la operación ${acreditado.op}. FALTA ${usd(acreditado.restante)} ≈ ${ars(acreditado.restante * acreditado.tc)}.${acreditado.restante <= Math.max(5, acreditado.saldo_antes * 0.06) ? " Es un saldo chico: seguramente por la diferencia de tipo de cambio entre el día en que se le informó el monto y el del pago — decíselo así." : ""} Decile con claridad que se acreditó ese pago y cuánto falta, y pedile que transfiera el resto y mande el comprobante. ${entregaTxt}]`;
       } else if (acreditado?.duplicado) {
         text = `[Ese comprobante YA estaba acreditado (misma referencia ${acreditado.ref}). Decile que ese pago ya está registrado y no hace falta reenviarlo.]`;

@@ -220,6 +220,10 @@ export async function GET(req) {
 // movimiento en la CC de la financiera (SolFin, comisión 2,5 %) + collected_amount en la op.
 // Cierra el cobro si lo pagado alcanza el saldo (tolerancia USD 1 o 0,5 %); si es parcial,
 // deja el cobro abierto y devuelve lo que falta para que el bot se lo diga al cliente.
+// Una sola transferencia por varias operaciones coordinadas juntas (15/12/2026): el aviso le pide al
+// cliente el total del grupo. Lo que sobra de la operación que recibe el pago y corresponde a las otras
+// queda como saldo a favor (el mismo movimiento "overpayment" del cobro a mano) y la base lo aplica a esas
+// operaciones (aplicar_saldo_cc). Lo que sobre más allá del grupo sigue siendo excedente a revisar.
 async function acreditar(body) {
   const op = await findOp(body.op);
   if (!op) return { error: `Operación ${body.op} no encontrada`, status: 404 };
@@ -276,11 +280,45 @@ async function acreditar(body) {
   const cierraReal = cierra;
   const cotizado = Array.isArray(op.payment_split) ? op.payment_split.reduce((a, p) => a + Number(p.amount || 0), 0) : 0;
   const diferenciaPresupuesto = 0;
-  const upd = { collected_amount: newTotal, collection_method: cripto ? "cripto" : "transferencia", collection_currency: "USD", collection_date: hoy };
+  const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
+  const usdTxt = (n) => `USD ${Number(n).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // Las otras operaciones del mismo grupo de entrega, listas para retirar, con lo que les falta pagar.
+  const hermanas = async () => {
+    const r = await sb(`/operations?delivery_group_id=eq.${op.delivery_group_id}&client_id=eq.${op.client_id}&id=neq.${op.id}&status=eq.entregada&select=id,operation_code,budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,operation_client_payments(amount_usd)&order=created_at.asc`);
+    return (Array.isArray(r.body) ? r.body : []).map((h) => ({ ...h, pend: h.is_collected ? 0 : saldoOf(h, (h.operation_client_payments || []).reduce((a, x) => a + Number(x.amount_usd || 0), 0)) }));
+  };
+  const antes = restante < -0.01 && op.delivery_group_id && op.client_id ? (await hermanas()).filter((h) => h.pend > 0.01) : [];
+  const pendGrupo = r2(antes.reduce((a, h) => a + h.pend, 0));
+  const alGrupo = pendGrupo > 0.01 ? r2(Math.min(-restante, pendGrupo)) : 0;
+  const upd = { collected_amount: r2(newTotal - alGrupo), collection_method: cripto ? "cripto" : "transferencia", collection_currency: "USD", collection_date: hoy };
   if (cierra) upd.is_collected = true;
   await sb(`/operations?id=eq.${op.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(upd) });
-  await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: op.id, type: "note", direction: "in", content: `✅ Cobro acreditado automáticamente por Argy: ${cripto ? `USDT ${usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })} (TRC-20)` : `ARS ${monto.toLocaleString("es-AR")} (USD ${usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })} al TC ${tc})`}${cierraReal ? " — cobro cerrado" : diferenciaPresupuesto > 0 ? ` — ⚠️ pagó lo cotizado (USD ${cotizado.toLocaleString("es-AR", { minimumFractionDigits: 2 })}) pero el presupuesto actual es mayor: diferencia USD ${diferenciaPresupuesto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : ` — queda saldo USD ${Math.max(0, restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })}`}` }) });
-  return { ok: true, metodo: cripto ? "cripto" : "transferencia", op: op.operation_code, usd, monto_ars: cripto ? null : monto, tc, saldo_antes: saldoAntes, cotizado, restante: cierra ? 0 : Math.max(0, restante), excedente: restante < 0 ? Math.round(-restante * 100) / 100 : 0, cierra, cobro_cerrado: cierraReal, diferencia_presupuesto: diferenciaPresupuesto, entrega: { dia: op.delivery_day, franja: op.delivery_slot, modalidad: op.delivery_choice, confirmada: !!op.delivery_confirmed_at, entregada: !!op.delivery_completed_at } };
+  const tambien = [];
+  if (alGrupo > 0) {
+    const previo = await sb(`/client_account_movements?operation_id=eq.${op.id}&type=eq.overpayment&select=id,amount_usd&limit=1`);
+    const mv = Array.isArray(previo.body) ? previo.body[0] : null;
+    const alta = mv
+      ? await sb(`/client_account_movements?id=eq.${mv.id}`, { method: "PATCH", body: JSON.stringify({ amount_usd: r2(Number(mv.amount_usd || 0) + alGrupo) }) })
+      : await sb(`/client_account_movements`, { method: "POST", body: JSON.stringify({ client_id: op.client_id, operation_id: op.id, type: "overpayment", amount_usd: alGrupo, description: `Excedente de ${op.operation_code}` }) });
+    if (Array.isArray(alta.body) && alta.body[0]?.id) {
+      // La base aplica el saldo a una operación por vez (la más vieja con saldo): una pasada por cada una.
+      for (let i = 0; i < antes.length; i++) await sb(`/rpc/aplicar_saldo_cc`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ cid: op.client_id, excluir_op: op.id }) });
+      const despues = await hermanas();
+      const tolG = Math.max(1, (saldoAntes + pendGrupo) * 0.005);
+      for (const h of antes) {
+        const d = despues.find((x) => x.id === h.id);
+        const falta = d ? d.pend : h.pend, aplicado = r2(h.pend - falta);
+        // Le falta un resto chico por el tipo de cambio: se da por paga, igual que con una sola operación.
+        const porTc = aplicado > 0 && falta > 0.01 && falta <= tolG;
+        if (porTc) await sb(`/operations?id=eq.${h.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ is_collected: true, collection_date: hoy }) });
+        tambien.push({ op: h.operation_code, aplicado, restante: porTc || falta <= 0.01 ? 0 : falta });
+        if (aplicado > 0) await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: h.id, type: "note", direction: "in", content: `✅ Cubierta con la transferencia acreditada en ${op.operation_code} (un solo pago por las operaciones coordinadas juntas): ${usdTxt(aplicado)} aplicados como saldo a favor${porTc || falta <= 0.01 ? " — cobro cerrado" : ` — queda saldo ${usdTxt(falta)}`}` }) });
+      }
+    } else console.error("[bot/entrega] saldo a favor del grupo", alta.status, alta.body);
+  }
+  const cubiertas = tambien.filter((t) => t.aplicado > 0);
+  await sb(`/op_communications`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ operation_id: op.id, type: "note", direction: "in", content: `✅ Cobro acreditado automáticamente por Argy: ${cripto ? `USDT ${usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })} (TRC-20)` : `ARS ${monto.toLocaleString("es-AR")} (USD ${usd.toLocaleString("es-AR", { minimumFractionDigits: 2 })} al TC ${tc})`}${cubiertas.length ? ` — ${usdTxt(cubiertas.reduce((a, t) => a + t.aplicado, 0))} de este pago cubren ${cubiertas.map((t) => t.op).join(" y ")} (coordinadas juntas)` : ""}${cierraReal ? " — cobro cerrado" : diferenciaPresupuesto > 0 ? ` — ⚠️ pagó lo cotizado (USD ${cotizado.toLocaleString("es-AR", { minimumFractionDigits: 2 })}) pero el presupuesto actual es mayor: diferencia USD ${diferenciaPresupuesto.toLocaleString("es-AR", { minimumFractionDigits: 2 })}` : ` — queda saldo USD ${Math.max(0, restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })}`}` }) });
+  return { ok: true, metodo: cripto ? "cripto" : "transferencia", op: op.operation_code, usd, monto_ars: cripto ? null : monto, tc, saldo_antes: saldoAntes, cotizado, restante: cierra ? 0 : Math.max(0, restante), excedente: restante < 0 ? Math.max(0, r2(-restante - cubiertas.reduce((a, t) => a + t.aplicado, 0))) : 0, tambien: cubiertas, cierra, cobro_cerrado: cierraReal, diferencia_presupuesto: diferenciaPresupuesto, entrega: { dia: op.delivery_day, franja: op.delivery_slot, modalidad: op.delivery_choice, confirmada: !!op.delivery_confirmed_at, entregada: !!op.delivery_completed_at } };
 }
 
 export async function POST(req) {
