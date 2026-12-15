@@ -21,6 +21,7 @@ import Conexiones from "./_conexiones";
 import { SeguimientoPanel } from "./_seguimiento";
 import { ObjetivosPanel } from "./_objetivos";
 import { RespuestasPanel } from "./_respuestas";
+import Etiquetas from "./_etiquetas";
 import { StudioPanel, HistoriasPanel, BlogPanel } from "./_marketing";
 
 const CSS = `@keyframes giShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
@@ -102,6 +103,7 @@ const ICON = {
   conexiones: ["M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"],
   calculadora: ["M9 2h6", "M3 6h18", "M9 12h.01", "M15 12h.01", "M9 16h.01", "M15 16h.01", "M5 6v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6"],
   cotizaciones: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M8 13h8", "M8 17h5"],
+  etiquetas: ["M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z", "M7 7h.01"],
   objetivos: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"],
   respuestas: ["M12 8V4H8", "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z", "M2 14h2", "M20 14h2", "M15 13v2", "M9 13v2"],
   fuera: ["M7 17L17 7", "M9 7h8v8"],
@@ -109,7 +111,7 @@ const ICON = {
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
 const ANCHO_MENU = 172;
-const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "calculadora", "cotizaciones", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
+const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "calculadora", "cotizaciones", "etiquetas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
 
 // Pantalla del panel mostrada dentro del CRM: ocupa todo el alto y tiene su propio scroll.
 function Marco({ src, titulo, movil }) {
@@ -144,13 +146,19 @@ function Shell({ sesion, perfil, onLogout }) {
   // Preguntas del vendedor que esperan respuesta (globo rojo en Chatbot, solo para el admin).
   const [sinResponder, setSinResponder] = useState(0);
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
+  // Operaciones LCL/FCL que esperan sus etiquetas de caja (globo rojo en Etiquetado LCL).
+  const [porEtiquetar, setPorEtiquetar] = useState(0);
+  useEffect(() => {
+    const ver = () => fetch("/api/crm/etiquetado?cuenta=1", { cache: "no-store" }).then((r) => r.json()).then((r) => { if (typeof r?.pendientes === "number") setPorEtiquetar(r.pendientes); }).catch(() => {});
+    ver(); const t = setInterval(ver, 5 * 60 * 1000); return () => clearInterval(t);
+  }, [token]);
   const ir = useCallback((p, extra = {}) => { const n = { p, ...extra }; setNav(n); setMenu(false); try { sessionStorage.setItem("crm_nav", JSON.stringify({ p })); } catch {} window.scrollTo(0, 0); }, []);
   const verComo = (v) => { try { if (v) sessionStorage.setItem("crm_ver_como", "vendedor"); else sessionStorage.removeItem("crm_ver_como"); } catch {} setComoVendedor(v); if (v && ["conexiones", "historias"].includes(nav.p)) ir("seguimiento"); };
   const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
     { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
-    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
+    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
     { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
@@ -163,6 +171,7 @@ function Shell({ sesion, perfil, onLogout }) {
   // Calculadora y Cotizaciones: las mismas pantallas del panel, mostradas acá adentro (sin salir del CRM).
   else if (nav.p === "calculadora") cuerpo = <Marco movil={movil} titulo="Calculadora" src={`/admin?embed=calc${nav.cotizar ? `#cotizar=${nav.cotizar}` : ""}`} />;
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
+  else if (nav.p === "etiquetas") cuerpo = <Etiquetas ctx={ctx} onPendientes={setPorEtiquetar} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel ir={ir} />;

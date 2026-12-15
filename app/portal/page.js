@@ -1682,6 +1682,10 @@ function printPortalCalcPdf({ch,products,pkgs,origin,client,delivCost=0,codigo})
   abrirCotizacionPdf(armarDatosPortal({ch,products,pkgs,origin,client,delivCost,codigo}));
 }
 
+// Marítimo Carga LCL/FCL (15/12/2026): al avanzar, la operación se crea sola en el servidor con los productos y
+// bultos de la cotización. keepalive: el pedido termina aunque se abra WhatsApp encima. Las otras vías no hacen nada.
+const avanzarCotizacion=async(token,quoteId,key)=>{if(!quoteId||key!=="maritimo_a_china")return;
+  try{await fetch("/api/portal/avanzar",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({quote_id:quoteId,channel_key:key})});}catch(e){console.error("[cotizaciones] avanzar:",e?.message||e);}};
 function CalculatorPage({token,client,preset}){
   const {t}=useT();
   const [ayuda,setAyuda]=useAyuda();
@@ -2019,7 +2023,9 @@ function CalculatorPage({token,client,preset}){
     return saveChainRef.current;
   };
   useEffect(()=>{if(step===4&&results?.channels?.some(c=>!c.noCalc))persistQuote(buildQuoteBody(results.channels));},[results]); // eslint-disable-line react-hooks/exhaustive-deps
-  const saveQuote=(ch)=>{if(!results?.channels||ch?.noCalc)return;persistQuote(buildQuoteBody(results.channels,ch));};
+  const saveQuote=(ch)=>{if(!results?.channels||ch?.noCalc)return;const guardado=persistQuote(buildQuoteBody(results.channels,ch));
+    // La cotización ya suele estar guardada (se guarda sola al ver el resultado): se avanza sin esperar. Si no, apenas se guarda.
+    if(savedQuoteIdRef.current)avanzarCotizacion(token,savedQuoteIdRef.current,ch.key);else guardado.then(()=>avanzarCotizacion(token,savedQuoteIdRef.current,ch.key));};
   // Editar una cotización guardada: carga productos, bultos y origen; el recálculo actualiza la misma fila.
   useEffect(()=>{if(!preset)return;
     const prods=(typeof preset.products==="string"?JSON.parse(preset.products):preset.products)||[];
@@ -2406,7 +2412,7 @@ function QuotesPage({token,client,onEdit,onOpenOp}){
     ...(kind==="gold"?{border:`1px solid ${GOLD_DEEP}`,background:GOLD_GRADIENT,color:"#0A1628",boxShadow:GOLD_GLOW}:kind==="green"?{border:"none",background:"#22c55e",color:"#062012",boxShadow:"0 6px 22px rgba(34,197,94,0.35)"}:kind==="red"?{border:"1px solid rgba(248,113,113,0.45)",background:"rgba(248,113,113,0.1)",color:"#f87171"}:kind==="sky"?{border:"1px solid rgba(140,200,245,0.7)",background:"rgba(140,200,245,0.16)",color:SKY}:{border:"1px solid rgba(255,255,255,0.22)",background:"rgba(255,255,255,0.09)",color:"#fff"})}}>{label}</button>;
   const choose=async(q,a)=>{try{await dq("quotes",{method:"PATCH",token,filters:`?id=eq.${q.id}`,body:{client_selected_channel:a.key,channel_key:a.key,channel_name:a.name,total_cost:a.totalAbonar}});setQuotes(p=>p.map(x=>x.id===q.id?{...x,client_selected_channel:a.key,channel_key:a.key,channel_name:a.name,total_cost:a.totalAbonar}:x));toast(`Elegiste ${a.name}`,"success");}catch(e){toast(t("quotes.saveChoiceError"),"error");}};
   const delQuote=async(q)=>{if(!await confirmDialog(t("quotes.confirmDelete"),{confirmText:"Eliminar",danger:true}))return;await dq("quotes",{method:"DELETE",token,filters:`?id=eq.${q.id}`});setQuotes(p=>p.filter(x=>x.id!==q.id));toast(t("quotes.deleted"),"success");};
-  const sendWA=(q)=>{const a=chosenOf(q)||cheapestOf(q);const prods=prodsOf(q);const summary=prods.map(p=>`${p.description||p.type} x${p.quantity}`).join(", ");const isAereo=(a?.key||"").includes("aereo");
+  const sendWA=(q)=>{const a=chosenOf(q)||cheapestOf(q);if(a&&(chosenOf(q)||altsOf(q).length===1))avanzarCotizacion(token,q.id,a.key);const prods=prodsOf(q);const summary=prods.map(p=>`${p.description||p.type} x${p.quantity}`).join(", ");const isAereo=(a?.key||"").includes("aereo");
     const msg=encodeURIComponent(`Hola! Quiero avanzar con una cotización que tengo guardada en el portal 🚀\n\n📋 Cotización *${numOf(q)||fmtDate(q.created_at)}* · Cliente *${q.client_code}*\n\n🌏 Origen: *${q.origin}*\n📦 Mercadería: *${summary}*\n💰 Valor de la mercadería: *${usd(q.total_fob)}*\n${isAereo?"✈️":"🚢"} Vía: *${a?.name||"—"}* · ${isAereo?`${fmt2(q.total_weight)} kg`:`${Number(q.total_cbm||0).toFixed(3)} m³`}\n\n💵 *Costo de importación: ${usd(a?.totalAbonar??q.total_cost)}*\nCotizada el ${fmtDate(q.created_at)} · válida hasta ${fmtDate(expiryOf(q))}\n\n¿Cómo seguimos?`);
     window.open(`https://wa.me/5491125088580?text=${msg}`,"_blank");};
   if(lo)return <p style={{color:"rgba(255,255,255,0.6)",textAlign:"center",padding:"3rem 0"}}>Cargando…</p>;

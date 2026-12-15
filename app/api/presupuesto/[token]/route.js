@@ -4,6 +4,10 @@
 // Es el equivalente de /api/cotizacion (cotizaciones GI) pero para las cotizaciones que arma el
 // admin. La diferencia central: acá el cliente compara VARIOS servicios (aéreo, marítimo LCL/FCL,
 // marítimo integral) y elige uno, en vez de recibir un PDF con una sola alternativa.
+//
+// Si elige Marítimo Carga LCL/FCL, la operación nace sola (15/12/2026): primera etapa, con los
+// productos, los bultos y el presupuesto de la cotización, y queda esperando en CRM → Etiquetado LCL.
+import { CANAL_LCL, crearOpDesdeCotizacion } from "../../../../lib/op-desde-cotizacion";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
@@ -91,17 +95,24 @@ export async function POST(req, { params }) {
 
   // Chequeamos el resultado: sin esto un rechazo de la base (paso con el check de status) se
   // traga la aceptacion entera y el cliente igual ve la pantalla de confirmado.
+  // El estado va aparte y nunca pisa «convertida»: ese valor es la traba que evita crear dos
+  // operaciones si el cliente toca dos veces.
   const upd = await sbFetch(`/quotes?id=eq.${quote.id}`, {
     method: "PATCH",
-    body: JSON.stringify({
-      client_selected_channel: channel_key,
-      accepted_at: quote.accepted_at || new Date().toISOString(),
-      status: "accepted",
-    }),
+    body: JSON.stringify({ client_selected_channel: channel_key, accepted_at: quote.accepted_at || new Date().toISOString() }),
   });
-  if (upd.status >= 400) {
-    console.error("[POST presupuesto] no se pudo guardar la aceptacion", upd.status, upd.body);
+  const est = upd.status >= 400 ? upd : await sbFetch(`/quotes?id=eq.${quote.id}&status=neq.converted`, { method: "PATCH", body: JSON.stringify({ status: "accepted" }) });
+  if (upd.status >= 400 || est.status >= 400) {
+    console.error("[POST presupuesto] no se pudo guardar la aceptacion", upd.status, upd.body, est.status, est.body);
     return Response.json({ error: "No pudimos registrar tu elección. Escribinos por WhatsApp y lo resolvemos." }, { status: 500 });
+  }
+
+  // Marítimo Carga LCL/FCL: la operación se crea acá. Si algo falla, la aceptación queda igual y el
+  // aviso al admin dice qué faltó.
+  let alta = null;
+  if (channel_key === CANAL_LCL) {
+    try { alta = await crearOpDesdeCotizacion(quote, elegida); }
+    catch (e) { console.error("[POST presupuesto] alta de la operación", e?.message); alta = { falta: "operacion" }; }
   }
 
   // Avisar al admin: sin esto la aceptacion queda esperando a que alguien entre a mirar.
@@ -109,8 +120,12 @@ export async function POST(req, { params }) {
     const admins = await sbFetch(`/profiles?role=eq.admin&select=id`);
     const ids = (Array.isArray(admins.body) ? admins.body : []).map((a) => a.id).filter(Boolean);
     const quien = `${quote.client_name || ""}${quote.client_code ? ` · ${quote.client_code}` : ""}`.trim() || "Un cliente";
-    const title = "✅ Cotización aceptada";
-    const msg = `${quien} eligió ${elegida.name || channel_key} · USD ${Number(elegida.totalAbonar || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const title = alta?.op ? `✅ Cotización aceptada · ${alta.op.operation_code}` : "✅ Cotización aceptada";
+    const monto = `USD ${Number(elegida.totalAbonar || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const sigue = !alta ? ""
+      : alta.op ? (alta.creada === false ? ` · ya tenía la operación ${alta.op.operation_code}` : ` · se creó ${alta.op.operation_code}${alta.cliente?.client_code ? ` (${alta.cliente.client_code})` : ""}${alta.incompleta ? ", revisá productos y bultos" : ""}: falta etiquetar`)
+      : alta.falta === "cliente" ? " · no se creó la operación: la cotización no tiene cliente" : " · no se pudo crear la operación: cargala a mano";
+    const msg = `${quien} eligió ${elegida.name || channel_key} · ${monto}${sigue}`;
     for (const id of ids) {
       await sbFetch(`/notifications`, {
         method: "POST",
@@ -124,5 +139,5 @@ export async function POST(req, { params }) {
     }
   } catch (e) { console.error("[POST presupuesto] aviso admin", e.message); }
 
-  return Response.json({ ok: true, elegida });
+  return Response.json({ ok: true, elegida, operacion: alta?.op?.operation_code || null });
 }
