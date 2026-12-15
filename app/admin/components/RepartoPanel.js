@@ -6,9 +6,13 @@
 // lo que se le debe, el efectivo que tiene para rendir, su ruta de hoy y sus viajes.
 // Retiros (11/12/2026): "+ Retiro" manda al flete a una dirección, en un horario, a buscar cajas y/o a
 // dejar plata. No es una operación: aparece en "Para repartir" junto con los envíos y él lo suma a su ruta.
+// Asignar (15/12/2026): en "Para repartir" se tildan envíos (en la lista o en el mapa del día) y se le dan
+// a un repartidor: desde ahí los ve solo él, ya tildados en su app. Lo que no se asigna lo ven todos.
 import { useEffect, useState, useCallback, useRef } from "react";
 import { toast, confirmDialog } from "../../../lib/ui";
 import DatePicker from "../../components/DatePicker";
+import { cargarMapa, estiloMapa } from "../../../lib/mapa-reparto";
+import "maplibre-gl/dist/maplibre-gl.css";
 
 const GOLD = "#B8956A", GOLD_LIGHT = "#E8D098", VERDE_MB = "#8BEA3A", VIOLETA = "#C4B5FD";
 const TENUE = "rgba(255,255,255,0.5)", APAGADO = "rgba(255,255,255,0.32)", LINEA = "1px solid rgba(255,255,255,0.07)";
@@ -33,6 +37,25 @@ const useAncho = () => { const [a, setA] = useState(1440); useEffect(() => { con
 // Un tono por repartidor, en el orden en que se crearon: su círculo en la solapa y el punto en sus viajes.
 const TONOS = ["#E8D098", "#7DD3FC", "#86EFAC", "#FDBA74", "#F9A8D4", "#A5B4FC"];
 const iniciales = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
+const kk = (e) => `${e.base}:${e.id}`;
+const inicioFranja = (f) => { const m = String(f || "").match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : 9999; };
+const rectaKm = (a, b) => { const G = Math.PI / 180, dLat = (b.lat - a.lat) * G, dLng = (b.lng - a.lng) * G, h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * G) * Math.cos(b.lat * G) * Math.sin(dLng / 2) ** 2; return 6371 * 2 * Math.asin(Math.sqrt(h)); };
+// Kilómetros aproximados de un viaje con esas paradas: oficina → cada una (por horario y, dentro del
+// horario, siempre la más cercana) → oficina, en línea recta × 1,35. Si falta ubicar alguna, no se estima.
+const kmAprox = (lista, oficina) => {
+  if (!oficina || oficina.lat == null || !lista.length || lista.some((p) => p.lat == null || p.lng == null)) return 0;
+  const quedan = [...lista].sort((a, b) => inicioFranja(a.franja) - inicioFranja(b.franja));
+  let aca = oficina, km = 0;
+  while (quedan.length) {
+    const f = inicioFranja(quedan[0].franja);
+    let mejor = 0;
+    for (let i = 1; i < quedan.length && inicioFranja(quedan[i].franja) === f; i++) if (rectaKm(aca, quedan[i]) < rectaKm(aca, quedan[mejor])) mejor = i;
+    const [p] = quedan.splice(mejor, 1);
+    km += rectaKm(aca, p);
+    aca = p;
+  }
+  return Math.round((km + rectaKm(aca, oficina)) * 1.35);
+};
 const Cara = ({ nombre, tono, lado = 46 }) => <span aria-hidden="true" style={{ width: lado, height: lado, borderRadius: lado / 2, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", background: `${tono}26`, color: tono, fontSize: Math.round(lado * 0.4), fontWeight: 800, letterSpacing: "-0.02em" }}>{iniciales(nombre)}</span>;
 
 const rotulo = { margin: 0, fontSize: 11.5, color: GOLD_LIGHT, letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: 700 };
@@ -48,6 +71,97 @@ const Llave = ({ on, onCambio, texto }) => (
     <span style={{ width: 36, height: 20, borderRadius: 10, background: on ? GOLD : "rgba(255,255,255,0.15)", position: "relative", transition: "background 150ms", flexShrink: 0 }}><span style={{ position: "absolute", top: 2, left: on ? 18 : 2, width: 16, height: 16, borderRadius: 8, background: "#fff", transition: "left 150ms" }} /></span>{texto}
   </button>
 );
+
+// Mapa del día (15/12/2026): lo que falta repartir y lo que ya anda en la calle, sobre el mapa propio del
+// reparto. Cada punto lleva el color de quien lo tiene (blanco = sin dueño) y tocarlo lo elige. Chico
+// queda quieto, encuadrado en los puntos; agrandado se mueve y se acerca. Si el navegador no puede
+// dibujarlo, no se muestra.
+function MapaDia({ puntos, oficina, alto, onTocar }) {
+  const caja = useRef(null), mapa = useRef(null), marcas = useRef([]), limites = useRef([]), encuadrado = useRef("");
+  const tocar = useRef(onTocar), vivos = useRef(puntos), esGrande = useRef(false);
+  const [grande, setGrande] = useState(false);
+  const [falla, setFalla] = useState(false);
+  tocar.current = onTocar; vivos.current = puntos; esGrande.current = grande;
+  const encuadrar = () => {
+    const m = mapa.current, l = limites.current;
+    if (!m || !l.length) return;
+    if (l.length === 1) { m.jumpTo({ center: l[0], zoom: 12.5 }); return; }
+    const xs = l.map((p) => p[0]), ys = l.map((p) => p[1]);
+    m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 36, maxZoom: 14.5, animate: false });
+  };
+  const mover = (m, si) => { const f = si ? "enable" : "disable"; m.dragPan[f](); m.scrollZoom[f](); m.doubleClickZoom[f](); m.touchZoomRotate[f](); if (si) m.touchZoomRotate.disableRotation(); };
+  const firma = JSON.stringify(puntos.map((p) => [p.id, p.lat, p.lng, p.texto, p.color, p.on, p.chico]));
+  const lugares = JSON.stringify([oficina?.lat, puntos.map((p) => [p.lat, p.lng])]);
+  useEffect(() => {
+    let vivo = true;
+    cargarMapa().then(({ ml, idx }) => {
+      if (!vivo || !caja.current) return;
+      if (!mapa.current) {
+        const [w, s, e, n] = idx.limites;
+        const m = new ml.Map({
+          container: caja.current, style: estiloMapa(idx, !document.documentElement.classList.contains("ac-claro"), null),
+          center: [oficina?.lng ?? -58.44, oficina?.lat ?? -34.6], zoom: 10.5, minZoom: 8, maxZoom: 18, maxBounds: [[w - 0.3, s - 0.25], [e + 0.3, n + 0.25]],
+          attributionControl: false, dragRotate: false, pitchWithRotate: false, touchPitch: false, keyboard: false, boxZoom: false, fadeDuration: 0,
+        });
+        mover(m, esGrande.current);
+        mapa.current = m;
+      }
+      marcas.current.forEach((x) => x.remove());
+      marcas.current = [];
+      const l = [];
+      const poner = (lat, lng, nodo) => { marcas.current.push(new ml.Marker({ element: nodo }).setLngLat([lng, lat]).addTo(mapa.current)); l.push([lng, lat]); };
+      if (oficina?.lat != null) {
+        const of = document.createElement("div");
+        of.className = "ac-noinv";
+        of.style.cssText = "width:24px;height:24px;border-radius:7px;background:#0F1E3D;border:2px solid #E8D098;box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:#E8D098;font:800 10px system-ui";
+        of.textContent = "OF";
+        of.title = "Oficina";
+        poner(oficina.lat, oficina.lng, of);
+      }
+      for (const p of vivos.current) {
+        const nodo = document.createElement("div");
+        nodo.className = "ac-noinv";
+        if (p.titulo) nodo.title = p.titulo;
+        if (p.chico) nodo.style.cssText = `width:13px;height:13px;border-radius:7px;box-sizing:border-box;background:${p.color};border:2px solid #0B1220`;
+        else {
+          nodo.style.cssText = `min-width:27px;height:27px;padding:0 5px;box-sizing:border-box;border-radius:14px;background:${p.on ? "#E8D098" : p.color};border:2.5px solid ${p.on ? "#fff" : "#0B1220"};box-shadow:0 2px 6px rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;color:#0F1E3D;font:800 10.5px system-ui;cursor:pointer`;
+          nodo.textContent = p.texto || "";
+          nodo.addEventListener("click", (ev) => { ev.stopPropagation(); tocar.current?.(p.id); });
+        }
+        poner(p.lat, p.lng, nodo);
+      }
+      limites.current = l;
+      // Solo se vuelve a encuadrar cuando cambian los lugares, no al tildar un punto.
+      if (encuadrado.current !== lugares) {
+        encuadrado.current = lugares;
+        mapa.current.resize();
+        encuadrar();
+        setTimeout(() => { if (mapa.current) { mapa.current.resize(); encuadrar(); } }, 80);
+      }
+    }).catch(() => vivo && setFalla(true));
+    return () => { vivo = false; };
+  }, [firma]);
+  useEffect(() => {
+    const m = mapa.current;
+    if (!m) return;
+    mover(m, grande);
+    const t = setTimeout(() => { m.resize(); encuadrar(); }, 260);
+    return () => clearTimeout(t);
+  }, [grande]);
+  useEffect(() => () => { marcas.current.forEach((x) => x.remove()); if (mapa.current) { mapa.current.remove(); mapa.current = null; } }, []);
+  if (falla) return null;
+  const boton = { position: "absolute", zIndex: 5, border: "none", padding: 0, cursor: "pointer", fontFamily: "inherit", display: "flex", alignItems: "center", justifyContent: "center" };
+  return (
+    <div className={grande ? "rpa-mapa" : "rpa-mapa rpa-mapa-quieto"} style={{ position: "relative", height: grande ? "64vh" : alto, borderRadius: 14, overflow: "hidden", background: "#18202E", border: "1px solid rgba(255,255,255,0.08)", margin: "12px 0 6px", transition: "height 220ms ease" }}>
+      <style dangerouslySetInnerHTML={{ __html: ".rpa-mapa .maplibregl-canvas{outline:none}.rpa-mapa-quieto .maplibregl-canvas-container,.rpa-mapa-quieto .maplibregl-canvas{touch-action:pan-y!important;cursor:default}.rpa-mapa .maplibregl-marker{z-index:2}" }} />
+      <div ref={caja} style={{ position: "absolute", inset: 0 }} />
+      <button type="button" onClick={() => setGrande((g) => !g)} aria-label={grande ? "Achicar el mapa" : "Agrandar el mapa"} style={{ ...boton, top: 10, right: 10, width: 36, height: 36, borderRadius: 10, background: "rgba(15,30,61,0.92)", color: "#fff", boxShadow: "0 2px 8px rgba(0,0,0,.4)" }}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{grande ? <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}</svg>
+      </button>
+      <span title="© OpenStreetMap" style={{ position: "absolute", right: 8, bottom: 8, zIndex: 5, width: 18, height: 18, borderRadius: 9, background: "rgba(17,24,39,.55)", color: "#fff", fontSize: 10.5, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", cursor: "default" }}>i</span>
+    </div>
+  );
+}
 
 // El valor por kilómetro se cambia en el lugar: se toca el número, se escribe y se sale del campo.
 function Tarifa({ valor, onGuardar, estilo, etiqueta = "Pesos por kilómetro" }) {
@@ -138,6 +252,8 @@ export default function RepartoPanel({ token }) {
   const [pagando, setPagando] = useState(null); // viaje al que se le está eligiendo cómo se pagó
   const [soloSinPagar, setSoloSinPagar] = useState(false);
   const [sel, setSel] = useState(null); // solapa abierta: id del repartidor (null = todos)
+  const [eleg, setEleg] = useState(() => new Set()); // envíos tildados para dárselos a un repartidor ("base:id")
+  const reintento = useRef(false);
 
   const pedir = useCallback(async (cuerpo) => {
     const r = await fetch("/api/reparto/admin", { method: cuerpo ? "POST" : "GET", headers: { Authorization: `Bearer ${token}`, ...(cuerpo ? { "Content-Type": "application/json" } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: "no-store" });
@@ -147,6 +263,8 @@ export default function RepartoPanel({ token }) {
     return j;
   }, [token]);
   useEffect(() => { pedir().catch((e) => setError(e.message)); }, [pedir]);
+  // Si había direcciones sin ubicar, el servidor las busca después de responder: se vuelve a pedir una vez.
+  useEffect(() => { if (!d?.falta_ubicar || reintento.current) return; reintento.current = true; setTimeout(() => pedir().catch(() => {}), 6000); }, [d, pedir]);
   const hacer = async (cuerpo, ok) => { setGuardando(true); try { const j = await pedir(cuerpo); if (j.aviso) toast(j.aviso, "warn"); else if (ok) toast(ok); return true; } catch (e) { toast(e.message, "error"); return false; } finally { setGuardando(false); } };
 
   if (error) return <div style={{ color: "#fca5a5", fontSize: 14, padding: "8px 0" }}>{error}</div>;
@@ -171,12 +289,16 @@ export default function RepartoPanel({ token }) {
 
   // Lo coordinado que todavía nadie cargó, por día (lo atrasado primero) y dentro del día por horario.
   const hoy = hoyAR(), maniana = diaSiguiente(hoy);
-  const porDia = new Map();
-  for (const e of [...d.sin_cargar].sort((a, b) => String(a.dia || "9").localeCompare(String(b.dia || "9")) || String(a.franja || "").localeCompare(String(b.franja || "")))) {
-    const k = e.dia ? String(e.dia).slice(0, 10) : "";
-    if (!porDia.has(k)) porDia.set(k, []);
-    porDia.get(k).push(e);
-  }
+  const agrupar = (lista) => {
+    const m = new Map();
+    for (const e of [...lista].sort((a, b) => String(a.dia || "9").localeCompare(String(b.dia || "9")) || String(a.franja || "").localeCompare(String(b.franja || "")))) {
+      const k = e.dia ? String(e.dia).slice(0, 10) : "";
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(e);
+    }
+    return m;
+  };
+  const porDia = agrupar(d.sin_cargar);
   const tituloDia = (k) => { if (!k) return "Sin día"; const dd = deIso(k), largo = `${DIAS[dd.getDay()]} ${dd.getDate()}/${dd.getMonth() + 1}`; return k === hoy ? `Hoy · ${largo}` : k === maniana ? `Mañana · ${largo}` : k < hoy ? `${largo} · atrasado` : largo; };
 
   const apretado = celu || dosCol; // filas en dos renglones: el celu, o una de las dos columnas de la compu
@@ -257,6 +379,7 @@ export default function RepartoPanel({ token }) {
     const entrego = s.rendir ? <button style={{ ...btn(true), height: celu ? 42 : 32, padding: "0 12px", width: celu ? "100%" : "auto", fontSize: celu ? 13.5 : 12.5 }} disabled={guardando} onClick={async () => { if (await confirmDialog(`¿${r.nombre} te entregó ${s.rendir}?`, { title: "Rendición", confirmText: "Me lo entregó" })) hacer({ accion: "rendido", repartidor_id: r.id }, "Rendición anotada"); }}>Me lo entregó</button> : null;
     const suRuta = (
       <>
+        {loAsignado(r)}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
           <h3 style={rotulo}>En la calle{v ? <span style={cuentaChica}>{hechas} de {v.paradas.length}</span> : null}</h3>
           {v && (r.prueba || hechas === 0) ? borrarViaje(v) : null}
@@ -312,55 +435,120 @@ export default function RepartoPanel({ token }) {
   );
 
   const filtro = (activo, texto, onClick) => <button type="button" onClick={onClick} aria-pressed={activo} style={{ ...enlace(activo ? "#fff" : TENUE), minHeight: 28, fontSize: 12.5, borderBottom: `2px solid ${activo ? GOLD : "transparent"}`, borderRadius: 0 }}>{texto}</button>;
-  // Un retiro pendiente. Apretado (celu o columna): arriba horario y acciones, abajo el lugar.
-  const fila = { display: "flex", gap: celu ? "2px 12px" : 16, alignItems: "baseline", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 13.5 };
-  const retiroFila = (e) => {
-    if (form === `retiro:${e.id}` && e.retiro) return (
-      <div key={e.id} style={{ paddingTop: 12 }}>
+  // ── Para repartir: se tilda (en la lista o en el mapa) y se le da a un repartidor ──
+  const elegidos = d.sin_cargar.filter((e) => eleg.has(kk(e)));
+  const activos = reps.filter((r) => r.activo && !r.prueba);
+  const tildar = (e) => setEleg((s0) => { const n = new Set(s0); if (n.has(kk(e))) n.delete(kk(e)); else n.add(kk(e)); return n; });
+  const tildarVarios = (lista) => setEleg((s0) => { const n = new Set(s0), todos = lista.every((e) => n.has(kk(e))); for (const e of lista) { if (todos) n.delete(kk(e)); else n.add(kk(e)); } return n; });
+  const asignar = async (lista, r) => {
+    if (await hacer({ accion: "asignar", items: lista.map((e) => ({ base: e.base, id: e.id })), repartidor_id: r ? r.id : null }, r ? `${cuenta(lista)} para ${r.nombre}` : "Quedó sin asignar")) setEleg(new Set());
+  };
+  const casilla = (on, alTocar, etiqueta) => (
+    <button type="button" role="checkbox" aria-checked={on} aria-label={etiqueta} onClick={(ev) => { ev.stopPropagation(); alTocar(); }} style={{ width: celu ? 36 : 28, height: celu ? 36 : 28, margin: celu ? "-8px 0 -8px -8px" : "-4px 0 -4px -4px", flexShrink: 0, padding: 0, border: "none", background: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+      <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 6, boxSizing: "border-box", border: `1.5px solid ${on ? GOLD_LIGHT : "rgba(255,255,255,0.3)"}`, background: on ? GOLD_LIGHT : "transparent", color: "#0F1E3D", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 900, lineHeight: 1 }}>{on ? "✓" : ""}</span>
+    </button>
+  );
+  const quien = (id) => { const r = porId[id]; return r ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0, fontSize: 12.5, fontWeight: 700, color: tonoDe[id] }}><Cara nombre={r.nombre} tono={tonoDe[id]} lado={20} />{r.nombre}</span> : null; };
+  // Un envío o un retiro que todavía nadie cargó. suya = va en la solapa del repartidor que lo tiene
+  // asignado (sin casilla, con "Sacar"). Arriba horario, código y cliente; abajo dónde es y qué lleva.
+  const pendFila = (e, suya) => {
+    const esRet = e.base === "retiro";
+    if (!suya && esRet && form === `retiro:${e.id}` && e.retiro) return (
+      <div key={kk(e)} style={{ paddingTop: 12 }}>
         <FormRetiro inicial={e.retiro} guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", id: e.id, ...f }, "Guardado")) setForm(null); }}
           onBorrar={async () => { if (await confirmDialog(`¿Borrar el retiro en ${e.cliente}?`, { title: "Borrar retiro", confirmText: "Borrar" })) { if (await hacer({ accion: "borrar_retiro", id: e.id }, "Retiro borrado")) setForm(null); } }} />
       </div>
     );
-    const detalle = [e.bultos ? cuantos(e.bultos, "caja", "cajas") : "", llevarTxt(e.llevar) ? `deja ${llevarTxt(e.llevar)}` : ""].filter(Boolean).join(" · ");
-    const abrir = () => setForm(`retiro:${e.id}`);
+    const on = !suya && eleg.has(kk(e));
+    const carga = esRet ? (e.bultos ? cuantos(e.bultos, "caja", "cajas") : "") : [e.bultos ? cuantos(e.bultos, "bulto", "bultos") : "", e.kg ? `${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · ");
+    const lleva = esRet ? llevarTxt(e.llevar) : "";
     return (
-      <div key={e.id} role="button" tabIndex={0} aria-label={`Editar el retiro en ${e.cliente}`} onClick={abrir} onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); abrir(); } }} style={{ ...fila, flexWrap: apretado ? "wrap" : "nowrap", cursor: "pointer" }}>
-        <span style={{ width: celu ? "auto" : 112, flexShrink: 0, color: e.franja ? "#fff" : APAGADO, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{e.franja || "sin horario"}</span>
-        <span style={{ width: celu ? "auto" : 78, flexShrink: 0 }}><span style={chip(VIOLETA)}>RETIRO</span></span>
-        <span style={{ flex: celu ? "1 1 100%" : 1, order: celu ? 5 : 0, minWidth: 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}<span style={{ color: TENUE, fontWeight: 500 }}> · {[e.calle, celu ? e.localidad : ""].filter(Boolean).join(", ")}</span></span>
-        {detalle && <span style={{ flexShrink: 0, order: apretado ? 6 : 0, flexBasis: apretado ? "100%" : "auto", boxSizing: "border-box", paddingLeft: apretado && !celu ? 222 : 0, color: VIOLETA, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{detalle}</span>}
-        {!celu && <span style={{ flexShrink: 0, color: TENUE, fontWeight: 500 }}>{e.localidad || ""}</span>}
-        <span style={{ flexShrink: 0, marginLeft: celu ? "auto" : 0, color: GOLD_LIGHT, display: "inline-flex", alignSelf: "center" }}><Lapiz /></span>
+      <div key={kk(e)} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 13.5 }}>
+        {!suya && casilla(on, () => tildar(e), `Elegir ${e.codigo || e.cliente}`)}
+        <div onClick={suya ? undefined : () => tildar(e)} style={{ flex: 1, minWidth: 0, cursor: suya ? "default" : "pointer" }}>
+          <div style={{ display: "flex", flexWrap: celu ? "wrap" : "nowrap", alignItems: "baseline", gap: celu ? "2px 10px" : 12 }}>
+            <span style={{ width: celu ? "auto" : 104, flexShrink: 0, color: e.franja ? "#fff" : APAGADO, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{e.franja || "sin horario"}</span>
+            {esRet ? <span style={{ flexShrink: 0 }}><span style={chip(VIOLETA)}>RETIRO</span></span> : <span style={mono(e.base)}>{e.codigo}</span>}
+            <span style={{ flex: celu ? "1 1 100%" : 1, order: celu ? 5 : 0, minWidth: 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}</span>
+            {!suya && e.asignado ? quien(e.asignado) : null}
+            {!suya && esRet && <button type="button" aria-label={`Editar el retiro en ${e.cliente}`} onClick={(ev) => { ev.stopPropagation(); setForm(`retiro:${e.id}`); }} style={{ ...enlace(GOLD_LIGHT), minHeight: 24, flexShrink: 0, alignSelf: "center", marginLeft: celu && !e.asignado ? "auto" : 0 }}><Lapiz /></button>}
+            {suya && <button type="button" disabled={guardando} onClick={() => asignar([e], null)} style={{ ...enlace(TENUE), minHeight: 24, fontSize: 12.5, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0 }}>Sacar</button>}
+          </div>
+          <div style={{ marginTop: 3, fontSize: 12.5, lineHeight: 1.45, color: TENUE, fontVariantNumeric: "tabular-nums" }}>
+            {[e.zona, [e.calle, e.localidad].filter(Boolean).join(", "), carga].filter(Boolean).join(" · ")}
+            {esRet ? (lleva ? <span style={{ color: VIOLETA, fontWeight: 700 }}> · deja {lleva}</span> : null) : e.pagado ? " · ya paga" : <span style={{ color: "#fbbf24", fontWeight: 700 }}> · cobra USD {plata(e.saldo, e.saldo % 1 ? 2 : 0)}</span>}
+          </div>
+        </div>
       </div>
     );
   };
-  const hayRetiros = d.sin_cargar.some((e) => e.base === "retiro");
-  const envioFila = (e) => (
-    <div key={`${e.base}${e.codigo}`} style={{ ...fila, flexWrap: celu ? "wrap" : "nowrap" }}>
-      <span style={{ width: celu ? "auto" : 112, flexShrink: 0, color: e.franja ? "#fff" : APAGADO, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{e.franja || "sin horario"}</span>
-      <span style={{ ...mono(e.base), width: celu ? "auto" : 78, marginLeft: celu ? "auto" : 0 }}>{e.codigo}</span>
-      <span style={{ flex: celu ? "1 1 100%" : 1, minWidth: 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}{celu && e.localidad ? <span style={{ color: TENUE, fontWeight: 500 }}> · {e.localidad}</span> : null}</span>
-      {!celu && <span style={{ flexShrink: 0, color: TENUE, fontWeight: 500 }}>{e.localidad || ""}</span>}
-      {!celu && hayRetiros && <span aria-hidden="true" style={{ width: 13, flexShrink: 0 }} />}
+  // Lo que suma un día: envíos, kilos y lo que hay que cobrar en la puerta.
+  const resumenDia = (lista) => {
+    const kg = lista.reduce((a, e) => a + Number(e.kg || 0), 0), cobrar = lista.reduce((a, e) => a + (e.base !== "retiro" && !e.pagado ? Number(e.saldo || 0) : 0), 0);
+    return [cuenta(lista), kg > 0 ? `${plata(kg, kg % 1 ? 1 : 0)} kg` : "", cobrar > 0 ? `cobrar USD ${plata(cobrar, cobrar % 1 ? 2 : 0)}` : ""].filter(Boolean).join(" · ");
+  };
+  const tituloDiaEst = (k) => ({ fontSize: celu ? 15 : 16, fontWeight: 800, letterSpacing: "-0.01em", color: k && k < hoy ? "#fca5a5" : "#fff" });
+  const sinDueno = d.sin_cargar.filter((e) => !e.asignado).length;
+  const kmElegidos = kmAprox(elegidos, d.oficina);
+  const barra = elegidos.length > 0 && (
+    <div style={{ display: "flex", alignItems: "center", gap: celu ? 8 : 10, flexWrap: celu ? "nowrap" : "wrap", overflowX: celu ? "auto" : "visible", scrollbarWidth: "none", margin: "12px 0 2px", padding: "9px 12px", borderRadius: 12, background: "rgba(232,208,152,0.09)", border: "1px solid rgba(232,208,152,0.3)" }}>
+      <span style={{ fontSize: 13, fontWeight: 800, color: "#fff", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{cuenta(elegidos)}{kmElegidos ? <span style={{ color: TENUE, fontWeight: 600 }}> · ≈ {kmElegidos} km</span> : null}</span>
+      <span style={{ fontSize: 12.5, fontWeight: 600, color: TENUE, flexShrink: 0 }}>para</span>
+      {activos.map((r) => (
+        <button key={r.id} type="button" disabled={guardando} onClick={() => asignar(elegidos, r)} style={{ display: "inline-flex", alignItems: "center", gap: 7, flexShrink: 0, height: 34, padding: "0 13px 0 5px", borderRadius: 17, border: `1px solid ${tonoDe[r.id]}66`, background: `${tonoDe[r.id]}1f`, color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}><Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={24} />{r.nombre}</button>
+      ))}
+      {activos.length === 0 && <span style={{ fontSize: 12.5, color: TENUE, whiteSpace: "nowrap" }}>No hay repartidores activos.</span>}
+      {elegidos.some((e) => e.asignado) && <button type="button" disabled={guardando} onClick={() => asignar(elegidos, null)} style={{ ...enlace(TENUE), flexShrink: 0, fontSize: 12.5 }}>Dejar sin asignar</button>}
+      <button type="button" aria-label="Soltar lo elegido" onClick={() => setEleg(new Set())} style={{ ...enlace(TENUE), flexShrink: 0, marginLeft: "auto", padding: "0 4px", fontSize: 15 }}>✕</button>
     </div>
   );
+  // El mapa del día: lo que está en la calle (puntos chicos) y lo que falta repartir (se puede tildar).
+  const puntosMapa = [
+    ...enCalle.flatMap((v) => v.paradas.filter((p) => p.estado === "cargado").map((p) => ({ id: `calle:${p.id}`, lat: p.lat, lng: p.lng, color: tonoDe[v.repartidor_id] || "#94a3b8", chico: true, titulo: `${porId[v.repartidor_id]?.nombre || ""} · en la calle · ${p.datos?.cliente || ""}` }))),
+    ...d.sin_cargar.map((e) => ({ id: kk(e), lat: e.lat, lng: e.lng, on: eleg.has(kk(e)), color: e.asignado ? tonoDe[e.asignado] || "#fff" : "#fff", texto: eleg.has(kk(e)) ? "✓" : e.asignado ? iniciales(porId[e.asignado]?.nombre) : e.base === "retiro" ? "R" : "", titulo: [e.codigo || "Retiro", e.cliente, e.franja, e.asignado ? porId[e.asignado]?.nombre : ""].filter(Boolean).join(" · ") })),
+  ].filter((p) => p.lat != null && p.lng != null);
 
   const paraRepartir = (
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
-        <h3 style={rotulo}>Para repartir{d.sin_cargar.length > 0 && <span style={cuentaChica}>{cuenta(d.sin_cargar)}</span>}</h3>
+        <h3 style={rotulo}>Para repartir{d.sin_cargar.length > 0 && <span style={cuentaChica}>{cuenta(d.sin_cargar)}{sinDueno < d.sin_cargar.length ? ` · ${sinDueno} sin asignar` : ""}</span>}</h3>
         {form !== "retiro" && <button style={{ ...btn(true), height: 32, padding: "0 13px" }} onClick={() => setForm("retiro")}>+ Retiro</button>}
       </div>
       {form === "retiro" && <div style={{ marginTop: 12 }}><FormRetiro guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", ...f }, "Retiro cargado")) setForm(null); }} /></div>}
+      {barra}
+      {puntosMapa.length > 0 && <MapaDia puntos={puntosMapa} oficina={d.oficina} alto={celu ? 210 : 270} onTocar={(id) => { const e = d.sin_cargar.find((x) => kk(x) === id); if (e) tildar(e); }} />}
       {d.sin_cargar.length === 0 && <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No hay nada coordinado sin cargar.</div>}
       {[...porDia.entries()].map(([k, lista]) => (
         <div key={k || "sin"} style={{ margin: "14px 0 18px" }}>
-          <div style={{ fontSize: celu ? 15 : 16, fontWeight: 800, letterSpacing: "-0.01em", color: k && k < hoy ? "#fca5a5" : "#fff", marginBottom: 6 }}>{tituloDia(k)}</div>
-          {lista.map((e) => (e.base === "retiro" ? retiroFila(e) : envioFila(e)))}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", marginBottom: 6 }}>
+            {casilla(lista.every((e) => eleg.has(kk(e))), () => tildarVarios(lista), `Elegir todo: ${tituloDia(k)}`)}
+            <span style={tituloDiaEst(k)}>{tituloDia(k)}</span>
+            <span style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{resumenDia(lista)}</span>
+          </div>
+          {lista.map((e) => pendFila(e, false))}
         </div>
       ))}
     </>
   );
+  // En la solapa de un repartidor: lo que la oficina le dio y todavía no cargó, por día, con los km aproximados.
+  const loAsignado = (r) => {
+    const lista = d.sin_cargar.filter((e) => e.asignado === r.id);
+    if (!lista.length) return null;
+    return (
+      <div style={{ marginBottom: 26 }}>
+        <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>Tiene asignado<span style={cuentaChica}>{cuenta(lista)}</span></h3></div>
+        {[...agrupar(lista).entries()].map(([k, l]) => { const km = kmAprox(l, d.oficina); return (
+          <div key={k || "sin"} style={{ margin: "10px 0 14px" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px", marginBottom: 6 }}>
+              <span style={tituloDiaEst(k)}>{tituloDia(k)}</span>
+              <span style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{[resumenDia(l), km ? `≈ ${km} km` : ""].filter(Boolean).join(" · ")}</span>
+            </div>
+            {l.map((e) => pendFila(e, true))}
+          </div>
+        ); })}
+      </div>
+    );
+  };
 
   const losViajes = (repId) => {
     const base = repId ? terminados.filter((v) => v.repartidor_id === repId) : terminados, sp = base.filter((v) => !v.pagado_at), viajes = soloSinPagar ? sp : base;

@@ -3,14 +3,18 @@
 // POST → { accion }: repartidor (alta/edición) · tarifa (solo el valor por km) · borrar_repartidor ·
 //        link (link nuevo) · km (corregir kilómetros) · pagado (viaje pagado sí/no) ·
 //        rendido (la plata del viaje ya se rindió; reintenta anotar los cobros que faltaban) · borrar_viaje ·
-//        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro.
+//        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro ·
+//        asignar (darle envíos o retiros a un repartidor, o dejarlos sin dueño).
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje } from "../../../../lib/reparto";
+import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje, asignaciones, claveEnvio, ubicar, origenOficina } from "../../../../lib/reparto";
+import { enviarPush, hayPush } from "../../../../lib/push-web";
+import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
 import { cerrarEntregadas } from "../../../../lib/autocierre";
 import { waitUntil } from "@vercel/functions";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
@@ -27,17 +31,45 @@ const horaDe = (t) => {
 };
 const esId = (v) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || ""));
 
+// Aviso al teléfono del repartidor al que la oficina le acaba de dar envíos. Los de hoy quedan anotados
+// como ya avisados, para que el aviso de "se sumó un envío para hoy" no le llegue repetido.
+async function avisarAsignacion(rep, items) {
+  if (!hayPush()) return;
+  const subs = filas(await ac(`/reparto_push?repartidor_id=eq.${rep.id}&select=id,endpoint,p256dh,auth`));
+  if (!subs.length) return;
+  const envios = (await cargarEnvios("pendientes")).filter((e) => items.some((i) => i.base === e.base && i.id === e.id));
+  if (!envios.length) return;
+  const hoy = hoyAR(), deHoy = envios.filter((e) => e.dia === hoy);
+  const r = envios.filter((e) => e.base === "retiro").length, n = envios.length - r;
+  const que = [n ? `${n} ${n === 1 ? "envío" : "envíos"}` : "", r ? `${r} ${r === 1 ? "retiro" : "retiros"}` : ""].filter(Boolean).join(" y ");
+  const cuando = deHoy.length === envios.length ? " para hoy" : deHoy.length ? ` (${deHoy.length} para hoy)` : "";
+  const body = `Hola ${rep.nombre}, la oficina te dio ${que}${cuando}. Entrá para ${envios.length === 1 ? "verlo" : "verlos"}.`;
+  for (const s of subs) {
+    const st = await enviarPush(s, { title: "Reparto", body, url: `/reparto/${rep.token}`, tag: "asignado" });
+    if (st === 404 || st === 410) await ac(`/reparto_push?id=eq.${s.id}`, { method: "DELETE" });
+  }
+  if (deHoy.length) await ac("/reparto_avisos", { method: "POST", headers: { Prefer: "resolution=ignore-duplicates" }, body: JSON.stringify(deHoy.map((e) => ({ clave: `envio:${e.base}:${e.id}:${hoy}` }))) });
+}
+
 async function panel() {
   const desde = new Date(Date.now() - 60 * 86400e3).toISOString().slice(0, 10);
-  const [reps, viajes, envios, cargadas, rets] = await Promise.all([
+  const [reps, viajes, envios, cargadas, rets, asig, oficina] = await Promise.all([
     ac("/repartidores?select=*&order=activo.desc,nombre.asc"),
-    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo,pagos,cajas)&order=created_at.desc&limit=200`),
+    ac(`/reparto_viajes?fecha=gte.${desde}&select=id,repartidor_id,fecha,estado,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,pago_metodo,terminado_at,created_at,reparto_paradas(id,base,operation_id,operation_code,orden,estado,datos,lat,lng,cobros,motivo,nota,resuelto_at,rendido_at,foto_path,anotado,costo,pagos,cajas)&order=created_at.desc&limit=200`),
     cargarEnvios("pendientes"),
     ac("/reparto_paradas?estado=eq.cargado&select=base,operation_id"),
     ac("/reparto_retiros?estado=eq.pendiente&select=id,nombre,direccion,localidad,telefono,dia,franja,bultos,llevar_usd,llevar_ars,notas"),
+    asignaciones(),
+    origenOficina(),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
   const retiro = Object.fromEntries(filas(rets).map((r) => [r.id, r]));
+  // Dónde cae cada envío en el mapa: acá solo lo ya buscado (rápido). Lo que falta ubicar se busca
+  // después de responder y aparece en la próxima actualización de la pantalla.
+  const sinCargar = envios.filter((e) => !enAuto.has(claveEnvio(e)));
+  await ubicar(sinCargar, 0);
+  const faltaUbicar = sinCargar.some((e) => e.lat == null && /\d/.test(e.calle || ""));
+  if (faltaUbicar) waitUntil(ubicar(sinCargar.map((e) => ({ ...e })), 8).catch(() => {}));
   return {
     ok: true,
     mybox: hayMyBox(),
@@ -46,7 +78,13 @@ async function panel() {
       const km = Number(v.km_manual ?? v.km ?? 0);
       return { ...v, km_final: km, pago_final: pagoViaje(v), paradas: (v.reparto_paradas || []).sort((a, b) => a.orden - b.orden), reparto_paradas: undefined };
     }),
-    sin_cargar: envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`)).map((e) => ({ base: e.base, codigo: e.codigo, cliente: e.cliente, localidad: e.localidad, dia: e.dia, franja: e.franja, ...(e.base === "retiro" ? { id: e.id, calle: e.calle, bultos: e.bultos, llevar: e.llevar, retiro: retiro[e.id] || null } : {}) })),
+    oficina,
+    falta_ubicar: faltaUbicar,
+    sin_cargar: sinCargar.map((e) => ({
+      base: e.base, id: e.id, codigo: e.codigo, cliente: e.cliente, calle: e.calle, localidad: e.localidad, zona: e.zona || null, dia: e.dia, franja: e.franja,
+      bultos: e.bultos, kg: e.kg, saldo: e.saldo, pagado: e.pagado, lat: e.lat, lng: e.lng, asignado: asig[claveEnvio(e)] || null,
+      ...(e.base === "retiro" ? { llevar: e.llevar, retiro: retiro[e.id] || null } : {}),
+    })),
   };
 }
 
@@ -183,6 +221,27 @@ export async function POST(req) {
       ? await ac(`/reparto_retiros?id=eq.${b.id}&estado=eq.pendiente`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(fila) })
       : await ac("/reparto_retiros", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(fila) });
     if (!filas(r)[0]) return error("No se pudo guardar", 500);
+  } else if (b.accion === "asignar") {
+    // Darle envíos o retiros a un repartidor: desde ese momento los ve solo él, arriba de todo en su app.
+    // Sin repartidor = quedan sin dueño y los vuelven a ver todos.
+    const BASES = ["argencargo", "mybox", "retiro"];
+    const items = (Array.isArray(b.items) ? b.items : []).filter((i) => BASES.includes(i?.base) && esId(i?.id)).slice(0, 100);
+    if (!items.length) return error("Elegí qué envíos");
+    if (!b.repartidor_id) {
+      await Promise.all(BASES.map((base) => { const ids = items.filter((i) => i.base === base).map((i) => i.id); return ids.length ? ac(`/reparto_asignaciones?base=eq.${base}&operation_id=in.(${ids.join(",")})`, { method: "DELETE" }) : null; }));
+    } else {
+      if (!esId(b.repartidor_id)) return error("Falta el repartidor");
+      const rep = filas(await ac(`/repartidores?id=eq.${b.repartidor_id}&select=id,nombre,token,activo,prueba`))[0];
+      if (!rep || !rep.activo) return error("Ese repartidor no está activo");
+      if (rep.prueba) return error("Es un repartidor de prueba: no se le dan envíos reales");
+      const antes = await asignaciones();
+      const r = await ac("/reparto_asignaciones?on_conflict=base,operation_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(items.map((i) => ({ base: i.base, operation_id: i.id, repartidor_id: rep.id, created_at: ahora }))) });
+      if (!r.ok) return error("No se pudo asignar", 500);
+      const nuevos = items.filter((i) => antes[claveEnvio(i)] !== rep.id);
+      if (nuevos.length) waitUntil(avisarAsignacion(rep, nuevos).catch((e) => console.error("[reparto] aviso de asignación", e)));
+      // Asignaciones viejas de envíos que se entregaron por otro lado: se limpian de paso.
+      waitUntil(ac(`/reparto_asignaciones?created_at=lt.${new Date(Date.now() - 60 * 86400e3).toISOString()}`, { method: "DELETE" }).catch(() => {}));
+    }
   } else if (b.accion === "borrar_retiro") {
     // Si alguna vez estuvo en un viaje queda cancelado (para no dejar paradas huérfanas); si no, se borra.
     if (!esId(b.id)) return error("Falta el retiro");

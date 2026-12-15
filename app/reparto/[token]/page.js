@@ -572,6 +572,7 @@ export default function Reparto({ params }) {
   const [aviso, setAviso] = useState("");
   const [reloj, setReloj] = useState(() => Date.now());
   const primera = useRef(true);
+  const yaTildados = useRef(new Set()); // lo que la oficina le dio y ya se le tildó solo una vez
   const cola = useRef({ enviando: false, proximo: null }); // cambios de orden: de a uno, el último gana
   const [ordenando, setOrdenando] = useState(false);
   // Claro u oscuro: lo elige el repartidor y queda guardado en su teléfono (si nunca eligió, sigue al sistema).
@@ -614,6 +615,10 @@ export default function Reparto({ params }) {
       if (!r.ok) { setError(j.error === "link_invalido" ? "Este link ya no sirve. Pedile uno nuevo a la oficina." : "No se pudo cargar"); return; }
       if (cola.current.enviando) return; // hay un cambio de orden en camino: su respuesta trae lo último
       setError(""); setD(j);
+      // Lo que la oficina le dio para hoy (o quedó de antes) aparece ya tildado: con un toque arma la ruta.
+      // Se tilda una sola vez: si lo destilda a mano, no vuelve a marcarse.
+      const suyos = (j.pendientes || []).filter((e) => e.asignado && (!e.dia || e.dia <= j.hoy)).map((e) => `${e.base}:${e.id}`).filter((k) => !yaTildados.current.has(k));
+      if (suyos.length) { suyos.forEach((k) => yaTildados.current.add(k)); setSel((s0) => new Set([...s0, ...suyos])); }
       if (primera.current) { primera.current = false; if (j.viaje?.paradas?.length) setTab("ruta"); }
     } catch { if (!d) setError("Sin conexión. Probá de nuevo."); }
   }, [token]);
@@ -757,7 +762,7 @@ export default function Reparto({ params }) {
                 {dias.map((dia) => (
                   <section key={dia || "sin"}>
                     <h3 style={{ margin: "20px 4px 10px", fontSize: 16, fontWeight: 800, color: dia && dia < d.hoy ? ROJO : TINTA, display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10 }}><span>{diaTxt(dia, d.hoy)}</span><span style={{ fontSize: 13, fontWeight: 700, color: GRIS }}>{cuenta(porDia[dia])}</span></h3>
-                    {porDia[dia].sort((a, b) => (inicioFranja(a.franja) ?? 9999) - (inicioFranja(b.franja) ?? 9999)).map((e) => {
+                    {porDia[dia].sort((a, b) => (b.asignado ? 1 : 0) - (a.asignado ? 1 : 0) || (inicioFranja(a.franja) ?? 9999) - (inicioFranja(b.franja) ?? 9999)).map((e) => {
                       const on = sel.has(clave(e));
                       return (
                         <button key={clave(e)} onClick={() => tildar(e)} aria-pressed={on} className="rp-tocar" style={{ width: "100%", textAlign: "left", display: "flex", gap: 12, alignItems: "flex-start", padding: 14, marginBottom: 10, borderRadius: 16, border: `2px solid ${on ? VERDE : "transparent"}`, background: CARTA, boxShadow: "var(--sombra)", fontFamily: "inherit", color: TINTA }}>
@@ -770,6 +775,7 @@ export default function Reparto({ params }) {
                             <span style={{ display: "block", fontSize: 16.5, fontWeight: 800, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}</span>
                             <span style={{ display: "block", fontSize: 14.5, color: "var(--tinta2)", margin: "3px 0 8px", lineHeight: 1.35 }}>{e.calle}{e.localidad ? ` · ${e.localidad}` : ""}</span>
                             <span style={{ display: "flex", flexWrap: "wrap", gap: "6px 10px", alignItems: "center" }}>
+                              {e.asignado && <span style={{ display: "inline-flex", alignItems: "center", height: 22, padding: "0 9px", borderRadius: 11, fontSize: 12, fontWeight: 800, background: FUERTE, color: SOBRE }}>Para vos</span>}
                               <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, fontWeight: 700, color: colorZona(e.zona) }}><span style={{ width: 9, height: 9, borderRadius: 5, background: colorZona(e.zona) }} />{e.zona || "Sin ubicar"}</span>
                               <span style={{ fontSize: 12.5, fontWeight: 600, color: GRIS }}>{e.base === "retiro" ? (e.bultos ? `Retirar ${cajasTxt(e.bultos)}` : "Retirar la carga") : <>{e.bultos} {e.bultos === 1 ? "bulto" : "bultos"}{e.kg ? ` · ${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""}</>}</span>
                               <Marca base={e.base} codigo={e.codigo} />

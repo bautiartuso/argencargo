@@ -7,7 +7,9 @@
 // prueba ven entregas ya hechas y no escriben nada en las operaciones.
 // Retiros (11/12/2026): paradas con base "retiro" que no son una operación (ir a buscar cajas y/o dejar
 // plata). Al confirmarlo se guarda cuántas cajas trajo y si dejó la plata; no se toca ninguna operación.
-import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, ordenar, medir, subirFoto, pagoViaje } from "../../../../lib/reparto";
+// Asignaciones (15/12/2026): lo que la oficina le dio a un repartidor lo ve solo él (marcado `asignado`);
+// lo que no tiene dueño lo siguen viendo todos. Nadie puede cargar lo que es de otro.
+import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, ordenar, medir, subirFoto, pagoViaje, asignaciones, claveEnvio } from "../../../../lib/reparto";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro } from "../../../../lib/reparto-plata";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
@@ -92,17 +94,19 @@ const sumaRendir = (paradas) => {
 
 // Todo lo que muestra la app. Las lecturas que no dependen una de otra salen juntas.
 async function estado(rep) {
-  const [viaje, envios, cargadas, viejos, oficina] = await Promise.all([
+  const [viaje, envios, cargadas, viejos, oficina, asig] = await Promise.all([
     viajeAbierto(rep).then(async (v) => { await alDia(v, rep); return v; }),
     cargarEnvios(rep.prueba ? "prueba" : "pendientes"),
     ac(`/reparto_paradas?estado=eq.cargado&select=base,operation_id`),
     ac(`/reparto_viajes?repartidor_id=eq.${rep.id}&estado=eq.terminado&select=id,fecha,km,km_manual,tarifa_km_ars,pago_ars,pago_manual_ars,pagado_at,reparto_paradas(base,estado,cobros,rendido_at)&order=terminado_at.desc&limit=30`),
     origenOficina(),
+    rep.prueba ? {} : asignaciones(),
   ]);
   const enAuto = new Set(filas(cargadas).map((p) => `${p.base}:${p.operation_id}`));
   // En prueba, lo que ya pasó por el viaje abierto no vuelve a ofrecerse.
   if (rep.prueba) for (const p of viaje?.paradas || []) enAuto.add(`${p.base}:${p.operation_id}`);
-  const sinCargar = envios.filter((e) => !enAuto.has(`${e.base}:${e.id}`));
+  const sinCargar = envios.filter((e) => !enAuto.has(claveEnvio(e)) && (!asig[claveEnvio(e)] || asig[claveEnvio(e)] === rep.id));
+  for (const e of sinCargar) if (asig[claveEnvio(e)]) e.asignado = true;
   // Se ubican en el mapa y, a la vez, se buscan los intentos anteriores que no se pudieron entregar.
   const [pendientes, intentos] = await Promise.all([
     ubicar(sinCargar),
@@ -157,8 +161,12 @@ export async function POST(req, { params }) {
   if (b.accion === "cargar") {
     const pedidos = (Array.isArray(b.items) ? b.items : []).map((i) => `${i.base}:${i.id}`);
     if (!pedidos.length) return error("Elegí qué cargaste");
-    const envios = (await cargarEnvios(rep.prueba ? "prueba" : "pendientes")).filter((e) => pedidos.includes(`${e.base}:${e.id}`));
-    if (!envios.length) return error("Esos envíos ya no están para repartir");
+    const [todos, asig] = await Promise.all([cargarEnvios(rep.prueba ? "prueba" : "pendientes"), rep.prueba ? {} : asignaciones()]);
+    const pedidosVivos = todos.filter((e) => pedidos.includes(claveEnvio(e)));
+    // Lo que la oficina le dio a otro repartidor no se puede cargar (pantalla vieja).
+    const envios = pedidosVivos.filter((e) => !asig[claveEnvio(e)] || asig[claveEnvio(e)] === rep.id);
+    const ajenos = pedidosVivos.length - envios.length;
+    if (!envios.length) return error(ajenos ? "La oficina se los dio a otro repartidor" : "Esos envíos ya no están para repartir");
     await ubicar(envios, 12);
     if (!viaje) {
       const nuevo = await ac("/reparto_viajes", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ repartidor_id: rep.id, fecha: hoyAR() }) });
@@ -166,15 +174,15 @@ export async function POST(req, { params }) {
       if (!viaje) return error("No se pudo abrir el viaje", 500);
       viaje.paradas = [];
     }
-    let ocupados = 0;
+    let ocupados = ajenos;
     const altas = await Promise.all(envios.map((e) => {
       const { lat, lng, id, base, codigo, vigente, ...datos } = e;
       return ac("/reparto_paradas", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: viaje.id, base, operation_id: id, operation_code: codigo || null, orden: 999, datos, lat, lng }) });
     }));
     for (const ins of altas) { if (filas(ins)[0]) viaje.paradas.push(filas(ins)[0]); else ocupados++; }
-    if (!viaje.paradas.length) { await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" }); return error("Ya los cargó otro repartidor", 409); }
+    if (!viaje.paradas.length) { await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" }); return error("Ya los tiene otro repartidor", 409); }
     await replanificar(viaje, { reordenar: true });
-    return json({ ...(await estado(rep)), aviso: ocupados ? `${ocupados} ya ${ocupados === 1 ? "lo" : "los"} había cargado otro repartidor` : null });
+    return json({ ...(await estado(rep)), aviso: ocupados ? `${ocupados} ya ${ocupados === 1 ? "lo" : "los"} tiene otro repartidor` : null });
   }
 
   if (!viaje) return error("No tenés un viaje abierto");
@@ -241,6 +249,8 @@ export async function POST(req, { params }) {
     const upd = await ac(`/reparto_paradas?id=eq.${p.id}&estado=eq.cargado`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ estado: entregado ? "entregado" : "no_entregado", cobros: cobros.length ? cobros : null, pagos: dejo ? llevaba : null, cajas, motivo, nota, resuelto_at: ahora, datos: p.datos, foto_path }) });
     if (!filas(upd)[0]) return error("No se pudo guardar", 500);
     Object.assign(p, filas(upd)[0]);
+    // Hecho: ya no hace falta saber a quién se lo había dado la oficina. (Si no se pudo, sigue siendo suyo.)
+    if (!rep.prueba && entregado) await ac(`/reparto_asignaciones?base=eq.${p.base}&operation_id=eq.${p.operation_id}`, { method: "DELETE" });
     if (!rep.prueba && esRetiro) {
       // El retiro queda hecho; si no se pudo, sigue pendiente y vuelve a aparecer para cargar.
       if (entregado) await ac(`/reparto_retiros?id=eq.${p.operation_id}&estado=eq.pendiente`, { method: "PATCH", body: JSON.stringify({ estado: "hecho", hecho_at: ahora }) });
