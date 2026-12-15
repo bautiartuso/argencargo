@@ -2603,7 +2603,8 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
       const unidadFlete=op.channel?.includes("aereo")?"kg":"m³";
       // Kg facturables (m³ en marítimo) también con presupuesto guardado: fleteAmt solo existe en la
       // rama automática y usarlo acá tiraba la página al editar un presupuesto manual.
-      const cantFact=op.channel?.includes("aereo")?Math.max(pf,minKgAereoDe(op.origin,op.created_at?Date.parse(op.created_at):Date.now(),opClient)):(op.channel==="maritimo_blanco"?Math.max(totCBM,1):totCBM);
+      // Las que vienen de MyBox (15/12/2026) se cobran por sus kilos reales: sin el mínimo del aéreo.
+      const cantFact=op.channel?.includes("aereo")?(op.mybox_op_id?pf:Math.max(pf,minKgAereoDe(op.origin,op.created_at?Date.parse(op.created_at):Date.now(),opClient))):(op.channel==="maritimo_blanco"?Math.max(totCBM,1):totCBM);
       const tarifaFleteInput=(fleteActual,aplicar)=>{
         const derivada=cantFact>0&&toNum(fleteActual)>0?String(Math.round((toNum(fleteActual)/cantFact)*100)/100).replace(".",","):"";
         return <span style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11.5,color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap"}}>
