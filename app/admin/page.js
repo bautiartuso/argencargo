@@ -35,6 +35,8 @@ import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
 import { DOLARIZACION_EMBED, difCambioCobro, dolarizacionDe, faltaDolarizar } from "../../lib/cobro-dolarizado";
+import FinanzasPanel from "./components/FinanzasPanel";
+import { calcularMyBox } from "../../lib/mybox-finanzas";
 import { CARRIER_LOGOS } from "../../lib/carrier-logos";
 const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
 const carrierKey=(c)=>{const x=String(c||"").toLowerCase().replace(/[^a-z]/g,"");return x.includes("fedex")?"fedex":x.includes("dhl")?"dhl":x.includes("ups")?"ups":null;};
@@ -17039,7 +17041,7 @@ async function gananciaImpuestosAereoEnViaje({token,fo,fIds}){
   });
   return {gan:cobrado-pagar,cobrado,pagar,ops,sinFactura,reales};
 }
-function ProyeccionTransito({token,usd}){
+function ProyeccionTransito({token,usd,nuevo}){
   const [d,setD]=useState(null);
   useEffect(()=>{(async()=>{try{
     const [fl,ct]=await Promise.all([
@@ -17075,6 +17077,25 @@ function ProyeccionTransito({token,usd}){
     <span style={{fontSize:13.5,fontWeight:800,color:c,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{v}</span>
   </div>;
   const total=d&&!d.error?d.aereo.pend+(d.imp?.gan||0)+d.mar.ganancia:0;
+  // Panel único (14/12/2026): misma cuenta, con la forma de las otras dos cajas (número grande y renglones).
+  if(nuevo){
+    const lbl={margin:0,fontSize:11,fontWeight:700,letterSpacing:"0.13em",textTransform:"uppercase",color:"rgba(255,255,255,0.45)"};
+    const renglon=(l,sub,v,c)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:12,padding:"11px 0",borderTop:"1px solid rgba(255,255,255,0.07)"}}>
+      <span style={{minWidth:0}}><span style={{display:"block",fontSize:13.5,fontWeight:600,color:"#fff"}}>{l}</span><span style={{display:"block",fontSize:12,color:"rgba(255,255,255,0.45)",marginTop:2}}>{sub}</span></span>
+      <span style={{fontSize:13.5,fontWeight:700,color:c,fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{v}</span>
+    </div>;
+    const signo=(v)=>`${v>=0?"+":"−"}${usd(Math.abs(v))}`;
+    return <section className="fu-caja">
+      <p style={lbl}>En tránsito</p>
+      {!d?<p style={{margin:"10px 0 0",fontSize:13,color:"rgba(255,255,255,0.4)"}}>Calculando…</p>:d.error?<p style={{margin:"10px 0 0",fontSize:13,color:"#fbbf24"}}>No se pudo calcular</p>:<>
+        <p className="fu-num" style={{color:GOLD_LIGHT}}><span className="fu-usd">USD</span>{Math.round(total).toLocaleString("es-AR")}</p>
+        <p style={{margin:"6px 0 14px",fontSize:12.5,color:"rgba(255,255,255,0.5)"}}>{d.aereo.vuelos} vuelo{d.aereo.vuelos!==1?"s":""} y {d.mar.contenedores} contenedor{d.mar.contenedores!==1?"es":""} en viaje</p>
+        {renglon("Aéreo por cobrar",`${d.aereo.ops} operaci${d.aereo.ops!==1?"ones":"ón"} · sin impuestos${d.aereo.sinPres?` · ${d.aereo.sinPres} sin presupuesto`:""}`,signo(d.aereo.pend),"#fff")}
+        {d.imp&&d.imp.ops>0&&renglon("Ganancia de impuestos",`cobra ${usd(d.imp.cobrado)} − paga ${usd(d.imp.pagar)}${d.imp.sinFactura?` · ${d.imp.sinFactura} sin factura`:""}`,signo(d.imp.gan),d.imp.gan>=0?"#5fd68b":"#ff8a80")}
+        {renglon("Marítimo en el agua",`${d.mar.cargas} carga${d.mar.cargas!==1?"s":""} · cobra ${usd(d.mar.importe)} − costo ${usd(d.mar.costo)}`,signo(d.mar.ganancia),d.mar.ganancia>=0?"#5fd68b":"#ff8a80")}
+      </>}
+    </section>;
+  }
   // Mismo panel de vidrio que el resto del dashboard (26/10/2026).
   return <section className="fin-glass fin-in" style={{animationDelay:"280ms",flex:1,display:"flex",flexDirection:"column"}}>
     <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",gap:12,marginBottom:14,position:"relative"}}>
@@ -17151,6 +17172,28 @@ function FinanceDashboard({token}){
   // Por mes (26/10/2026): Caja (lo que entró y salió) o Resultado (lo que dejó cada mes); mes abierto en detalle.
   const [mesModo,setMesModo]=useState("caja");const [devMesSel,setDevMesSel]=useState(null);const [conceptoAbierto,setConceptoAbierto]=useState(null);const [verTodoConcepto,setVerTodoConcepto]=useState(false);
   const celu=useEsCelu();
+  // Panel único (14/12/2026): Argencargo + MyBox en una sola pantalla. vistaU = "todo", "ac:<canal>" o
+  // "mb:aereo" / "mb:maritimo". MyBox se LEE por /api/finanzas/mybox (no se migra nada) y se calcula
+  // con su misma cuenta (lib/mybox-finanzas). verViejo deja a mano el panel anterior para comparar.
+  const [vistaU,setVistaU]=useState("todo");const [verViejo,setVerViejo]=useState(false);
+  const [mbRaw,setMbRaw]=useState(null);const [pkgsOp,setPkgsOp]=useState([]);const [ccUlt,setCcUlt]=useState({});
+  useEffect(()=>{let vivo=true;fetch("/api/finanzas/mybox",{headers:{Authorization:`Bearer ${token}`}}).then(r=>r.json()).then(j=>{if(vivo)setMbRaw(j&&Array.isArray(j.entries)?j:{error:true});}).catch(()=>{if(vivo)setMbRaw({error:true});});
+    dqTodos("operation_packages",{token,filters:"?select=operation_id,quantity,length_cm,width_cm,height_cm,gross_weight_kg&order=id.asc"}).then(r=>{if(vivo)setPkgsOp(Array.isArray(r)?r:[]);});
+    return()=>{vivo=false;};},[token]);
+  // Deudores de cuenta corriente: fecha de su último movimiento, para ver hace cuánto está quieta la deuda.
+  useEffect(()=>{const ids=(clients||[]).filter(c=>Number(c.account_balance_usd||0)<-0.01).map(c=>c.id);if(!ids.length)return;let vivo=true;
+    dq("client_account_movements",{token,filters:`?client_id=in.(${ids.join(",")})&select=client_id,movement_date,created_at&order=created_at.desc&limit=1000`}).then(r=>{if(!vivo||!Array.isArray(r))return;const m={};r.forEach(x=>{const f=String(x.movement_date||x.created_at||"").slice(0,10);if(f&&(!m[x.client_id]||f>m[x.client_id]))m[x.client_id]=f;});setCcUlt(m);});
+    return()=>{vivo=false;};},[clients,token]);
+  const mbRango=useMemo(()=>{
+    const pad=(n)=>String(n).padStart(2,"0");const sumar=(ds,n)=>{const[y,m,d]=String(ds).split("-").map(Number);const dt=new Date(Date.UTC(y,m-1,d));dt.setUTCDate(dt.getUTCDate()+n);return dt.toISOString().slice(0,10);};
+    if(period==="all")return {r:{desde:null,hasta:null},ant:null};
+    if(period==="day"||period==="today")return {r:{desde:selDay,hasta:selDay},ant:{desde:sumar(selDay,-1),hasta:sumar(selDay,-1)}};
+    if(period==="week")return {r:{desde:selWeekMon,hasta:sumar(selWeekMon,6)},ant:{desde:sumar(selWeekMon,-7),hasta:sumar(selWeekMon,-1)}};
+    if(period==="year")return {r:{desde:`${selYear}-01-01`,hasta:`${selYear}-12-31`},ant:{desde:`${selYear-1}-01-01`,hasta:`${selYear-1}-12-31`}};
+    const [y,m]=String(selMonth||"").split("-").map(Number);const fin=new Date(y,m,0).getDate();const pa=new Date(y,m-2,1);const finA=new Date(pa.getFullYear(),pa.getMonth()+1,0).getDate();
+    return {r:{desde:`${y}-${pad(m)}-01`,hasta:`${y}-${pad(m)}-${pad(fin)}`},ant:{desde:`${pa.getFullYear()}-${pad(pa.getMonth()+1)}-01`,hasta:`${pa.getFullYear()}-${pad(pa.getMonth()+1)}-${pad(finA)}`}};
+  },[period,selDay,selWeekMon,selMonth,selYear]);
+  const mb=useMemo(()=>mbRaw&&Array.isArray(mbRaw.entries)?calcularMyBox(mbRaw,mbRango.r,mbRango.ant):null,[mbRaw,mbRango]);
   useEffect(()=>{(async()=>{const [o,c,q,fe,pm,am,sp,cp,ccm]=await Promise.all([dq("operations",{token,filters:"?select=*,clients(first_name,last_name,client_code,tax_condition)&order=created_at.desc"}),dq("clients",{token,filters:`?select=*&or=(account_balance_usd.neq.0,created_at.gte.${hoyAR().slice(0,7)}-01)`}),dq("quotes",{token,filters:"?select=*&order=created_at.desc"}),dq("finance_entries",{token,filters:"?select=*&order=date.desc"}),dq("payment_management",{token,filters:"?select=operation_id,client_amount_usd,client_paid_amount_usd,giro_amount_usd,cost_comision_giro,client_paid,client_paid_date,giro_status,giro_date,giro_payment_method,giro_tarjeta_paid,giro_tarjeta_paid_at"}),dq("agent_account_movements",{token,filters:"?select=*&order=date.desc"}),dq("operation_supplier_payments",{token,filters:"?select=*&order=payment_date.asc"}),dq("operation_client_payments",{token,filters:"?select=*,"+DOLARIZACION_EMBED+"&order=payment_date.asc"}),dq("client_account_movements",{token,filters:"?type=in.(overpayment,payment)&select=operation_id,client_id,type,amount_usd,movement_date,created_at"})]);setCcMovs(Array.isArray(ccm)?ccm:[]);setOps(Array.isArray(o)?o:[]);setClients(Array.isArray(c)?c:[]);setQuotes(Array.isArray(q)?q:[]);setFinEntries(Array.isArray(fe)?fe:[]);setAgentMvs(Array.isArray(am)?am:[]);setSupplierPmts(Array.isArray(sp)?sp:[]);setClientPmts(Array.isArray(cp)?cp:[]);const m={};(Array.isArray(pm)?pm:[]).forEach(p=>{if(!m[p.operation_id])m[p.operation_id]=[];m[p.operation_id].push(p);});setPmtsByOp(m);setLo(false);})();},[token]);
 
   const now=new Date();const thisMonth=now.getMonth();const thisYear=now.getFullYear();
@@ -17251,8 +17294,12 @@ function FinanceDashboard({token}){
   //  pagos a cuenta de la CC, devoluciones de proveedores y agentes, ingresos manuales.
   //  Gastos: costos de ops cuando se pagaron (TC recién al debitar), pagos a proveedor, giros y
   //  comisiones, gastos del libro diario, anticipos a agentes.
-  const libroCaja=(filtro)=>{
+  const libroCaja=(filtro,det)=>{
     let ing=0,cost=0;
+    // det (14/12/2026): si viene, junta además lo que salió por concepto para la tabla de Gastos del
+    // panel único. No cambia los totales: cada resta se anota con el mismo importe.
+    const sale=(k,v)=>{if(det&&v)det[k]=(det[k]||0)+v;};
+    const conceptoFE=(e)=>e.category?e.category:/^(impuestos|gasto documental)/i.test(String(e.description||""))?"impuestos":e.auto_generated?"otros_op":"otros";
     const sobranteDe={};ccMovs.forEach(m=>{if(m.type==="overpayment"&&m.operation_id)sobranteDe[m.operation_id]=(sobranteDe[m.operation_id]||0)+Math.max(0,Number(m.amount_usd||0));});
     ops.filter(o=>o.is_collected&&o.service_type!=="gestion_integral"&&filtro(o.collection_date||o.closed_at?.slice(0,10))).forEach(o=>{
       if(clientPmts.some(p=>p.operation_id===o.id))return; // esas ops se cuentan por sus cobros registrados
@@ -17268,15 +17315,16 @@ function FinanceDashboard({token}){
       if(cashIn>0)ing+=cashIn;
       // Comisión de la financiera de los cobros viejos (sin pagos registrados): el % vive en la op.
       const pctViejo=Number(o.collection_fee_pct||0);
-      if(pctViejo>0&&o.collection_method==="transferencia"&&cash>0)cost+=cash*pctViejo/100;
+      if(pctViejo>0&&o.collection_method==="transferencia"&&cash>0){cost+=cash*pctViejo/100;sale("comisiones",cash*pctViejo/100);}
     });
     ing+=clientPmts.filter(p=>filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);
     // Comisión de la financiera (18/11/2026): el cobro de arriba es el BRUTO que transfirió el
     // cliente, pero a la cuenta entra el neto. Sin esta resta el cash disponible quedaba inflado
     // (el libro diario y la ganancia de Finalizadas ya la descontaban). Misma cuenta que el libro.
-    cost+=clientPmts.filter(p=>Number(p.commission_pct||0)>0&&filtro(p.payment_date)).reduce((s,p)=>{const pct=Number(p.commission_pct);const r=Number(p.exchange_rate||0);return s+(p.currency==="ARS"&&r>0?(Number(p.amount_ars||0)*pct/100)/r:Number(p.amount_usd||0)*pct/100);},0);
+    const comCobros=clientPmts.filter(p=>Number(p.commission_pct||0)>0&&filtro(p.payment_date)).reduce((s,p)=>{const pct=Number(p.commission_pct);const r=Number(p.exchange_rate||0);return s+(p.currency==="ARS"&&r>0?(Number(p.amount_ars||0)*pct/100)/r:Number(p.amount_usd||0)*pct/100);},0);
+    cost+=comCobros;sale("comisiones",comCobros);
     // Diferencia de cambio de esos cobros, el día que la CC terminó de dolarizar sus pesos.
-    clientPmts.forEach(p=>{const dz=dolarizacionDe(p);if(!dz||!filtro(dz.dolar_date||p.payment_date))return;const d=difCambioCobro(p);if(d>0)ing+=d;else cost-=d;});
+    clientPmts.forEach(p=>{const dz=dolarizacionDe(p);if(!dz||!filtro(dz.dolar_date||p.payment_date))return;const d=difCambioCobro(p);if(d>0)ing+=d;else{cost-=d;sale("diferencia_cambio",-d);}});
     ing+=Object.values(pmtsByOp).flat().filter(p=>p.client_paid&&filtro(p.client_paid_date)).reduce((s,p)=>s+Number(p.client_paid_amount_usd??p.client_amount_usd??0),0);
     ing+=ccMovs.filter(m=>m.type==="payment"&&filtro(m.movement_date||m.created_at?.slice(0,10))).reduce((s,m)=>s+Math.max(0,Number(m.amount_usd||0)),0);
     ing+=supplierPmts.filter(p=>p.is_paid&&p.type==="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);
@@ -17288,26 +17336,29 @@ function FinanceDashboard({token}){
       const pickDate=(paid)=>paid?.slice(0,10)||closedDate;
       const pickDateStrict=(paid)=>paid?.slice(0,10)||null; // TC: el gasto recién impacta cuando se debita
       const fleteDate=fleteMethod==="tarjeta_credito"?pickDateStrict(o.cost_flete_paid_at):pickDate(o.cost_flete_paid_at);
-      if(fleteMethod!=="cuenta_corriente"&&Number(o.cost_flete||0)>0&&fleteDate&&filtro(fleteDate))cost+=Number(o.cost_flete);
+      if(fleteMethod!=="cuenta_corriente"&&Number(o.cost_flete||0)>0&&fleteDate&&filtro(fleteDate)){cost+=Number(o.cost_flete);sale("flete",Number(o.cost_flete));}
       const segDate=pickDate(o.cost_seguro_paid_at);
-      if(Number(o.cost_seguro||0)>0&&segDate&&o.cost_seguro_method!=="cuenta"&&filtro(segDate))cost+=Number(o.cost_seguro);
+      if(Number(o.cost_seguro||0)>0&&segDate&&o.cost_seguro_method!=="cuenta"&&filtro(segDate)){cost+=Number(o.cost_seguro);sale("seguro",Number(o.cost_seguro));}
       const flDate=o.cost_flete_local_method==="tarjeta_credito"?pickDateStrict(o.cost_flete_local_paid_at):pickDate(o.cost_flete_local_paid_at);
-      if(Number(o.cost_flete_local||0)>0&&flDate&&filtro(flDate))cost+=Number(o.cost_flete_local);
+      if(Number(o.cost_flete_local||0)>0&&flDate&&filtro(flDate)){cost+=Number(o.cost_flete_local);sale("local",Number(o.cost_flete_local));}
       const otDate=o.cost_otros_method==="tarjeta_credito"?pickDateStrict(o.cost_otros_paid_at):pickDate(o.cost_otros_paid_at);
-      if(Number(o.cost_otros||0)>0&&otDate&&filtro(otDate))cost+=Number(o.cost_otros);
+      if(Number(o.cost_otros||0)>0&&otDate&&filtro(otDate)){cost+=Number(o.cost_otros);sale("otros_op",Number(o.cost_otros));}
     });
-    cost+=supplierPmts.filter(p=>p.is_paid&&p.type!=="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);
+    const pagosProv=supplierPmts.filter(p=>p.is_paid&&p.type!=="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);
+    cost+=pagosProv;sale("proveedores",pagosProv);
     Object.values(pmtsByOp).flat().forEach(p=>{
-      if(p.giro_status==="confirmado"&&Number(p.cost_comision_giro||0)>0&&filtro(p.giro_date||p.client_paid_date))cost+=Number(p.cost_comision_giro);
+      if(p.giro_status==="confirmado"&&Number(p.cost_comision_giro||0)>0&&filtro(p.giro_date||p.client_paid_date)){cost+=Number(p.cost_comision_giro);sale("giros",Number(p.cost_comision_giro));}
       const tarjetaPend=p.giro_payment_method==="tarjeta_credito"&&!p.giro_tarjeta_paid;
       const giroDate=p.giro_tarjeta_paid_at?p.giro_tarjeta_paid_at.slice(0,10):p.giro_date;
-      if(p.giro_status==="confirmado"&&!tarjetaPend&&Number(p.giro_amount_usd||0)>0&&filtro(giroDate))cost+=Number(p.giro_amount_usd);
+      if(p.giro_status==="confirmado"&&!tarjetaPend&&Number(p.giro_amount_usd||0)>0&&filtro(giroDate)){cost+=Number(p.giro_amount_usd);sale("giros",Number(p.giro_amount_usd));}
     });
-    cost+=finEntries.filter(e=>e.type==="gasto"&&!(e.payment_method==="tarjeta_credito"&&!e.is_paid)&&filtro(e.date)).reduce((s,e)=>{const c=e.currency==="ARS"&&Number(e.exchange_rate||0)>0?Number(e.amount||0)/Number(e.exchange_rate):Number(e.amount||0);return s+c;},0);
-    cost+=agentMvs.filter(m=>m.type==="anticipo"&&filtro(m.date)).reduce((s,m)=>{const recv=m.amount_received_usd!=null?Number(m.amount_received_usd):Number(m.amount_usd||0);return s+recv;},0);
+    cost+=finEntries.filter(e=>e.type==="gasto"&&!(e.payment_method==="tarjeta_credito"&&!e.is_paid)&&filtro(e.date)).reduce((s,e)=>{const c=e.currency==="ARS"&&Number(e.exchange_rate||0)>0?Number(e.amount||0)/Number(e.exchange_rate):Number(e.amount||0);sale(conceptoFE(e),c);return s+c;},0);
+    const anticipos=agentMvs.filter(m=>m.type==="anticipo"&&filtro(m.date)).reduce((s,m)=>{const recv=m.amount_received_usd!=null?Number(m.amount_received_usd):Number(m.amount_usd||0);return s+recv;},0);
+    cost+=anticipos;sale("flete",anticipos);
     return {ing,cost};
   };
-  const {ing:totalIng,cost:totalCost}=libroCaja(periodFilter);
+  const gastosAC={};
+  const {ing:totalIng,cost:totalCost}=libroCaja(periodFilter,gastosAC);
   const totalGan=totalIng-totalCost;
   const margen=totalIng>0?((totalGan/totalIng)*100):0;
   // Para mostrar cantidad de ops cerradas en el período (info contextual)
@@ -17377,7 +17428,7 @@ function FinanceDashboard({token}){
   const {ing:cashIngHist,cost:cashCostHist}=libroCaja(()=>true);
   const cashDisponible=cashIngHist-cashCostHist;
   const girosColgadosDetail=[];
-  ops.forEach(o=>{const pmts=pmtsByOp[o.id]||[];const colgados=pmts.filter(p=>p.giro_status==="confirmado"&&!p.client_paid);if(colgados.length===0)return;const debe=colgados.reduce((a,p)=>a+Number(p.client_amount_usd||0),0);const ant=Number(o.total_anticipos||0);const real=Math.max(0,debe-ant);if(real>0)girosColgadosDetail.push({code:o.operation_code,real});});
+  ops.forEach(o=>{const pmts=pmtsByOp[o.id]||[];const colgados=pmts.filter(p=>p.giro_status==="confirmado"&&!p.client_paid);if(colgados.length===0)return;const debe=colgados.reduce((a,p)=>a+Number(p.client_amount_usd||0),0);const ant=Number(o.total_anticipos||0);const real=Math.max(0,debe-ant);if(real>0)girosColgadosDetail.push({code:o.operation_code,real,client:nomCli(o),fecha:colgados.map(p=>String(p.giro_date||"").slice(0,10)).filter(Boolean).sort()[0]||""});});
   const girosColgados=girosColgadosDetail.reduce((s,d)=>s+d.real,0);
   const girosPendientes=ops.reduce((s,o)=>{const pmts=pmtsByOp[o.id]||[];return s+pmts.filter(p=>p.client_paid&&p.giro_status!=="confirmado").reduce((a,p)=>a+Number(p.giro_amount_usd||0),0);},0);
   const deudaTCArs=finEntries.filter(e=>e.type==="gasto"&&!e.is_paid&&e.currency==="ARS").reduce((s,e)=>s+Number(e.amount_ars||0),0)+supplierPmts.filter(p=>p.payment_method==="tarjeta_credito"&&!p.is_paid&&p.currency==="ARS"&&p.type!=="refund").reduce((s,p)=>s+Number(p.amount_ars||p.amount_usd||0),0);
@@ -17390,11 +17441,11 @@ function FinanceDashboard({token}){
     const pmtsPaid=(clientPmts||[]).filter(p=>p.operation_id===o.id).reduce((s,p)=>s+Number(p.amount_usd||0),0);
     const colCash=o.is_collected?Number(o.collected_amount||0):0;
     const falta=Math.max(0,bt-Math.max(pmtsPaid,colCash));
-    return {code:o.operation_code,clientId:o.client_id,client:nomCli(o),falta};
+    return {code:o.operation_code,clientId:o.client_id,client:nomCli(o),falta,fecha:String(o.delivered_at||o.delivery_ready_at||o.updated_at||"").slice(0,10)};
   }).filter(x=>x.falta>0);
   const pendienteListas=opsListasParaEntregar.reduce((s,x)=>s+x.falta,0);
   const clientesConOpLista=new Set(opsListasParaEntregar.map(x=>x.clientId).filter(Boolean));
-  const deudores=(clients||[]).filter(c=>Number(c.account_balance_usd||0)<-0.01&&!clientesConOpLista.has(c.id)).map(c=>({name:`${c.first_name||""} ${c.last_name||""}`.trim()||c.client_code||"—",code:c.client_code||"",debe:Math.abs(Number(c.account_balance_usd||0))})).sort((a,b)=>b.debe-a.debe);
+  const deudores=(clients||[]).filter(c=>Number(c.account_balance_usd||0)<-0.01&&!clientesConOpLista.has(c.id)).map(c=>({id:c.id,name:`${c.first_name||""} ${c.last_name||""}`.trim()||c.client_code||"—",code:c.client_code||"",debe:Math.abs(Number(c.account_balance_usd||0))})).sort((a,b)=>b.debe-a.debe);
   const deudaCC=deudores.reduce((s,d)=>s+d.debe,0);
   const porCobrar=pendienteListas+girosColgados+deudaCC;
   const porPagar=girosPendientes+deudaTCUsd;
@@ -17422,9 +17473,133 @@ function FinanceDashboard({token}){
 
   if(lo)return <div className="fin-wrap" style={{display:"grid",gap:14}}><style>{FIN_CSS}</style>{[120,150,220,260].map((h,i)=><div key={i} className="fin-skel" style={{height:h,animationDelay:`${i*120}ms`}}/>)}</div>;
 
+  // ═══ Panel único Argencargo + MyBox (14/12/2026) ═══
+  // Acá solo se ARMAN los datos para la pantalla (app/admin/components/FinanzasPanel): las cuentas de
+  // Argencargo son las de arriba, sin cambios, y las de MyBox vienen de lib/mybox-finanzas.
+  if(!verViejo){
+    const CM_U={aereo_blanco:"Aéreo A",maritimo_blanco:"Marítimo A",maritimo_negro:"Marítimo B",aereo_negro:"Aéreo B",gi:"Gestión Integral",otro:"Otros servicios"};
+    const ORIGEN_MB={usa:"USA",china:"China",espana:"España"};
+    const canalDe=(o)=>o.service_type==="gestion_integral"?"gi":(CM_U[o.channel]?o.channel:"otro");
+    const unidadDe=(k)=>k.startsWith("maritimo")?"m3":k==="gi"?"":"kg";
+    // Kilos facturables y m³ de cada operación, de sus bultos (misma cuenta que el presupuesto).
+    const kgOp={},cbmOp={};
+    pkgsOp.forEach(p=>{const q=Number(p.quantity||1),gw=Number(p.gross_weight_kg||0),l=Number(p.length_cm||0),w=Number(p.width_cm||0),h=Number(p.height_cm||0);kgOp[p.operation_id]=(kgOp[p.operation_id]||0)+Math.max(gw*q,l&&w&&h?((l*w*h)/5000)*q:0);if(l&&w&&h)cbmOp[p.operation_id]=(cbmOp[p.operation_id]||0)+((l*w*h)/1e6)*q;});
+    // Lo que dejó una operación: por concepto (analizarOp) en los servicios propios; GI por caja (calcGan).
+    const _rinde={};
+    const rinde=(o)=>{if(_rinde[o.id])return _rinde[o.id];let r;if(canalDe(o)==="gi"){const g=calcGan(o);r={neto:g.ing,costos:g.cost,gan:g.gan,comision:0,a:null};}else{const a=analizarOp(o);r={neto:a.neto,costos:a.costos,gan:a.gan,comision:a.comision,a};}return(_rinde[o.id]=r);};
+
+    // ── Qué servicio deja más ──
+    const grupos={};
+    cobradoOps.forEach(o=>{const k=canalDe(o);const r=rinde(o);const g=grupos[k]||(grupos[k]={n:0,kg:0,cbm:0,cobrado:0,costo:0,gan:0});g.n++;g.kg+=kgOp[o.id]||0;g.cbm+=cbmOp[o.id]||0;g.cobrado+=r.neto;g.costo+=r.costos;g.gan+=r.gan;});
+    const servicios=Object.entries(grupos).map(([k,g])=>({key:`ac:${k}`,vista:`ac:${k}`,marca:"ac",nombre:CM_U[k]||k,unidad:unidadDe(k),cuenta:"ops",...g}));
+    if(mb){
+      mb.porServicio.forEach(s=>servicios.push({key:`mb:${s.tipo}|${s.origen}`,vista:`mb:${s.tipo}`,marca:"mb",nombre:s.label,unidad:s.tipo==="aereo"?"kg":"m3",cuenta:"bultos",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.cobrado,costo:s.costo,gan:s.gan}));
+      if(mb.fleteLocalCobrado>0.005||mb.fleteLocalPagado>0.005)servicios.push({key:"mb:envios",vista:null,marca:"mb",nombre:"Envíos a domicilio",unidad:"",cuenta:"envios",n:mb.nEnvios,kg:0,cbm:0,cobrado:mb.fleteLocalCobrado,costo:mb.fleteLocalPagado,gan:mb.fleteLocalCobrado-mb.fleteLocalPagado});
+    }
+    servicios.sort((a2,b2)=>b2.gan-a2.gan);
+
+    // ── Gastos por concepto: lo que salió de cada lado (suma = Salió) ──
+    const CONCEPTO_LBL={flete:"Flete internacional",impuestos:"Impuestos y aduana",comisiones:"Comisiones financieras",local:"Envíos y flete local",giros:"Giros a proveedores",proveedores:"Pagos a proveedores (GI)",seguro:"Seguro",diferencia_cambio:"Diferencia de cambio",otros_op:"Otros costos de operaciones",salarios:"Salarios",marketing:"Marketing",oficina:"Oficina",software:"Software",afip:"AFIP",obra_social:"Obra social",linea_telefonica:"Línea telefónica",fletes_allred:"Fletes ALL RED",comisiones_socio:"Comisión de socio",embalaje:"Cintas y embalajes",equipamiento:"Equipamiento",logistica:"Logística y combustible",otros:"Otros"};
+    const MB_A_CONCEPTO={flete_internacional:"flete",envio_domicilio:"local",despacho:"local"};
+    const gast={};
+    Object.entries(gastosAC).forEach(([k,v])=>{(gast[k]=gast[k]||{ac:0,mb:0}).ac+=v;});
+    if(mb)Object.entries(mb.catAct).forEach(([k,v])=>{const kk=MB_A_CONCEPTO[k]||k;(gast[kk]=gast[kk]||{ac:0,mb:0}).mb+=v;});
+    const gastos=Object.entries(gast).map(([k,v])=>({k,l:CONCEPTO_LBL[k]||CAT_LBL[k]||k,ac:v.ac,mb:v.mb})).filter(x=>Math.abs(x.ac)+Math.abs(x.mb)>0.005).sort((a2,b2)=>(b2.ac+b2.mb)-(a2.ac+a2.mb));
+
+    // ── Por mes: los dos libros, mes contra mes (los dos arman los mismos 12 meses) ──
+    const meses=mesesCaja.map((x,i)=>{const r=mesesRes[i];const mc=mb?mb.caja[i]:null;const mr=mb?mb.res[i]:null;return {key:x.key,label:x.label,actual:x.actual,i,
+      caja:{ac:{a:x.a,b:x.b},mb:mc?{a:mc.a,b:mc.b}:null},
+      res:{ac:{a:r.a,b:r.b,fij:r.fij},mb:mr?{a:mr.a,b:mr.b,fij:mr.fij}:null}};});
+    const detMes=(i)=>{
+      const r=mesesRes[i];const mr=mb?mb.res[i]:null;if(!r)return null;
+      const lineasAc=Object.entries(r.porCanal).filter(([,v])=>Math.abs(v)>0.005).sort((a2,b2)=>b2[1]-a2[1]).map(([k,v])=>({l:CM_U[k]||k,v}));
+      if(r.otrosIng>0.005)lineasAc.push({l:"Otros ingresos",v:r.otrosIng});
+      if(r.fij>0.005)lineasAc.push({l:"Gastos fijos",v:-r.fij});
+      const opsMes=[...r.detOps].sort((a2,b2)=>b2.x.g.gan-a2.x.g.gan).map(({o,x})=>({id:o.id,code:o.operation_code,cliente:nomCli(o),servicio:CM_U[x.canal]||x.canal,cobrado:x.g.ing,costo:x.g.cost,gan:x.g.gan}));
+      let mbDet=null;
+      if(mr){const t={aereo:0,maritimo:0};Object.values(mr.cargas).forEach(c=>{t[c.tipo]=(t[c.tipo]||0)+c.cobrado-c.costo;});
+        const lineas=[];if(Math.abs(t.aereo)>0.005)lineas.push({l:"Aéreo",v:t.aereo});if(Math.abs(t.maritimo)>0.005)lineas.push({l:"Marítimo",v:t.maritimo});
+        if(mr.envios>0.005)lineas.push({l:"Envíos a domicilio cobrados",v:mr.envios});
+        if(mr.operativos>0.005)lineas.push({l:"Envíos, despachos y diferencia de cambio",v:-mr.operativos});
+        const oi=mr.otrosIng.reduce((s2,e)=>s2+Number(e.amount||0),0);if(oi>0.005)lineas.push({l:"Otros ingresos",v:oi});
+        if(mr.fij>0.005)lineas.push({l:"Gastos fijos",v:-mr.fij});
+        mbDet={neto:mr.neto,lineas,nCargas:mr.nCargas};}
+      return {label:r.label,ac:{neto:r.neto,lineas:lineasAc,ops:opsMes,nOps:r.nOps},mb:mbDet};
+    };
+
+    // ── Cash disponible: hoy, cuánto se movió este mes y cómo vino los últimos 12 ──
+    const cashMb=mb?mb.cash:0;
+    const netoMes=meses.map(m=>(m.caja.ac.a-m.caja.ac.b)+(m.caja.mb?m.caja.mb.a-m.caja.mb.b:0));
+    const serie=[];{let c=cashDisponible+cashMb;for(let i=11;i>=0;i--){serie[i]=c;c-=netoMes[i];}}
+    const cash={total:cashDisponible+cashMb,ac:cashDisponible,mb:mb?cashMb:null,mes:netoMes[11],serie};
+
+    // ── Pendiente por cobrar: quién debe y hace cuánto ──
+    const hoyMs=Date.parse(`${hoyAR()}T12:00:00Z`);
+    const diasDesde=(ds)=>{if(!ds)return null;const t=Date.parse(`${String(ds).slice(0,10)}T12:00:00Z`);return isNaN(t)?null:Math.max(0,Math.round((hoyMs-t)/86400000));};
+    const sueltos=[];
+    opsListasParaEntregar.forEach(x=>sueltos.push({marca:"ac",nombre:x.client,op:1,monto:x.falta,dias:diasDesde(x.fecha),tipo:"lista para retirar"}));
+    girosColgadosDetail.forEach(x=>sueltos.push({marca:"ac",nombre:x.client,op:1,monto:x.real,dias:diasDesde(x.fecha),tipo:"giro sin cobrar"}));
+    deudores.forEach(x=>sueltos.push({marca:"ac",nombre:x.name,op:0,monto:x.debe,dias:diasDesde(ccUlt[x.id]),tipo:"cuenta corriente"}));
+    if(mb)mb.pendOps.forEach(x=>sueltos.push({marca:"mb",nombre:x.nombre,op:1,monto:x.saldo,dias:diasDesde(x.fecha),tipo:x.entregada?"entregada sin cobrar":"sin retirar"}));
+    const tramos={dia:0,q:0,m:0};
+    sueltos.forEach(x=>{if(x.dias!=null&&x.dias>30)tramos.m+=x.monto;else if(x.dias!=null&&x.dias>15)tramos.q+=x.monto;else tramos.dia+=x.monto;});
+    const porQuien={};
+    sueltos.forEach(x=>{const k=`${x.marca}|${x.nombre}`;const g=porQuien[k]||(porQuien[k]={marca:x.marca,nombre:x.nombre,ops:0,monto:0,dias:null,tipos:[]});g.ops+=x.op;g.monto+=x.monto;if(x.dias!=null&&(g.dias==null||x.dias>g.dias))g.dias=x.dias;if(!g.tipos.includes(x.tipo))g.tipos.push(x.tipo);});
+    const cobrar={total:porCobrar+(mb?mb.pendiente:0),ac:porCobrar,mb:mb?mb.pendiente:null,nOps:sueltos.reduce((s2,x)=>s2+x.op,0),quienes:Object.values(porQuien).sort((a2,b2)=>b2.monto-a2.monto),tramos,
+      porPagar:[girosPendientes>0.005&&{l:"Giros que falta mandar",v:girosPendientes},deudaTCUsd>0.005&&{l:"Tarjeta sin debitar",v:deudaTCUsd,sub:deudaTCArs>0?`más $ ${Math.round(deudaTCArs).toLocaleString("es-AR")} en pesos`:""}].filter(Boolean)};
+
+    const hero={ac:{ing:totalIng,cost:totalCost},mb:mb?{ing:mb.ingresos,cost:mb.egresos}:null,nOps:periodOps.length,entregas:mb?mb.entregas:0};
+    const mejores=[...topClients.map(([n,d])=>({marca:"ac",nombre:n,ops:d.count,gan:d.gan})),...(mb?mb.topClientes.map(c=>({marca:"mb",nombre:c.nombre,ops:c.ops,gan:c.gan})):[])].sort((a2,b2)=>b2.gan-a2.gan).slice(0,8);
+
+    // ── Detalle de un servicio ──
+    const seis=[];for(let i=5;i>=0;i--){const d=new Date(thisYear,thisMonth-i,1);seis.push({ym:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,label:MESES3[d.getMonth()],actual:i===0});}
+    const top5=(mapa)=>Object.values(mapa).filter(c=>Math.abs(c.gan)>0.005).sort((a2,b2)=>b2.gan-a2.gan).slice(0,5);
+    let detalle=null;
+    if(vistaU.startsWith("ac:")){
+      const k=vistaU.slice(3);
+      const lista=cobradoOps.filter(o=>canalDe(o)===k).map(o=>({o,r:rinde(o)}));
+      const CONCEPTOS=k==="gi"?[]:k==="maritimo_negro"
+        ?[["flete","Servicio integral (flete)"],["recargo","Recargo por valor"],["local","Flete local"],["otros","Otros costos"]]
+        :[["flete","Flete internacional"],["impuestos","Impuestos y aduana"],["seguro","Seguro"],["local","Flete local"],["otros","Otros costos"]];
+      const conceptos=CONCEPTOS.map(([ck,l])=>({k:ck,l,cobrado:lista.reduce((s2,f)=>s2+(f.r.a?.cobrado[ck]||0),0),costo:lista.reduce((s2,f)=>s2+(f.r.a?.cost[ck]||0),0)})).filter(c=>c.cobrado>0.005||c.costo>0.005);
+      const tot={n:lista.length,cuenta:"ops",kg:0,cbm:0,cobrado:0,costo:0,comision:0};
+      const porCli={};
+      lista.forEach(({o,r})=>{tot.kg+=kgOp[o.id]||0;tot.cbm+=cbmOp[o.id]||0;tot.cobrado+=r.neto;tot.costo+=r.costos;tot.comision+=r.comision;const n=nomCli(o);const c=porCli[n]||(porCli[n]={nombre:n,ops:0,gan:0});c.ops++;c.gan+=r.gan;});
+      const mesesServ=seis.map(m=>({label:m.label,actual:m.actual,v:ops.filter(o=>o.is_collected&&!o.lost_in_customs_at&&canalDe(o)===k&&String(o.collection_date||o.closed_at||"").slice(0,7)===m.ym).reduce((s2,o)=>s2+rinde(o).gan,0)}));
+      detalle={marca:"ac",nombre:CM_U[k]||k,unidad:unidadDe(k),tot,conceptos,origenes:null,meses:mesesServ,filasSon:"ops",clientes:top5(porCli),
+        filas:lista.map(({o,r})=>({id:o.id,code:o.operation_code,cliente:nomCli(o),n:1,kg:kgOp[o.id]||0,cbm:cbmOp[o.id]||0,cobrado:r.neto,costo:r.costos,gan:r.gan}))};
+    }else if(vistaU.startsWith("mb:")&&mb){
+      const t=vistaU.slice(3);
+      const lista=mb.bultosPeriodo.filter(b=>b.tipo===t);
+      const tot={n:lista.length,cuenta:"bultos",kg:0,cbm:0,cobrado:0,costo:0,comision:0};
+      const porCli={};
+      lista.forEach(b=>{tot.kg+=b.kg;tot.cbm+=b.cbm;tot.cobrado+=b.cobrado;tot.costo+=b.costo;if(!b.clientId)return;const c=porCli[b.clientId]||(porCli[b.clientId]={nombre:mb.nomCli(b.clientId),ops:0,gan:0,_o:new Set()});c._o.add(b.p.operation_id);c.ops=c._o.size;c.gan+=b.gan;});
+      const origenes=mb.porServicio.filter(s=>s.tipo===t).map(s=>({k:s.origen,l:ORIGEN_MB[s.origen]||s.origen||"—",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.cobrado,costo:s.costo,gan:s.gan}));
+      const fechaCorta=(f)=>{const [,m2,d2]=String(f||"").slice(0,10).split("-");return d2?`${d2}/${m2}`:"—";};
+      const filas=mb.porCarga.filter(c=>c.tipo===t).sort((a2,b2)=>String(b2.fecha).localeCompare(String(a2.fecha))).map(c=>({id:c.cg.id,code:fechaCorta(c.fecha),cliente:c.cg.proveedor||ORIGEN_MB[c.origen]||c.origen||"Carga",n:c.n,kg:c.kg,cbm:c.cbm,cobrado:c.cobrado,costo:c.costo,gan:c.gan}));
+      const mesesServ=seis.map(m=>({label:m.label,actual:m.actual,v:mb.bultos.reduce((s2,b)=>s2+(b.tipo===t&&b.fecha.slice(0,7)===m.ym?b.gan:0),0)}));
+      detalle={marca:"mb",nombre:t==="aereo"?"Aéreo":"Marítimo",unidad:t==="aereo"?"kg":"m3",tot,conceptos:null,origenes,meses:mesesServ,filasSon:"cargas",clientes:top5(porCli),filas};
+    }
+
+    // ── Período: mismas reglas que el panel anterior ──
+    const MNL=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+    const nav=period==="day"?{l:selDay===today?`Hoy · ${fmtDM(selDay)}`:fmtDM(selDay),prev:()=>setSelDay(d=>addDaysStr(d,-1)),next:()=>setSelDay(d=>d<today?addDaysStr(d,1):d),fin:selDay>=today}
+      :period==="week"?{l:`${fmtDM(selWeekMon)} – ${fmtDM(weekEnd)}`,prev:()=>setSelWeekMon(w=>addDaysStr(w,-7)),next:()=>setSelWeekMon(w=>addDaysStr(w,7)),fin:weekEnd>=today}
+      :period==="month"?{l:`${MNL[selM-1]} ${selY}`,prev:()=>{const d=new Date(selY,selM-2,1);setSelMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);},next:()=>{const d=new Date(selY,selM,1);setSelMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);},fin:selY>thisYear||(selY===thisYear&&selM-1>=thisMonth)}
+      :period==="year"?{l:String(selYear),prev:()=>setSelYear(y=>y-1),next:()=>setSelYear(y=>y+1),fin:selYear>=thisYear}
+      :null;
+    const elegirPeriodo=(k)=>{setPeriod(k);if(k==="month")setSelMonth(`${thisYear}-${String(thisMonth+1).padStart(2,"0")}`);if(k==="day")setSelDay(today);if(k==="week")setSelWeekMon(mondayOfToday());if(k==="year")setSelYear(thisYear);};
+    const serviciosAC=["aereo_blanco","maritimo_blanco","maritimo_negro"].map(k=>({k:`ac:${k}`,l:CM_U[k]}));
+    return <FinanzasPanel celu={celu} vista={vistaU} setVista={setVistaU} serviciosAC={serviciosAC}
+      periodo={{k:period,elegir:elegirPeriodo,nav}} mbEstado={mbRaw===null?"cargando":mb?"ok":"error"}
+      hero={hero} cash={cash} cobrar={cobrar} servicios={servicios} gastos={gastos} meses={meses} detMes={detMes} mejores={mejores} detalle={detalle}
+      transito={<ProyeccionTransito token={token} usd={usdA} nuevo/>} onViejo={()=>setVerViejo(true)}/>;
+  }
+
   return <div className="fin-wrap" style={{position:"relative"}}>
     <style>{FIN_CSS}</style>
     <div className="fin-glow fin-glow-a" aria-hidden="true"/><div className="fin-glow fin-glow-b" aria-hidden="true"/>
+    <button onClick={()=>setVerViejo(false)} style={{position:"relative",zIndex:1,marginBottom:14,padding:0,border:"none",background:"none",color:GOLD_LIGHT,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit",textDecoration:"underline",textUnderlineOffset:4}}>← Volver al panel nuevo</button>
     {/* Barra: servicio a la izquierda, período a la derecha */}
     {(()=>{
       const grupo={display:"flex",gap:3,padding:4,borderRadius:14,background:"rgba(255,255,255,0.05)",border:"1px solid rgba(255,255,255,0.1)",backdropFilter:"blur(14px)",boxSizing:"border-box"};
