@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { INTERNOS_QUE_ES } from "../../../lib/internos";
+import { ac } from "../../../lib/sb-client";
 
 // Cotización del admin vista por el cliente, sin login. Compara las alternativas que se le ofrecen
 // (aéreo, marítimo LCL/FCL, marítimo integral) con sus tiempos y precios, y elige una. La elección
@@ -14,6 +15,7 @@ import { INTERNOS_QUE_ES } from "../../../lib/internos";
 
 const LOGO = "https://nhfslvixhlbiyfmedmbr.supabase.co/storage/v1/object/public/assets/logo_argencargo.png";
 const WA = "5491125088580";
+const LCL = "maritimo_a_china"; // Marítimo Carga LCL/FCL: al avanzar nace la operación
 
 const num = (v) => { const n = Number(String(v ?? "").replace(",", ".")); return isFinite(n) ? n : 0; };
 const fmt = (n) => Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -215,10 +217,13 @@ const CSS = `
 .pz-vig p.v{font-size:14.5px;font-weight:800;margin:5px 0 0;letter-spacing:-.01em}
 .pz-vig p.d{font-size:12.5px;color:rgba(26,26,26,.6);margin:5px 0 0;line-height:1.5}
 .pz-pie{text-align:center;font-size:11.5px;color:rgba(26,26,26,.5);margin:12px 0 0;line-height:1.55}
+.pz-portal{display:block;padding:14px;border-radius:12px;background:#0A1628;color:#fff;font-size:14.5px;font-weight:800;text-decoration:none;text-align:center}
+.pz-campo{width:100%;box-sizing:border-box;padding:14px;font-size:16px;border-radius:12px;border:1px solid #dcd5c4;background:#fff;color:#0A1628;outline:none;font-family:inherit;margin:0 0 10px}
+.pz-campo:focus{border-color:#B8956A;box-shadow:0 0 0 3px rgba(184,149,106,.18)}
 .pz-wa{display:block;padding:14px;border-radius:12px;background:#25D366;color:#fff;font-size:14.5px;font-weight:800;text-decoration:none;text-align:center;box-shadow:0 8px 20px rgba(37,211,102,.28)}
 
 .pz-modal{position:fixed;inset:0;background:rgba(10,22,40,.62);display:flex;align-items:center;justify-content:center;padding:18px;z-index:50}
-.pz-modal-c{background:#faf8f3;border-radius:18px;max-width:390px;width:100%;padding:24px 21px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.4)}
+.pz-modal-c{background:#faf8f3;border-radius:18px;max-width:390px;width:100%;padding:24px 21px;text-align:center;box-shadow:0 24px 70px rgba(0,0,0,.4);max-height:calc(100dvh - 36px);overflow-y:auto;box-sizing:border-box}
 
 @media(max-width:620px){
   .pz-wrap{padding:0}
@@ -299,6 +304,14 @@ export default function PresupuestoPage({ params }) {
   const [enviando, setEnviando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
   const [listo, setListo] = useState(null);
+  const [errAceptar, setErrAceptar] = useState("");
+  // Marítimo Carga LCL/FCL (15/12/2026): al avanzar nace la operación. `cuenta` dice si la ficha del
+  // cliente ya tiene cuenta del portal ("tiene"), si le falta crearla ("falta") o si la creó recién ("lista").
+  const [operacion, setOperacion] = useState(null);
+  const [cuenta, setCuenta] = useState(null);
+  // Cotización sin cliente cargado: antes de abrir la operación se le pide nombre y WhatsApp.
+  const [nombre, setNombre] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
 
   useEffect(() => {
     fetch(`/api/presupuesto/${encodeURIComponent(token)}`)
@@ -306,6 +319,7 @@ export default function PresupuestoPage({ params }) {
       .then((d) => {
         if (!d.ok) return setState({ loading: false, error: d.error || "No encontramos esta cotización", data: null });
         setState({ loading: false, error: null, data: d });
+        setOperacion(d.operacion || null); setCuenta(d.cuenta || null);
         if (d.quote.selected) setElegido(d.quote.selected);
       })
       .catch((e) => setState({ loading: false, error: e.message, data: null }));
@@ -318,6 +332,8 @@ export default function PresupuestoPage({ params }) {
   const alts = q.alternativas || [];
   const vencida = state.data.vencida;
   const yaAceptada = state.data.aceptada || !!listo;
+  // Solo Marítimo Carga LCL/FCL abre la operación al avanzar: es el único caso en que hacen falta los datos.
+  const pide = elegido === LCL && state.data.pide ? state.data.pide : null;
   const elegidaFinal = listo || alts.find((a) => a.key === q.selected);
   const dias = diasRestantes(q.expires_at);
 
@@ -362,7 +378,9 @@ export default function PresupuestoPage({ params }) {
   const aceptar = async () => {
     const a = alts.find((x) => x.key === elegido);
     if (!a) return;
-    setEnviando(true);
+    if (pide?.nombre && !/[A-Za-zÀ-ÿ]{2}/.test(nombre)) return setErrAceptar("Escribí tu nombre y apellido");
+    if (pide?.whatsapp && whatsapp.replace(/\D/g, "").length < 8) return setErrAceptar("Revisá el número de WhatsApp");
+    setEnviando(true); setErrAceptar("");
     // Registrar la eleccion ANTES de saltar a WhatsApp. Al reves no funciona: abrir el link de
     // wa.me lanza la app y el navegador congela la pagina, con lo que la peticion queda a medias
     // y la aceptacion nunca llega (paso en produccion: el WhatsApp entro, el sistema no se entero).
@@ -370,11 +388,13 @@ export default function PresupuestoPage({ params }) {
     try {
       const r = await fetch(`/api/presupuesto/${encodeURIComponent(token)}`, {
         method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel_key: elegido }),
+        body: JSON.stringify({ channel_key: elegido, ...(pide ? { nombre: nombre.trim(), whatsapp: whatsapp.trim() } : {}) }),
       });
       const d = await r.json();
-      if (!r.ok) { alert(d.error || "No se pudo confirmar"); setEnviando(false); setConfirmando(false); return; }
+      if (!r.ok) { setErrAceptar(d.error || "No se pudo confirmar. Probá de nuevo."); setEnviando(false); return; }
       setListo(d.elegida || a);
+      if (d.operacion) setOperacion(d.operacion);
+      if (d.cuenta) setCuenta(d.cuenta);
     } catch { setListo(a); }
     setEnviando(false);
     setConfirmando(false);
@@ -418,6 +438,17 @@ export default function PresupuestoPage({ params }) {
                 Ya casi. Mandanos el mensaje por WhatsApp y arrancamos. Si no se te abrió solo, tocá el botón.
               </p>
               <a className="pz-wa" href={waLink(elegidaFinal)} target="_blank" rel="noopener noreferrer">Escribirnos por WhatsApp</a>
+            </div>
+          )}
+
+          {yaAceptada && operacion && cuenta === "falta" && <CrearCuenta token={token} operacion={operacion} onLista={() => setCuenta("lista")} />}
+          {yaAceptada && operacion && (cuenta === "tiene" || cuenta === "lista") && (
+            <div className="pz-sec" style={{ textAlign: "center" }}>
+              {cuenta === "lista" && <p style={{ fontSize: 11, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: "#15803d", margin: "0 0 6px" }}>✓ Cuenta creada</p>}
+              <p style={{ fontSize: 13.5, color: "rgba(26,26,26,0.7)", margin: "0 0 13px", lineHeight: 1.6 }}>
+                Tu importación <b style={{ color: "#1a1a1a" }}>{operacion}</b> ya está en tu portal: ahí seguís cada etapa, los pagos y los documentos.
+              </p>
+              <a className="pz-portal" href="/portal">Ver mi importación</a>
             </div>
           )}
 
@@ -640,7 +671,7 @@ export default function PresupuestoPage({ params }) {
       </div>
 
       {confirmando && seleccionada && (
-        <div className="pz-modal" onClick={() => !enviando && setConfirmando(false)}>
+        <div className="pz-modal" onClick={() => { if (!enviando) { setConfirmando(false); setErrAceptar(""); } }}>
           <div className="pz-modal-c" onClick={(e) => e.stopPropagation()}>
             <div style={{ width: 46, height: 46, borderRadius: 999, background: "rgba(220,38,38,0.09)", display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto", fontSize: 22 }}>⚠️</div>
             <p style={{ fontSize: 17.5, fontWeight: 800, margin: "13px 0 0", letterSpacing: "-0.02em" }}>Antes de confirmar</p>
@@ -652,10 +683,18 @@ export default function PresupuestoPage({ params }) {
                 Los valores son estimados sobre los datos declarados. Si cambian la mercadería, las medidas o el peso, el total se recalcula.
               </p>
             </div>
+            {pide && (
+              <div style={{ marginTop: 16, textAlign: "left" }}>
+                <p style={{ fontSize: 13, fontWeight: 800, margin: "0 0 9px", textAlign: "center" }}>¿A nombre de quién abrimos la importación?</p>
+                {pide.nombre && <input className="pz-campo" autoComplete="name" autoCapitalize="words" placeholder="Nombre y apellido" value={nombre} onChange={(e) => setNombre(e.target.value)} />}
+                {pide.whatsapp && <input className="pz-campo" style={{ marginBottom: 0 }} type="tel" inputMode="tel" autoComplete="tel" placeholder="Tu WhatsApp" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} />}
+              </div>
+            )}
+            {errAceptar && <p style={{ fontSize: 13, fontWeight: 700, color: "#DC2626", margin: "13px 0 0", lineHeight: 1.5 }}>{errAceptar}</p>}
             <button onClick={aceptar} disabled={enviando} className="pz-cta" style={{ marginTop: 17 }}>
               {enviando ? "Confirmando…" : "Sí, avanzar y mandar el WhatsApp"}
             </button>
-            <button onClick={() => setConfirmando(false)} disabled={enviando}
+            <button onClick={() => { setConfirmando(false); setErrAceptar(""); }} disabled={enviando}
               style={{ width: "100%", marginTop: 9, padding: "12px", fontSize: 13.5, fontWeight: 700, borderRadius: 12, border: "1px solid #eae4d6", background: "transparent", color: "rgba(26,26,26,0.55)", cursor: "pointer" }}>
               Volver
             </button>
@@ -663,6 +702,50 @@ export default function PresupuestoPage({ params }) {
         </div>
       )}
     </div>
+  );
+}
+
+// Cuenta del portal para el que avanzó sin ser cliente todavía (15/12/2026): la operación ya existe y
+// queda atada a su ficha; con la cuenta entra al portal y la sigue. Al crearla queda con la sesión abierta
+// (misma clave "ac_s" que usa el portal), así «Ver mi importación» entra directo.
+function CrearCuenta({ token, operacion, onLista }) {
+  const [email, setEmail] = useState("");
+  const [pass, setPass] = useState("");
+  const [ver, setVer] = useState(false);
+  const [err, setErr] = useState("");
+  const [yendo, setYendo] = useState(false);
+  const crear = async (e) => {
+    e.preventDefault();
+    if (yendo) return;
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return setErr("Revisá el email");
+    if (pass.length < 6) return setErr("La contraseña tiene que tener al menos 6 caracteres");
+    setYendo(true); setErr("");
+    try {
+      const r = await fetch(`/api/presupuesto/${encodeURIComponent(token)}/cuenta`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: email.trim(), password: pass }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok && !d.tiene_cuenta) { setErr(d.error || "No se pudo crear la cuenta"); setYendo(false); return; }
+      // Si ya la tenía (la creó en otra pestaña), se intenta entrar igual con lo que escribió.
+      const s = await ac("token?grant_type=password", { email: email.trim(), password: pass }).catch(() => null);
+      if (s?.access_token) { try { localStorage.setItem("ac_s", JSON.stringify({ token: s.access_token, refresh_token: s.refresh_token, user: s.user })); } catch {} }
+      else if (!r.ok) { setErr(d.error || "Ya tenés cuenta. Entrá al portal."); setYendo(false); return; }
+      onLista();
+    } catch { setErr("No se pudo crear la cuenta. Revisá la conexión y probá de nuevo."); setYendo(false); }
+  };
+  return (
+    <form className="pz-sec" onSubmit={crear}>
+      <p style={{ fontSize: 10, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: "#8b6f4a", margin: 0, textAlign: "center" }}>Último paso</p>
+      <p style={{ fontSize: 18, fontWeight: 800, margin: "6px 0 0", letterSpacing: "-0.02em", textAlign: "center" }}>Creá tu cuenta</p>
+      <p style={{ fontSize: 13, color: "rgba(26,26,26,0.6)", margin: "9px 0 15px", lineHeight: 1.6, textAlign: "center" }}>
+        Ya abrimos tu importación <b style={{ color: "#1a1a1a" }}>{operacion}</b>. Con tu cuenta seguís cada etapa, los pagos y los documentos.
+      </p>
+      <input className="pz-campo" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" placeholder="Tu email" value={email} onChange={(e) => setEmail(e.target.value)} />
+      <div style={{ position: "relative" }}>
+        <input className="pz-campo" style={{ paddingRight: 84 }} type={ver ? "text" : "password"} autoComplete="new-password" autoCapitalize="none" placeholder="Elegí una contraseña" value={pass} onChange={(e) => setPass(e.target.value)} />
+        <button type="button" onClick={() => setVer((v) => !v)} style={{ position: "absolute", right: 6, top: 6, height: 38, padding: "0 12px", border: "none", background: "transparent", color: "#8b6f4a", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>{ver ? "Ocultar" : "Mostrar"}</button>
+      </div>
+      {err && <p style={{ fontSize: 13, fontWeight: 700, color: "#DC2626", margin: "2px 0 10px", lineHeight: 1.5 }}>{err}</p>}
+      <button type="submit" className="pz-cta" disabled={yendo}>{yendo ? "Creando…" : "Crear mi cuenta"}</button>
+    </form>
   );
 }
 

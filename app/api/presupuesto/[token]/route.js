@@ -7,7 +7,8 @@
 //
 // Si elige Marítimo Carga LCL/FCL, la operación nace sola (15/12/2026): primera etapa, con los
 // productos, los bultos y el presupuesto de la cotización, y queda esperando en CRM → Etiquetado LCL.
-import { CANAL_LCL, crearOpDesdeCotizacion } from "../../../../lib/op-desde-cotizacion";
+// Si la ficha del cliente todavía no tiene cuenta del portal, el mismo link le deja crearla (./cuenta).
+import { CANAL_LCL, crearOpDesdeCotizacion, cuentaDeCotizacion, datosQueFaltan } from "../../../../lib/op-desde-cotizacion";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
@@ -50,11 +51,17 @@ export async function GET(_req, { params }) {
   if (!quote) return Response.json({ error: "Cotización no encontrada" }, { status: 404 });
 
   const vencida = quote.expires_at ? new Date(quote.expires_at).getTime() < Date.now() : false;
+  const { operacion, cuenta } = await cuentaDeCotizacion(quote);
+  // Si la cotización no trae cliente, qué pedirle a la persona antes de abrir la operación (solo LCL/FCL).
+  const pide = !quote.accepted_at && (quote.channel_alternatives || []).some((a) => a?.key === CANAL_LCL) ? await datosQueFaltan(quote).catch(() => null) : null;
 
   return Response.json({
     ok: true,
     vencida,
     aceptada: !!quote.accepted_at,
+    operacion,
+    cuenta,
+    pide,
     quote: {
       id: quote.id,
       client_name: quote.client_name,
@@ -111,7 +118,9 @@ export async function POST(req, { params }) {
   // aviso al admin dice qué faltó.
   let alta = null;
   if (channel_key === CANAL_LCL) {
-    try { alta = await crearOpDesdeCotizacion(quote, elegida); }
+    // Lo que escribió la persona en el link cuando la cotización no traía cliente (nombre y WhatsApp).
+    const datos = { nombre: String(body.nombre || "").replace(/[\u0000-\u001f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80), whatsapp: `${/^\s*\+/.test(String(body.whatsapp || "")) ? "+" : ""}${String(body.whatsapp || "").replace(/\D/g, "").slice(0, 15)}` };
+    try { alta = await crearOpDesdeCotizacion(quote, elegida, datos); }
     catch (e) { console.error("[POST presupuesto] alta de la operación", e?.message); alta = { falta: "operacion" }; }
   }
 
@@ -119,11 +128,12 @@ export async function POST(req, { params }) {
   try {
     const admins = await sbFetch(`/profiles?role=eq.admin&select=id`);
     const ids = (Array.isArray(admins.body) ? admins.body : []).map((a) => a.id).filter(Boolean);
-    const quien = `${quote.client_name || ""}${quote.client_code ? ` · ${quote.client_code}` : ""}`.trim() || "Un cliente";
+    const fichaNueva = alta?.cliente?.nuevo ? `${alta.cliente.first_name || ""} ${alta.cliente.last_name && alta.cliente.last_name !== "—" ? alta.cliente.last_name : ""}`.trim() : "";
+    const quien = `${quote.client_name || fichaNueva || ""}${quote.client_code ? ` · ${quote.client_code}` : ""}`.trim() || "Un cliente";
     const title = alta?.op ? `✅ Cotización aceptada · ${alta.op.operation_code}` : "✅ Cotización aceptada";
     const monto = `USD ${Number(elegida.totalAbonar || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const sigue = !alta ? ""
-      : alta.op ? (alta.creada === false ? ` · ya tenía la operación ${alta.op.operation_code}` : ` · se creó ${alta.op.operation_code}${alta.cliente?.client_code ? ` (${alta.cliente.client_code})` : ""}${alta.incompleta ? ", revisá productos y bultos" : ""}: falta etiquetar`)
+      : alta.op ? (alta.creada === false ? ` · ya tenía la operación ${alta.op.operation_code}` : ` · se creó ${alta.op.operation_code}${alta.cliente?.client_code ? ` (${alta.cliente.nuevo ? "cliente nuevo " : ""}${alta.cliente.client_code})` : ""}${alta.incompleta ? ", revisá productos y bultos" : ""}: falta etiquetar`)
       : alta.falta === "cliente" ? " · no se creó la operación: la cotización no tiene cliente" : " · no se pudo crear la operación: cargala a mano";
     const msg = `${quien} eligió ${elegida.name || channel_key} · ${monto}${sigue}`;
     for (const id of ids) {
@@ -139,5 +149,7 @@ export async function POST(req, { params }) {
     }
   } catch (e) { console.error("[POST presupuesto] aviso admin", e.message); }
 
-  return Response.json({ ok: true, elegida, operacion: alta?.op?.operation_code || null });
+  // Con la operación creada, la página le ofrece crear su cuenta si la ficha todavía no tiene.
+  const cuenta = alta?.op ? (await cuentaDeCotizacion({ operation_id: alta.op.id }).catch(() => ({}))).cuenta || null : null;
+  return Response.json({ ok: true, elegida, operacion: alta?.op?.operation_code || null, cuenta });
 }

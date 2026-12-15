@@ -49,6 +49,9 @@ const IC=GOLD_LIGHT; // IC (accent) alias al oro claro
 // Para un aviso futuro, cambiar la KEY y el contenido → vuelve a aparecer una vez por cliente.
 // La clave es un identificador (se guarda en clients.announcement_seen), no texto: va aparte.
 const ANUNCIO_KEY="courier_price_drop_2026_06";
+// Apagado el 15/12/2026 (pedido de Bautista): esos valores del courier ya no corren y el cartel se seguía
+// mostrando a cada cliente nuevo. Para un aviso nuevo: cambiar KEY y contenido y volver a ponerlo en true.
+const ANUNCIO_ACTIVO=false;
 // Funcion, no constante: los textos se traducen y una constante de modulo se evalua al
 // cargar el archivo, cuando todavia no hay traductor.
 const anuncio=(t)=>({
@@ -3713,7 +3716,7 @@ export default function Page(){
     {/* Vista previa desde el admin: sin barra arriba, para ver el portal tal cual lo ve el cliente (04/10/2026). */}
     <div><Dashboard profile={profile} client={client} user={session.user} token={session.token} onLogout={logout}/></div>
     {(showTutorial||(client&&!adminPreview&&!client.tutorial_completed))&&<TutorialOverlay client={client} token={session.token} onClose={()=>setShowTutorial(false)} onComplete={()=>setClient(c=>c?{...c,tutorial_completed:true}:c)}/>}
-    {client&&!adminPreview&&client.tutorial_completed&&client.announcement_seen!==ANUNCIO_KEY&&<AnnouncementModal client={client} token={session.token} onClose={()=>setClient(c=>c?{...c,announcement_seen:ANUNCIO_KEY}:c)}/>}
+    {ANUNCIO_ACTIVO&&client&&!adminPreview&&client.tutorial_completed&&client.announcement_seen!==ANUNCIO_KEY&&<AnnouncementModal client={client} token={session.token} onClose={()=>setClient(c=>c?{...c,announcement_seen:ANUNCIO_KEY}:c)}/>}
   </>;
   if(okMsg)return <><ToastStack/><AuthPage><div style={{textAlign:"center"}}><p style={{fontSize:15,color:"rgba(255,255,255,0.65)",margin:"0 0 24px"}}>{okMsg}</p><PBtn onClick={()=>{setOkMsg("");setView("login");setForm(INIT);setStep(0);}}>{t("auth.login.cta")} →</PBtn></div></AuthPage></>;
   const ST=[t("profile.personalData"),t("profile.shippingData"),t("auth.taxCondition")];
