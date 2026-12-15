@@ -231,7 +231,11 @@ export default function EntregaPublica({ params }) {
   const extraSel = hermanas.filter((h) => selExtra.includes(h.id));
   const saldoExtras = extraSel.reduce((a, h) => a + Number(h.saldo || 0), 0);
   // El saldo ya trae el envío coordinado antes (está en budget_total): se suma solo la diferencia.
-  const total = Math.round((saldo + saldoExtras + (entregada ? 0 : deliveryCost - Number(op.delivery_cost_usd || 0))) * 100) / 100;
+  const deltaEnvio = entregada ? 0 : deliveryCost - Number(op.delivery_cost_usd || 0);
+  // Saldo a favor que todavía no usó (15/12/2026): si suma el envío a domicilio, se le descuenta de ahí
+  // (la base lo aplica sola al confirmar). Solo en cargas listas para retirar, igual que el servidor.
+  const usaFavor = deltaEnvio > 0.005 && op.status === "entregada" ? Math.round(Math.min(Math.max(0, Number(op.saldo_favor_usd || 0)), Math.max(0, saldo + deltaEnvio)) * 100) / 100 : 0;
+  const total = Math.round((Math.max(0, saldo + deltaEnvio - usaFavor) + saldoExtras) * 100) / 100;
 
   const efectivoBlocked = delivery === "carrier";
 
@@ -571,7 +575,7 @@ export default function EntregaPublica({ params }) {
               </div>}
             </div>;
           })()}
-          {creditApp > 0.01 && <div style={adjustCardStyle(true)}><span>✓</span><span>Se descontaron <b>{fmt(creditApp)}</b> de tu saldo a favor</span></div>}
+          {creditApp + usaFavor > 0.01 && <div style={adjustCardStyle(true)}><span>✓</span><span>Se descontaron <b>{fmt(creditApp + usaFavor)}</b> de tu saldo a favor</span></div>}
           {data.preferential && <div style={adjustCardStyle(true)}><span>⭐</span><span>Tenés <b>tarifa preferencial</b>: USD {data.preferential.usd_por_kg} por kilo, en vez de USD {data.preferential.lista_usd_por_kg}.</span></div>}
           {creditApp <= 0.01 && debtApp > 0.01 && <div style={adjustCardStyle(false)}><span>ⓘ</span><span>Se sumaron <b>{fmt(debtApp)}</b> por saldo pendiente anterior</span></div>}
 

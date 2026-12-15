@@ -104,7 +104,12 @@ function saldoOf(op, pagosUsd) {
   ) * 100) / 100;
 }
 
-const OP_SEL = "id,operation_code,channel,link_opened_at,link_last_opened_at,link_open_count,status,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_ready_at,delivery_public_token,delivery_contact,carrier_mode,delivery_group_id,client_id,clients(first_name,last_name,client_code,whatsapp,email,street,floor_apt,city,province,postal_code)";
+const OP_SEL = "id,operation_code,channel,link_opened_at,link_last_opened_at,link_open_count,status,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_ready_at,delivery_public_token,delivery_contact,carrier_mode,delivery_group_id,client_id,clients(first_name,last_name,client_code,whatsapp,email,street,floor_apt,city,province,postal_code,account_balance_usd)";
+
+// Saldo a favor sin usar (15/12/2026): si el total sube con la carga lista para retirar, la base lo aplica sola a
+// esa operación (trigger trg_aplicar_saldo_al_cambiar_total). El monto que se anota ya sale con eso descontado.
+const favorQueCubre = (op, patch, saldoNuevo) => patch.budget_total !== undefined && patch.budget_total > Number(op.budget_total || 0) && op.status === "entregada"
+  ? Math.min(Math.max(0, Number(op.clients?.account_balance_usd || 0)), Math.max(0, saldoNuevo)) : 0;
 
 // Retiro propio del contenedor marítimo de la op (otra dirección, hora a elegir); null = lo de siempre.
 async function retiroEspDe(op) {
@@ -383,7 +388,8 @@ export async function POST(req) {
     if (m === "efectivo" && choiceEfectivo === "carrier") return Response.json({ error: "Efectivo no disponible para transportista externo" }, { status: 400 });
     const pagosRes = await sb(`/operation_client_payments?operation_id=eq.${op.id}&select=amount_usd`);
     const pagos = (Array.isArray(pagosRes.body) ? pagosRes.body : []).reduce((a, p) => a + Number(p.amount_usd || 0), 0);
-    const saldo = Math.round(saldoOf({ ...op, budget_total: patch.budget_total ?? op.budget_total }, pagos) * 100) / 100;
+    const saldoBruto = Math.round(saldoOf({ ...op, budget_total: patch.budget_total ?? op.budget_total }, pagos) * 100) / 100;
+    const saldo = Math.round((saldoBruto - favorQueCubre(op, patch, saldoBruto)) * 100) / 100;
     const split = { method: m, amount: saldo };
     if (m === "efectivo") {
       const cur = body.cash_currency;
@@ -409,7 +415,8 @@ export async function POST(req) {
   if (patch.budget_total !== undefined && body.payment_method === undefined && Array.isArray(op.payment_split) && op.payment_split.length === 1) {
     const pr = await sb(`/operation_client_payments?operation_id=eq.${op.id}&select=amount_usd`);
     const pg = (Array.isArray(pr.body) ? pr.body : []).reduce((a, p) => a + Number(p.amount_usd || 0), 0);
-    const saldoN = Math.round(saldoOf({ ...op, budget_total: patch.budget_total }, pg) * 100) / 100;
+    const saldoB = Math.round(saldoOf({ ...op, budget_total: patch.budget_total }, pg) * 100) / 100;
+    const saldoN = Math.round((saldoB - favorQueCubre(op, patch, saldoB)) * 100) / 100;
     patch.payment_split = [{ ...op.payment_split[0], amount: saldoN }];
   }
 

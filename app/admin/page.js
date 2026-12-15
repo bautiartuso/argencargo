@@ -2546,11 +2546,14 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         const antesR=await dq("operations",{token,filters:`?id=eq.${op.id}&select=budget_total,delivery_cost_usd,delivery_confirmed_at,delivery_completed_at`}).catch(()=>null);
         const antes=Array.isArray(antesR)?antesR[0]:null;
         await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body});
-        setOp(p=>({...p,...body}));
+        // Saldo a favor sin usar (15/12/2026): si el total subió con la carga lista, la base lo aplicó sola. Se trae lo que quedó.
+        const guardR=await dq("operations",{token,filters:`?id=eq.${op.id}&select=credit_applied_usd,is_collected,collection_date`}).catch(()=>null);
+        const guard=Array.isArray(guardR)&&guardR[0]?guardR[0]:{};
+        setOp(p=>({...p,...body,...guard}));
         flash("Presupuesto manual guardado");
         if(antes?.delivery_confirmed_at&&!antes.delivery_completed_at){
           const cob=clientPayments.reduce((a,p)=>a+Number(p.amount_usd||0),0)||usdCollected(op);
-          const viejo=saldoOp(op,antes.budget_total,cob),nuevo=saldoOp(op,body.budget_total,cob);
+          const viejo=saldoOp(op,antes.budget_total,cob),nuevo=saldoOp({...op,...guard},body.budget_total,cob);
           const dEnvio=body.delivery_cost_usd!=null?r2(body.delivery_cost_usd-Number(antes.delivery_cost_usd||0)):0;
           const soloEnvio=dEnvio!==0&&Math.abs((body.budget_total-Number(antes.budget_total||0))-dEnvio)<0.01;
           await avisarNuevoTotal({token,op,whatsapp:opClient?.whatsapp,nombre:opClient?.first_name,viejo,nuevo,motivo:soloEnvio?(body.delivery_cost_usd===0?"bonificado":"envio"):"total"});
@@ -6716,11 +6719,13 @@ function EntregasPanel({token,onOpenOp,vista}){
           const vcPagadas=carriers.filter(o=>saldoFor(o)<=0.005),vcDeben=carriers.filter(o=>saldoFor(o)>0.005);
           const subT=(txt,c,n,hint,extra)=><div style={{display:"flex",alignItems:"center",gap:10,margin:"6px 0 2px",flexWrap:"wrap"}}><span style={{fontSize:12,fontWeight:800,color:c,letterSpacing:"0.04em",textTransform:"uppercase"}}>{txt}</span><span style={{fontSize:11,fontWeight:800,padding:"1px 7px",borderRadius:999,background:`${c}1f`,color:c}}>{n}</span>{hint&&<span style={{fontSize:11.5,fontWeight:600,color:"#2f3f5c"}}>{hint}</span>}{extra}</div>;
           // Las etiquetas de las pendientes de pago también se pueden imprimir (19/11/2026): se dejan listas, no se despachan.
+          // El botón de arriba está siempre (15/12/2026): imprime las pagadas y, si todavía no pagó ninguna, todas.
+          // El de la sección roja queda solo cuando arriba ya imprime otra cosa (las pagadas).
           const btnEtq=(ops)=><button onClick={()=>imprimirEtiquetas("carrier_domicilio",ops)} style={{padding:"7px 12px",fontSize:12,fontWeight:700,borderRadius:9,border:"1.5px solid #0A1628",background:"#fff",color:"#0A1628",cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>🖨 Etiquetas ({ops.length})</button>;
           return <Bloque titulo="" n={carriers.length} tone="viacargo" claro icono={<ViaCargoLogo alto={40} style={{boxShadow:"0 2px 8px rgba(0,0,0,0.12)",border:"1px solid rgba(30,158,62,0.3)"}}/>}
-            accion={!celu&&vcPagadas.length>0&&btnEtq(vcPagadas)}>
+            accion={!celu&&btnEtq(vcPagadas.length?vcPagadas:carriers)}>
             {vcPagadas.length>0&&<>{subT("✓ Pagadas · despachar","#15803d",vcPagadas.length)}{renderConGrupos(vcPagadas,"porentregar")}</>}
-            {vcDeben.length>0&&<>{subT("⏳ Pendientes de pago · no despachar",VC_ROJO,vcDeben.length,`deben ${usd(vcDeben.reduce((a,o)=>a+saldoFor(o),0))} en total`,!celu&&btnEtq(vcDeben))}{renderConGrupos(vcDeben,"porentregar")}</>}
+            {vcDeben.length>0&&<>{subT("⏳ Pendientes de pago · no despachar",VC_ROJO,vcDeben.length,`deben ${usd(vcDeben.reduce((a,o)=>a+saldoFor(o),0))} en total`,!celu&&vcPagadas.length>0&&btnEtq(vcDeben))}{renderConGrupos(vcDeben,"porentregar")}</>}
             {vcPagadas.length===0&&<p style={{color:"#2f3f5c",fontSize:12.5,fontWeight:600,margin:"4px 0 0"}}>Nada para despachar hasta que paguen.</p>}
           </Bloque>;})()}
 
@@ -6917,8 +6922,14 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
     await guardar(body);
     setCostoEnvio("");
     toast(delta===0?"Sin cambios":`Presupuesto ${delta>0?"+":""}${usd(delta)}`,"success");
+    // Saldo a favor sin usar (15/12/2026): si el total cambió con la carga lista, la base lo aplicó (o devolvió) sola.
+    // Lo anotado como «paga X» y lo que se le avisa al cliente salen de lo que quedó guardado, no de la cuenta de acá.
+    let nuevoReal=nuevoTotal;
+    if(delta!==0){const gR=await dq("operations",{token,filters:`?id=eq.${op.id}&select=budget_total,debt_applied_usd,total_anticipos,credit_applied_usd,discount_applied_usd`}).catch(()=>null);const g=Array.isArray(gR)?gR[0]:null;
+      if(g){nuevoReal=saldoOp(g,g.budget_total,collectedReal);
+        if(Math.abs(nuevoReal-nuevoTotal)>0.005&&body.payment_split){await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body:{payment_split:[{...body.payment_split[0],amount:nuevoReal}]}});onReload?.();}}}
     // Ya coordinada: el cliente tiene el total viejo en el WhatsApp del bot; se le avisa el nuevo.
-    if(delta!==0&&op.delivery_confirmed_at&&!op.delivery_completed_at)await avisarNuevoTotal({token,op,whatsapp:opClient?.whatsapp,nombre:opClient?.first_name,viejo:total,nuevo:nuevoTotal,motivo:c===0?"bonificado":"envio",tcPesos:isTransferencia?tcNum:0});
+    if(delta!==0&&op.delivery_confirmed_at&&!op.delivery_completed_at)await avisarNuevoTotal({token,op,whatsapp:opClient?.whatsapp,nombre:opClient?.first_name,viejo:total,nuevo:nuevoReal,motivo:c===0?"bonificado":"envio",tcPesos:isTransferencia?tcNum:0});
   };
   // Dirección del envío a domicilio (15/12/2026): antes era solo texto y no se podía corregir desde acá.
   // Las casillas arrancan con lo mismo que usa la app de reparto (contacto de la entrega y, si falta, la

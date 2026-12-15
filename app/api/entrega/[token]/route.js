@@ -121,7 +121,7 @@ async function loadHermanas(op) {
 }
 
 async function loadOpData(token) {
-  const opRes = await sbFetch(`/operations?delivery_public_token=eq.${encodeURIComponent(token)}&select=*,clients(first_name,last_name,client_code,street,floor_apt,postal_code,city,province,tax_condition,min_kg_aereo,dni,email,whatsapp)&limit=1`);
+  const opRes = await sbFetch(`/operations?delivery_public_token=eq.${encodeURIComponent(token)}&select=*,clients(first_name,last_name,client_code,street,floor_apt,postal_code,city,province,tax_condition,min_kg_aereo,dni,email,whatsapp,account_balance_usd)&limit=1`);
   if (opRes.status >= 400 || !Array.isArray(opRes.body) || opRes.body.length === 0) return null;
   return opRes.body[0];
 }
@@ -407,6 +407,8 @@ export async function GET(req, { params }) {
       // asi que el desglose del retiro no debe listarlos (sino no cierra con budget_total).
       taxes_billed_by_argencargo: op.channel !== "aereo_blanco" || !(op.clients?.tax_condition === "responsable_inscripto") || !!op.ri_argencargo_collects_taxes,
       credit_applied_usd: Number(op.credit_applied_usd || 0),
+      // Saldo a favor que el cliente todavía no usó: cubre el envío a domicilio si lo elige (ver POST).
+      saldo_favor_usd: Math.max(0, Number(op.clients?.account_balance_usd || 0)),
       debt_applied_usd: Number(op.debt_applied_usd || 0),
       total_anticipos: Number(op.total_anticipos || 0),
       // "Cobrado efectivo": cobros parciales registrados (pisan al legacy) + descuento aplicado.
@@ -615,7 +617,14 @@ export async function POST(req, { params }) {
   const saldo = saldoOf(op, pagosMap[op.id]);
   // El saldo ya incluye el envío que se había coordinado antes (está en budget_total): se suma solo la
   // diferencia. Antes se sumaba el envío entero y al re-coordinar quedaba contado dos veces (AC-0254).
-  const finalTotal = Math.round((saldo + deliveryCost - Number(op.delivery_cost_usd || 0)) * 100) / 100;
+  const totalSinFavor = Math.round((saldo + deliveryCost - Number(op.delivery_cost_usd || 0)) * 100) / 100;
+  // Saldo a favor sin usar (15/12/2026, caso de un envío que quedó «colgando» con el cliente teniendo plata a
+  // favor): si acá se suma el envío, la base lo cubre sola al subir el total (trigger
+  // trg_aplicar_saldo_al_cambiar_total, solo en cargas listas para retirar). El total que se le informa al
+  // cliente y al admin ya sale con eso descontado.
+  const sumaEnvio = deliveryCost - Number(op.delivery_cost_usd || 0) > 0.005;
+  const favorLibre = sumaEnvio && op.status === "entregada" ? Math.max(0, Number(client.account_balance_usd || 0)) : 0;
+  const finalTotal = Math.max(0, Math.round((totalSinFavor - Math.min(favorLibre, Math.max(0, totalSinFavor))) * 100) / 100);
   // Reparto del pago: los montos se recalculan server-side contra el total real (el 2do metodo
   // absorbe el resto) — nunca se confia en montos que sumen otra cosa.
   let splitFinal = null;
