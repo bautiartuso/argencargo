@@ -40,8 +40,10 @@ begin
         update client_account_movements set amount_usd = coalesce(mov_amt, 0) - monto, description = coalesce(description, '') || ' · saldo a favor ' || to_char(monto, 'FM999999990.00') || ' aplicado' where id = mov_id;
       end if;
     end if;
-    -- Sigue faltando y figuraba cobrada sin ningún pago (solo saldo a favor): vuelve a estar por cobrar.
-    if resta > 0.01 and new.is_collected is true and coalesce(new.collected_amount, 0) = 0 and pagos = 0 and coalesce(new.credit_applied_usd, 0) > 0 then
+    -- Sigue faltando y figuraba cobrada sin ningún pago, cubierta entera solo con saldo a favor: vuelve a estar
+    -- por cobrar. Las que ya tenían saldo pendiente antes del cambio (cerradas a cuenta corriente) no se tocan.
+    if resta > 0.01 and new.is_collected is true and coalesce(new.collected_amount, 0) = 0 and pagos = 0 and coalesce(new.credit_applied_usd, 0) > 0
+       and pendiente - (coalesce(new.budget_total,0) - coalesce(old.budget_total,0)) <= 0.01 then
       update operations set is_collected = false, collection_date = null where id = new.id;
     end if;
 
