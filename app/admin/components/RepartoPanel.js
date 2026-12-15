@@ -252,7 +252,7 @@ export default function RepartoPanel({ token }) {
   const [pagando, setPagando] = useState(null); // viaje al que se le está eligiendo cómo se pagó
   const [soloSinPagar, setSoloSinPagar] = useState(false);
   const [sel, setSel] = useState(null); // solapa abierta: id del repartidor (null = todos)
-  const [eleg, setEleg] = useState(() => new Set()); // envíos tildados para dárselos a un repartidor ("base:id")
+  const [eleg, setEleg] = useState(() => new Set()); // envíos tildados para armarle el viaje a un repartidor ("base:id")
   const reintento = useRef(false);
 
   const pedir = useCallback(async (cuerpo) => {
@@ -331,6 +331,7 @@ export default function RepartoPanel({ token }) {
         <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id }, "Cobro anotado en la operación")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Reintentar</button>
         <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id, a_mano: true }, "Listo")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Ya lo cargué</button>
       </span>}
+      {p.estado === "cargado" && <button type="button" disabled={guardando} aria-label={`Sacar ${p.operation_code || p.datos?.cliente || "la parada"} del viaje`} onClick={() => hacer({ accion: "sacar", parada_id: p.id }, "Volvió a Para repartir")} style={{ ...enlace(TENUE), fontSize: 12.5, minHeight: 20, flexShrink: 0, marginLeft: angosto ? 4 : 0 }}>Sacar</button>}
       {p.foto_path && <button onClick={async () => { try { const j = await pedir({ accion: "foto", parada_id: p.id }); window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message, "error"); } }} style={{ ...enlace(), fontSize: 12.5, minHeight: 24, flexShrink: 0, order: angosto ? 7 : 0 }}>Foto</button>}
     </div>
   );
@@ -338,7 +339,7 @@ export default function RepartoPanel({ token }) {
   // ── Repartidores: una solapa por cada uno ──
   const elegido = sel ? porId[sel] || null : null;
   const info = (r) => { const s = saldo(r), v = enCalle.find((x) => x.repartidor_id === r.id); return { s, v, hechas: v ? v.paradas.filter((p) => p.estado !== "cargado").length : 0 }; };
-  const estadoTxt = ({ s, v, hechas }) => (v ? `En la calle · ${hechas} de ${v.paradas.length}` : s.ultimo ? `Último viaje · ${fecha(s.ultimo)}` : "Todavía sin viajes");
+  const estadoTxt = ({ s, v, hechas }) => (v ? (hechas ? `En la calle · ${hechas} de ${v.paradas.length}` : `Viaje armado · ${cuantos(v.paradas.length, "parada", "paradas")}`) : s.ultimo ? `Último viaje · ${fecha(s.ultimo)}` : "Todavía sin viajes");
   const waLink = (r) => `https://wa.me/${String(r.telefono).replace(/\D/g, "")}?text=${encodeURIComponent(`Hola ${r.nombre}! Este es tu link del reparto: ${link(r)}`)}`;
   const formDe = (r) => <FormRepartidor key={r.id} inicial={r} guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "repartidor", id: r.id, ...f }, "Guardado")) setForm(null); }}
     onLinkNuevo={async () => { if (await confirmDialog(`¿Anular el link de ${r.nombre} y darle otro? El que tiene ahora deja de funcionar.`, { title: "Link nuevo", confirmText: "Darle otro" })) hacer({ accion: "link", id: r.id }, "Link nuevo: copiáselo de nuevo"); }}
@@ -373,18 +374,19 @@ export default function RepartoPanel({ token }) {
   );
 
   // La pantalla de un repartidor.
+  // "2 de 5 · 34 km · para el mié 16/12": cómo va un viaje abierto, lo que mide su ruta y, si no es de hoy, para cuándo.
+  const avanceTxt = (v, hechas) => [`${hechas} de ${v.paradas.length}`, v.km_ruta ? `${plata(v.km_ruta, v.km_ruta % 1 ? 1 : 0)} km` : "", v.fecha && String(v.fecha).slice(0, 10) > hoy ? `para el ${fecha(v.fecha)}` : ""].filter(Boolean).join(" · ");
   const pantallaDe = (r) => {
     if (form === r.id) return <div style={{ marginTop: celu ? 18 : 26 }}>{formDe(r)}</div>;
     const i = info(r), { s, v, hechas } = i;
     const entrego = s.rendir ? <button style={{ ...btn(true), height: celu ? 42 : 32, padding: "0 12px", width: celu ? "100%" : "auto", fontSize: celu ? 13.5 : 12.5 }} disabled={guardando} onClick={async () => { if (await confirmDialog(`¿${r.nombre} te entregó ${s.rendir}?`, { title: "Rendición", confirmText: "Me lo entregó" })) hacer({ accion: "rendido", repartidor_id: r.id }, "Rendición anotada"); }}>Me lo entregó</button> : null;
     const suRuta = (
       <>
-        {loAsignado(r)}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
-          <h3 style={rotulo}>En la calle{v ? <span style={cuentaChica}>{hechas} de {v.paradas.length}</span> : null}</h3>
+          <h3 style={rotulo}>Viaje armado{v ? <span style={cuentaChica}>{avanceTxt(v, hechas)}</span> : null}</h3>
           {v && (r.prueba || hechas === 0) ? borrarViaje(v) : null}
         </div>
-        {v ? <div style={{ marginTop: 8 }}>{v.paradas.map((p) => paradaFila(p, apretado))}</div> : <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>Ahora no está repartiendo.</div>}
+        {v ? <div style={{ marginTop: 8 }}>{v.paradas.map((p) => paradaFila(p, apretado))}</div> : <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No tiene viaje armado.</div>}
       </>
     );
     return (
@@ -418,14 +420,14 @@ export default function RepartoPanel({ token }) {
     );
   };
 
-  // En "Todos": quién está repartiendo ahora y cómo va. El nombre lleva a su pantalla.
+  // En "Todos": los viajes abiertos (armados por la oficina o por el repartidor) y cómo van. El nombre lleva a su pantalla.
   const enLaCalle = enCalle.length > 0 && (
     <div style={{ marginBottom: 26 }}>
-      <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>En la calle</h3></div>
+      <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>Viajes armados</h3></div>
       {enCalle.map((v) => { const r = porId[v.repartidor_id], hechas = v.paradas.filter((p) => p.estado !== "cargado").length; return (
         <div key={v.id} style={{ marginTop: 8 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, minHeight: 32 }}>
-            <button type="button" onClick={() => { if (r) { setSel(r.id); setForm(null); } }} style={{ ...enlace("#fff"), fontSize: 14.5, fontWeight: 800 }}><span aria-hidden="true" style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, marginRight: 8, background: tonoDe[v.repartidor_id] || APAGADO }} />{r?.nombre || "—"}<span style={{ marginLeft: 10, fontSize: 12.5, fontWeight: 600, color: "#4ade80", fontVariantNumeric: "tabular-nums" }}>{hechas} de {v.paradas.length}</span></button>
+            <button type="button" onClick={() => { if (r) { setSel(r.id); setForm(null); } }} style={{ ...enlace("#fff"), fontSize: 14.5, fontWeight: 800 }}><span aria-hidden="true" style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, marginRight: 8, background: tonoDe[v.repartidor_id] || APAGADO }} />{r?.nombre || "—"}<span style={{ marginLeft: 10, fontSize: 12.5, fontWeight: 600, color: hechas ? "#4ade80" : TENUE, fontVariantNumeric: "tabular-nums" }}>{avanceTxt(v, hechas)}</span></button>
             {(r?.prueba || hechas === 0) && borrarViaje(v)}
           </div>
           {v.paradas.map((p) => paradaFila(p, apretado))}
@@ -435,44 +437,41 @@ export default function RepartoPanel({ token }) {
   );
 
   const filtro = (activo, texto, onClick) => <button type="button" onClick={onClick} aria-pressed={activo} style={{ ...enlace(activo ? "#fff" : TENUE), minHeight: 28, fontSize: 12.5, borderBottom: `2px solid ${activo ? GOLD : "transparent"}`, borderRadius: 0 }}>{texto}</button>;
-  // ── Para repartir: se tilda (en la lista o en el mapa) y se le da a un repartidor ──
+  // ── Para repartir: se tilda (en la lista o en el mapa) y se le arma el viaje a un repartidor ──
   const elegidos = d.sin_cargar.filter((e) => eleg.has(kk(e)));
   const activos = reps.filter((r) => r.activo && !r.prueba);
   const tildar = (e) => setEleg((s0) => { const n = new Set(s0); if (n.has(kk(e))) n.delete(kk(e)); else n.add(kk(e)); return n; });
   const tildarVarios = (lista) => setEleg((s0) => { const n = new Set(s0), todos = lista.every((e) => n.has(kk(e))); for (const e of lista) { if (todos) n.delete(kk(e)); else n.add(kk(e)); } return n; });
   const asignar = async (lista, r) => {
-    if (await hacer({ accion: "asignar", items: lista.map((e) => ({ base: e.base, id: e.id })), repartidor_id: r ? r.id : null }, r ? `${cuenta(lista)} para ${r.nombre}` : "Quedó sin asignar")) setEleg(new Set());
+    const yaTiene = enCalle.some((v) => v.repartidor_id === r.id);
+    if (await hacer({ accion: "asignar", items: lista.map((e) => ({ base: e.base, id: e.id })), repartidor_id: r.id }, yaTiene ? `${cuenta(lista)} al viaje de ${r.nombre}` : `Viaje armado para ${r.nombre} · ${cuenta(lista)}`)) setEleg(new Set());
   };
   const casilla = (on, alTocar, etiqueta) => (
     <button type="button" role="checkbox" aria-checked={on} aria-label={etiqueta} onClick={(ev) => { ev.stopPropagation(); alTocar(); }} style={{ width: celu ? 36 : 28, height: celu ? 36 : 28, margin: celu ? "-8px 0 -8px -8px" : "-4px 0 -4px -4px", flexShrink: 0, padding: 0, border: "none", background: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
       <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 6, boxSizing: "border-box", border: `1.5px solid ${on ? GOLD_LIGHT : "rgba(255,255,255,0.3)"}`, background: on ? GOLD_LIGHT : "transparent", color: "#0F1E3D", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 900, lineHeight: 1 }}>{on ? "✓" : ""}</span>
     </button>
   );
-  const quien = (id) => { const r = porId[id]; return r ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0, fontSize: 12.5, fontWeight: 700, color: tonoDe[id] }}><Cara nombre={r.nombre} tono={tonoDe[id]} lado={20} />{r.nombre}</span> : null; };
-  // Un envío o un retiro que todavía nadie cargó. suya = va en la solapa del repartidor que lo tiene
-  // asignado (sin casilla, con "Sacar"). Arriba horario, código y cliente; abajo dónde es y qué lleva.
-  const pendFila = (e, suya) => {
+  // Un envío o un retiro que todavía no está en ningún viaje. Arriba horario, código y cliente; abajo dónde es y qué lleva.
+  const pendFila = (e) => {
     const esRet = e.base === "retiro";
-    if (!suya && esRet && form === `retiro:${e.id}` && e.retiro) return (
+    if (esRet && form === `retiro:${e.id}` && e.retiro) return (
       <div key={kk(e)} style={{ paddingTop: 12 }}>
         <FormRetiro inicial={e.retiro} guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", id: e.id, ...f }, "Guardado")) setForm(null); }}
           onBorrar={async () => { if (await confirmDialog(`¿Borrar el retiro en ${e.cliente}?`, { title: "Borrar retiro", confirmText: "Borrar" })) { if (await hacer({ accion: "borrar_retiro", id: e.id }, "Retiro borrado")) setForm(null); } }} />
       </div>
     );
-    const on = !suya && eleg.has(kk(e));
+    const on = eleg.has(kk(e));
     const carga = esRet ? (e.bultos ? cuantos(e.bultos, "caja", "cajas") : "") : [e.bultos ? cuantos(e.bultos, "bulto", "bultos") : "", e.kg ? `${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · ");
     const lleva = esRet ? llevarTxt(e.llevar) : "";
     return (
       <div key={kk(e)} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 13.5 }}>
-        {!suya && casilla(on, () => tildar(e), `Elegir ${e.codigo || e.cliente}`)}
-        <div onClick={suya ? undefined : () => tildar(e)} style={{ flex: 1, minWidth: 0, cursor: suya ? "default" : "pointer" }}>
+        {casilla(on, () => tildar(e), `Elegir ${e.codigo || e.cliente}`)}
+        <div onClick={() => tildar(e)} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
           <div style={{ display: "flex", flexWrap: celu ? "wrap" : "nowrap", alignItems: "baseline", gap: celu ? "2px 10px" : 12 }}>
             <span style={{ width: celu ? "auto" : 104, flexShrink: 0, color: e.franja ? "#fff" : APAGADO, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{e.franja || "sin horario"}</span>
             {esRet ? <span style={{ flexShrink: 0 }}><span style={chip(VIOLETA)}>RETIRO</span></span> : <span style={mono(e.base)}>{e.codigo}</span>}
             <span style={{ flex: celu ? "1 1 100%" : 1, order: celu ? 5 : 0, minWidth: 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}</span>
-            {!suya && e.asignado ? quien(e.asignado) : null}
-            {!suya && esRet && <button type="button" aria-label={`Editar el retiro en ${e.cliente}`} onClick={(ev) => { ev.stopPropagation(); setForm(`retiro:${e.id}`); }} style={{ ...enlace(GOLD_LIGHT), minHeight: 24, flexShrink: 0, alignSelf: "center", marginLeft: celu && !e.asignado ? "auto" : 0 }}><Lapiz /></button>}
-            {suya && <button type="button" disabled={guardando} onClick={() => asignar([e], null)} style={{ ...enlace(TENUE), minHeight: 24, fontSize: 12.5, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0 }}>Sacar</button>}
+            {esRet && <button type="button" aria-label={`Editar el retiro en ${e.cliente}`} onClick={(ev) => { ev.stopPropagation(); setForm(`retiro:${e.id}`); }} style={{ ...enlace(GOLD_LIGHT), minHeight: 24, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0 }}><Lapiz /></button>}
           </div>
           <div style={{ marginTop: 3, fontSize: 12.5, lineHeight: 1.45, color: TENUE, fontVariantNumeric: "tabular-nums" }}>
             {[e.zona, [e.calle, e.localidad].filter(Boolean).join(", "), carga].filter(Boolean).join(" · ")}
@@ -488,36 +487,34 @@ export default function RepartoPanel({ token }) {
     return [cuenta(lista), kg > 0 ? `${plata(kg, kg % 1 ? 1 : 0)} kg` : "", cobrar > 0 ? `cobrar USD ${plata(cobrar, cobrar % 1 ? 2 : 0)}` : ""].filter(Boolean).join(" · ");
   };
   const tituloDiaEst = (k) => ({ fontSize: celu ? 15 : 16, fontWeight: 800, letterSpacing: "-0.01em", color: k && k < hoy ? "#fca5a5" : "#fff" });
-  const sinDueno = d.sin_cargar.filter((e) => !e.asignado).length;
   const kmElegidos = kmAprox(elegidos, d.oficina);
   const barra = elegidos.length > 0 && (
     <div style={{ display: "flex", alignItems: "center", gap: celu ? 8 : 10, flexWrap: celu ? "nowrap" : "wrap", overflowX: celu ? "auto" : "visible", scrollbarWidth: "none", margin: "12px 0 2px", padding: "9px 12px", borderRadius: 12, background: "rgba(232,208,152,0.09)", border: "1px solid rgba(232,208,152,0.3)" }}>
       <span style={{ fontSize: 13, fontWeight: 800, color: "#fff", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{cuenta(elegidos)}{kmElegidos ? <span style={{ color: TENUE, fontWeight: 600 }}> · ≈ {kmElegidos} km</span> : null}</span>
-      <span style={{ fontSize: 12.5, fontWeight: 600, color: TENUE, flexShrink: 0 }}>para</span>
+      <span style={{ fontSize: 12.5, fontWeight: 600, color: TENUE, flexShrink: 0, whiteSpace: "nowrap" }}>armar viaje para</span>
       {activos.map((r) => (
         <button key={r.id} type="button" disabled={guardando} onClick={() => asignar(elegidos, r)} style={{ display: "inline-flex", alignItems: "center", gap: 7, flexShrink: 0, height: 34, padding: "0 13px 0 5px", borderRadius: 17, border: `1px solid ${tonoDe[r.id]}66`, background: `${tonoDe[r.id]}1f`, color: "#fff", fontSize: 13, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}><Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={24} />{r.nombre}</button>
       ))}
       {activos.length === 0 && <span style={{ fontSize: 12.5, color: TENUE, whiteSpace: "nowrap" }}>No hay repartidores activos.</span>}
-      {elegidos.some((e) => e.asignado) && <button type="button" disabled={guardando} onClick={() => asignar(elegidos, null)} style={{ ...enlace(TENUE), flexShrink: 0, fontSize: 12.5 }}>Dejar sin asignar</button>}
       <button type="button" aria-label="Soltar lo elegido" onClick={() => setEleg(new Set())} style={{ ...enlace(TENUE), flexShrink: 0, marginLeft: "auto", padding: "0 4px", fontSize: 15 }}>✕</button>
     </div>
   );
-  // El mapa del día: lo que está en la calle (puntos chicos) y lo que falta repartir (se puede tildar).
+  // El mapa del día: lo que ya está en un viaje (color e iniciales del repartidor) y lo que falta repartir (blanco, se puede tildar).
   const puntosMapa = [
-    ...enCalle.flatMap((v) => v.paradas.filter((p) => p.estado === "cargado").map((p) => ({ id: `calle:${p.id}`, lat: p.lat, lng: p.lng, color: tonoDe[v.repartidor_id] || "#94a3b8", chico: true, titulo: `${porId[v.repartidor_id]?.nombre || ""} · en la calle · ${p.datos?.cliente || ""}` }))),
-    ...d.sin_cargar.map((e) => ({ id: kk(e), lat: e.lat, lng: e.lng, on: eleg.has(kk(e)), color: e.asignado ? tonoDe[e.asignado] || "#fff" : "#fff", texto: eleg.has(kk(e)) ? "✓" : e.asignado ? iniciales(porId[e.asignado]?.nombre) : e.base === "retiro" ? "R" : "", titulo: [e.codigo || "Retiro", e.cliente, e.franja, e.asignado ? porId[e.asignado]?.nombre : ""].filter(Boolean).join(" · ") })),
+    ...enCalle.flatMap((v) => v.paradas.filter((p) => p.estado === "cargado").map((p) => ({ id: `calle:${p.id}`, lat: p.lat, lng: p.lng, color: tonoDe[v.repartidor_id] || "#94a3b8", texto: iniciales(porId[v.repartidor_id]?.nombre), titulo: [porId[v.repartidor_id]?.nombre, p.operation_code || "Retiro", p.datos?.cliente, p.datos?.franja].filter(Boolean).join(" · ") }))),
+    ...d.sin_cargar.map((e) => ({ id: kk(e), lat: e.lat, lng: e.lng, on: eleg.has(kk(e)), color: "#fff", texto: eleg.has(kk(e)) ? "✓" : e.base === "retiro" ? "R" : "", titulo: [e.codigo || "Retiro", e.cliente, e.franja].filter(Boolean).join(" · ") })),
   ].filter((p) => p.lat != null && p.lng != null);
 
   const paraRepartir = (
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
-        <h3 style={rotulo}>Para repartir{d.sin_cargar.length > 0 && <span style={cuentaChica}>{cuenta(d.sin_cargar)}{sinDueno < d.sin_cargar.length ? ` · ${sinDueno} sin asignar` : ""}</span>}</h3>
+        <h3 style={rotulo}>Para repartir{d.sin_cargar.length > 0 && <span style={cuentaChica}>{cuenta(d.sin_cargar)}</span>}</h3>
         {form !== "retiro" && <button style={{ ...btn(true), height: 32, padding: "0 13px" }} onClick={() => setForm("retiro")}>+ Retiro</button>}
       </div>
       {form === "retiro" && <div style={{ marginTop: 12 }}><FormRetiro guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", ...f }, "Retiro cargado")) setForm(null); }} /></div>}
       {barra}
       {puntosMapa.length > 0 && <MapaDia puntos={puntosMapa} oficina={d.oficina} alto={celu ? 210 : 270} onTocar={(id) => { const e = d.sin_cargar.find((x) => kk(x) === id); if (e) tildar(e); }} />}
-      {d.sin_cargar.length === 0 && <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No hay nada coordinado sin cargar.</div>}
+      {d.sin_cargar.length === 0 && <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No queda nada coordinado sin viaje.</div>}
       {[...porDia.entries()].map(([k, lista]) => (
         <div key={k || "sin"} style={{ margin: "14px 0 18px" }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", marginBottom: 6 }}>
@@ -525,31 +522,11 @@ export default function RepartoPanel({ token }) {
             <span style={tituloDiaEst(k)}>{tituloDia(k)}</span>
             <span style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{resumenDia(lista)}</span>
           </div>
-          {lista.map((e) => pendFila(e, false))}
+          {lista.map((e) => pendFila(e))}
         </div>
       ))}
     </>
   );
-  // En la solapa de un repartidor: lo que la oficina le dio y todavía no cargó, por día, con los km aproximados.
-  const loAsignado = (r) => {
-    const lista = d.sin_cargar.filter((e) => e.asignado === r.id);
-    if (!lista.length) return null;
-    return (
-      <div style={{ marginBottom: 26 }}>
-        <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>Tiene asignado<span style={cuentaChica}>{cuenta(lista)}</span></h3></div>
-        {[...agrupar(lista).entries()].map(([k, l]) => { const km = kmAprox(l, d.oficina); return (
-          <div key={k || "sin"} style={{ margin: "10px 0 14px" }}>
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px", marginBottom: 6 }}>
-              <span style={tituloDiaEst(k)}>{tituloDia(k)}</span>
-              <span style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{[resumenDia(l), km ? `≈ ${km} km` : ""].filter(Boolean).join(" · ")}</span>
-            </div>
-            {l.map((e) => pendFila(e, true))}
-          </div>
-        ); })}
-      </div>
-    );
-  };
-
   const losViajes = (repId) => {
     const base = repId ? terminados.filter((v) => v.repartidor_id === repId) : terminados, sp = base.filter((v) => !v.pagado_at), viajes = soloSinPagar ? sp : base;
     return (
