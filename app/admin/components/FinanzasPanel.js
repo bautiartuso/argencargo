@@ -9,7 +9,10 @@ import { useEffect, useRef, useState } from "react";
 const ORO = "#E8D098", LIMA = "#C6F24E", VERDE = "#5fd68b", ROJO = "#ff8a80", AMBAR = "#f5c26b";
 const T45 = "rgba(255,255,255,0.45)", T70 = "rgba(255,255,255,0.72)";
 const LINEA = "rgba(255,255,255,0.1)", LINEA_S = "rgba(255,255,255,0.06)";
-const MARCA = { ac: { l: "Argencargo", c: ORO }, mb: { l: "MyBox", c: LIMA } };
+const MARCA = {
+  ac: { l: "Argencargo", c: ORO, logo: "/argencargo/isotipo-blanco.png", alto: 15 },
+  mb: { l: "MyBox", c: LIMA, logo: "/brand/mybox.png", alto: 14 },
+};
 
 const n0 = (v) => Math.round(Number(v || 0)).toLocaleString("es-AR");
 const n1 = (v) => Number(v || 0).toLocaleString("es-AR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -32,7 +35,8 @@ const CSS = `
 .fu-caja{padding:22px 24px;border-radius:18px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.09);min-width:0}
 .fu-tab{background:none;border:none;padding:7px 0;margin:0;font:inherit;font-size:13.5px;font-weight:600;color:rgba(255,255,255,.5);cursor:pointer;white-space:nowrap;transition:color .15s}
 .fu-tab:hover{color:#fff}
-.fu-tab.on{color:#fff;box-shadow:0 2px 0 #E8D098}
+.fu-tab.on{color:#fff;box-shadow:inset 0 -2px 0 #E8D098}
+.fu-tab.b{padding:6px 0 13px}
 .fu-fila{transition:background .15s}
 .fu-fila.clic{cursor:pointer}
 .fu-fila.clic:hover{background:rgba(255,255,255,.035)}
@@ -73,7 +77,7 @@ function Reparto({ ac, mb }) {
   const ok = mb != null && ac > 0.005 && mb > 0.005;
   const w = ok ? (ac / (ac + mb)) * 100 : 100;
   return (
-    <div style={{ display: "flex", gap: 2, height: 4, margin: "14px 0 10px", maxWidth: 260 }}>
+    <div style={{ display: "flex", gap: 2, height: 4, margin: "14px 0 10px" }}>
       <div className="fu-barra" style={{ width: `${w}%`, background: ok || ac > 0.005 ? ORO : "rgba(255,255,255,0.12)", opacity: ok || ac > 0.005 ? 0.9 : 1 }} />
       {ok && <div className="fu-barra" style={{ flex: 1, background: LIMA, opacity: 0.9 }} />}
     </div>
@@ -83,7 +87,7 @@ function Reparto({ ac, mb }) {
 function PorMarca({ ac, mb, mbEstado, signo, corto }) {
   const valor = (v) => (corto ? `${v < -0.5 ? "−" : ""}${n0(Math.abs(v))}` : signo ? usdS(v) : usd(v));
   const fila = (m, v) => (
-    <div style={{ display: "flex", justifyContent: "space-between", gap: corto ? 6 : 12, fontSize: corto ? 12.5 : 13, padding: "3px 0", maxWidth: 260, whiteSpace: "nowrap" }}>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: corto ? 6 : 12, fontSize: corto ? 12.5 : 13, padding: "3px 0", whiteSpace: "nowrap" }}>
       <span style={{ color: T70, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}><Punto m={m} />{MARCA[m].l}</span>
       <span style={{ color: v == null ? T45 : "#fff", fontWeight: 600 }}>{v == null ? (mbEstado === "cargando" ? "…" : "—") : valor(v)}</span>
     </div>
@@ -93,12 +97,14 @@ function PorMarca({ ac, mb, mbEstado, signo, corto }) {
 
 function Heroe({ label, v, color, ac, mb, mbEstado, pie, celu, grande }) {
   return (
-    <div style={{ minWidth: 0 }}>
-      <p className="fu-lbl">{label}</p>
-      <p className="fu-num" style={{ fontSize: celu ? (grande ? 44 : 26) : 52, color, letterSpacing: "-0.035em" }}><Cuenta v={v} /></p>
-      <Reparto ac={ac} mb={mb} />
-      <PorMarca ac={ac} mb={mb} mbEstado={mbEstado} signo corto={celu && !grande} />
-      {pie && <p style={{ margin: "8px 0 0", fontSize: 12.5, color: T45 }}>{pie}</p>}
+    <div style={{ minWidth: 0, display: "flex", justifyContent: celu ? "flex-start" : "center" }}>
+      <div style={{ minWidth: celu ? 0 : 250, flex: celu ? 1 : "0 1 auto", maxWidth: celu && grande ? 280 : "none" }}>
+        <p className="fu-lbl">{label}</p>
+        <p className="fu-num" style={{ fontSize: celu ? (grande ? 44 : 26) : 52, color, letterSpacing: "-0.035em" }}><Cuenta v={v} /></p>
+        <Reparto ac={ac} mb={mb} />
+        <PorMarca ac={ac} mb={mb} mbEstado={mbEstado} signo corto={celu && !grande} />
+        {pie && <p style={{ margin: "8px 0 0", fontSize: 12.5, color: T45 }}>{pie}</p>}
+      </div>
     </div>
   );
 }
@@ -155,37 +161,47 @@ function movio(s) {
 
 // ───────────────────────── Barra de arriba: servicio y período ─────────────────────────
 function Barra({ celu, vista, setVista, serviciosAC, periodo }) {
-  const marca = (m) => <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", color: T45, whiteSpace: "nowrap", display: "flex", alignItems: "center" }}><Punto m={m} />{MARCA[m].l}</span>;
-  const tab = (k, l) => <button key={k} className={`fu-tab${vista === k ? " on" : ""}`} onClick={() => setVista(k)}>{l}</button>;
-  const sep = <span style={{ width: 1, height: 16, background: LINEA, flexShrink: 0 }} />;
+  const logo = (m) => <span key={`logo-${m}`} style={{ display: "flex", alignItems: "center", paddingBottom: 14, flexShrink: 0 }}><img src={MARCA[m].logo} alt={MARCA[m].l} title={MARCA[m].l} style={{ height: MARCA[m].alto, width: "auto", display: "block" }} /></span>;
+  const tab = (k, l, on, clic) => <button key={k} className={`fu-tab b${on ? " on" : ""}`} onClick={clic}>{l}</button>;
+  const sep = (k) => <span key={k} style={{ width: 1, height: 16, background: LINEA, flexShrink: 0, marginBottom: 14 }} />;
+  const serv = (k, l) => tab(k, l, vista === k, () => setVista(k));
+  const pk = periodo.k === "today" ? "day" : periodo.k;
+  // Las solapas llegan hasta la línea de abajo: la raya dorada de la activa la pisa, así queda una sola.
   const servicios = (
-    <div className="fu-scroll" style={{ display: "flex", alignItems: "center", gap: celu ? 16 : 20, minWidth: 0, maxWidth: "100%" }}>
-      {tab("todo", "Todo")}
-      {sep}
-      {marca("ac")}
-      {serviciosAC.map((s) => tab(s.k, s.l))}
-      {sep}
-      {marca("mb")}
-      {tab("mb:aereo", "Aéreo")}
-      {tab("mb:maritimo", "Marítimo")}
+    <div className="fu-scroll" style={{ display: "flex", alignItems: "flex-end", gap: celu ? 16 : 20, minWidth: 0, maxWidth: "100%", marginBottom: -1 }}>
+      {serv("todo", "Todo")}
+      {sep("s1")}
+      {logo("ac")}
+      {serviciosAC.map((s) => serv(s.k, s.l))}
+      {sep("s2")}
+      {logo("mb")}
+      {serv("mb:aereo", "Aéreo")}
+      {serv("mb:maritimo", "Marítimo")}
     </div>
   );
-  const tiempo = (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: celu ? "space-between" : "flex-end", gap: celu ? 10 : 22, flexWrap: "wrap", width: celu ? "100%" : "auto" }}>
-      <Tabs op={[["day", "Día"], ["week", "Semana"], ["month", "Mes"], ["year", "Año"], ["all", "Total"]]} v={periodo.k === "today" ? "day" : periodo.k} set={periodo.elegir} gap={celu ? 14 : 18} />
-      {periodo.nav && (
-        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-          <button className="fu-flecha" onClick={periodo.nav.prev} aria-label="Anterior">‹</button>
-          <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: celu ? 0 : 124, textAlign: "center", whiteSpace: "nowrap" }}>{periodo.nav.l}</span>
-          <button className="fu-flecha" onClick={periodo.nav.next} disabled={periodo.nav.fin} aria-label="Siguiente">›</button>
-        </div>
-      )}
+  const periodos = (
+    <div style={{ display: "flex", alignItems: "flex-end", gap: celu ? 16 : 18, marginBottom: -1, flexShrink: 0 }}>
+      {[["day", "Día"], ["week", "Semana"], ["month", "Mes"], ["year", "Año"], ["all", "Total"]].map(([k, l]) => tab(k, l, pk === k, () => periodo.elegir(k)))}
+    </div>
+  );
+  const nav = periodo.nav && (
+    <div style={{ display: "flex", alignItems: "center", gap: 2, paddingBottom: celu ? 0 : 6, flexShrink: 0 }}>
+      <button className="fu-flecha" onClick={periodo.nav.prev} aria-label="Anterior">‹</button>
+      <span style={{ fontSize: 13.5, fontWeight: 700, minWidth: celu ? 0 : 124, textAlign: "center", whiteSpace: "nowrap" }}>{periodo.nav.l}</span>
+      <button className="fu-flecha" onClick={periodo.nav.next} disabled={periodo.nav.fin} aria-label="Siguiente">›</button>
+    </div>
+  );
+  if (celu) return (
+    <div className="fu-in" style={{ marginBottom: 24 }}>
+      <div style={{ borderBottom: `1px solid ${LINEA}` }}>{servicios}</div>
+      <div style={{ display: "flex", borderBottom: `1px solid ${LINEA}`, paddingTop: 8 }}>{periodos}</div>
+      {nav && <div style={{ display: "flex", paddingTop: 10, marginLeft: -8 }}>{nav}</div>}
     </div>
   );
   return (
-    <div className="fu-in" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: celu ? 8 : 20, flexWrap: "wrap", paddingBottom: 12, borderBottom: `1px solid ${LINEA}`, marginBottom: celu ? 24 : 34 }}>
+    <div className="fu-in" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 20, borderBottom: `1px solid ${LINEA}`, marginBottom: 34 }}>
       {servicios}
-      {tiempo}
+      <div style={{ display: "flex", alignItems: "flex-end", gap: 22, flexShrink: 0 }}>{periodos}{nav}</div>
     </div>
   );
 }
@@ -214,7 +230,7 @@ function CajaCash({ cash, mbEstado }) {
 function CajaCobrar({ cobrar }) {
   const [todos, setTodos] = useState(false);
   const t = cobrar.tramos, suma = t.dia + t.q + t.m || 1;
-  const quienes = todos ? cobrar.quienes : cobrar.quienes.slice(0, 4);
+  const quienes = todos ? cobrar.quienes : cobrar.quienes.slice(0, 3);
   const tramo = (l, v, c) => v > 0.005 && (
     <span style={{ fontSize: 12, color: T70, whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 2, background: c, marginRight: 6 }} />{l} <b style={{ color: "#fff", fontWeight: 600 }}>{usd(v)}</b></span>
   );
@@ -242,7 +258,7 @@ function CajaCobrar({ cobrar }) {
           <span style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap" }}>{usd(q.monto)}</span>
         </div>
       ))}
-      {cobrar.quienes.length > 4 && <div style={{ paddingTop: 10, borderTop: `1px solid ${LINEA_S}` }}><button className="fu-link" onClick={() => setTodos((x) => !x)}>{todos ? "Ver menos" : `Ver los ${cobrar.quienes.length}`}</button></div>}
+      {cobrar.quienes.length > 3 && <div style={{ paddingTop: 10, borderTop: `1px solid ${LINEA_S}` }}><button className="fu-link" onClick={() => setTodos((x) => !x)}>{todos ? "Ver menos" : `Ver los ${cobrar.quienes.length}`}</button></div>}
       {cobrar.porPagar.map((p) => (
         <div key={p.l} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "10px 0 0", marginTop: 10, borderTop: `1px solid ${LINEA_S}`, fontSize: 13 }}>
           <span style={{ color: T70 }}>{p.l}{p.sub ? <span style={{ color: T45 }}> · {p.sub}</span> : null}</span>
@@ -312,11 +328,100 @@ function Servicios({ servicios, celu, setVista }) {
   );
 }
 
+function Conceptos({ conceptos, celu, hayMb }) {
+  const [abierto, setAbierto] = useState(null);
+  if (!conceptos.length) return <p style={{ margin: "10px 0 0", fontSize: 13.5, color: T45 }}>Sin movimientos en el período.</p>;
+  const COLS = "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.1fr) 14px";
+  const filas = conceptos.map((c) => {
+    const e = c.ent.ac + c.ent.mb, s = c.sal.ac + c.sal.mb;
+    return { ...c, e, s, q: e - s, abre: hayMb && Math.abs(c.ent.mb) + Math.abs(c.sal.mb) > 0.005 };
+  });
+  const tot = filas.reduce((a, f) => ({ e: a.e + f.e, s: a.s + f.s }), { e: 0, s: 0 });
+  const mas = (v) => (v > 0.005 ? n2(v) : "—");
+  const menos = (v) => (v > 0.005 ? `−${n2(v)}` : "—");
+  const chico = (e, s) => [e > 0.005 && `entró ${n0(e)}`, s > 0.005 && `salió ${n0(s)}`].filter(Boolean).join(" · ");
+  return (
+    <div>
+      {!celu && (
+        <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 14, padding: "6px 0 9px", borderBottom: `1px solid ${LINEA_S}` }}>
+          <span style={cab}>Concepto</span><span style={{ ...cab, ...der }}>Entró</span><span style={{ ...cab, ...der }}>Salió</span><span style={{ ...cab, ...der }}>Quedó</span><span />
+        </div>
+      )}
+      {filas.map((f) => {
+        const on = abierto === f.k;
+        const flecha = <span style={{ color: T45, fontSize: 14, textAlign: "right", transform: on ? "rotate(90deg)" : "none", transition: "transform .15s" }}>{f.abre ? "›" : ""}</span>;
+        const clic = () => f.abre && setAbierto(on ? null : f.k);
+        return (
+          <div key={f.k} style={{ borderBottom: `1px solid ${LINEA_S}` }}>
+            {celu ? (
+              <div className={`fu-fila${f.abre ? " clic" : ""}`} onClick={clic} style={{ display: "flex", alignItems: "center", gap: 10, padding: "12px 0" }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 600, ...corta }}>{f.l}</span>
+                  <span style={{ display: "block", fontSize: 12, color: T45, marginTop: 3, lineHeight: 1.35 }}>{chico(f.e, f.s)}{f.nota ? ` · ${f.nota}` : ""}</span>
+                </span>
+                <span style={{ fontSize: 14, fontWeight: 800, color: colorNeto(f.q), whiteSpace: "nowrap" }}>{usdS(f.q)}</span>
+                <span style={{ width: 10 }}>{flecha}</span>
+              </div>
+            ) : (
+              <div className={`fu-fila${f.abre ? " clic" : ""}`} onClick={clic} style={{ display: "grid", gridTemplateColumns: COLS, gap: 14, alignItems: "center", padding: "11px 0" }}>
+                <span style={{ minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 14, fontWeight: 600, ...corta }}>{f.l}</span>
+                  {f.nota && <span style={{ display: "block", fontSize: 12, color: AMBAR, marginTop: 2, ...corta }}>{f.nota}</span>}
+                </span>
+                <span style={{ ...der, fontSize: 13.5, color: f.e > 0.005 ? "rgba(255,255,255,0.88)" : "rgba(255,255,255,0.22)" }}>{mas(f.e)}</span>
+                <span style={{ ...der, fontSize: 13.5, color: f.s > 0.005 ? T70 : "rgba(255,255,255,0.22)" }}>{menos(f.s)}</span>
+                <span style={{ ...der, fontSize: 14, fontWeight: 800, color: colorNeto(f.q) }}>{usdS(f.q)}</span>
+                {flecha}
+              </div>
+            )}
+            {on && (
+              <div className="fu-in" style={{ padding: "0 0 12px" }}>
+                {["ac", "mb"].map((m) => {
+                  const e = f.ent[m], s = f.sal[m];
+                  if (Math.abs(e) + Math.abs(s) < 0.005) return null;
+                  return celu ? (
+                    <div key={m} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, padding: "5px 20px 5px 0", fontSize: 13 }}>
+                      <span style={{ minWidth: 0, color: T70, ...corta }}><Punto m={m} />{MARCA[m].l} <span style={{ color: T45, fontSize: 12 }}>· {chico(e, s)}</span></span>
+                      <span style={{ fontWeight: 700, color: colorNeto(e - s), whiteSpace: "nowrap" }}>{usdS(e - s)}</span>
+                    </div>
+                  ) : (
+                    <div key={m} style={{ display: "grid", gridTemplateColumns: COLS, gap: 14, alignItems: "center", padding: "5px 0", fontSize: 13 }}>
+                      <span style={{ color: T70, paddingLeft: 2 }}><Punto m={m} />{MARCA[m].l}</span>
+                      <span style={{ ...der, color: T70 }}>{mas(e)}</span>
+                      <span style={{ ...der, color: T45 }}>{menos(s)}</span>
+                      <span style={{ ...der, fontWeight: 700, color: colorNeto(e - s) }}>{usdS(e - s)}</span>
+                      <span />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {celu ? (
+        <div style={{ display: "flex", justifyContent: "space-between", padding: "14px 20px 0 0", fontSize: 14.5, fontWeight: 800 }}>
+          <span style={{ ...cab, alignSelf: "center" }}>Operativa</span><span style={{ color: colorNeto(tot.e - tot.s) }}>{usdS(tot.e - tot.s)}</span>
+        </div>
+      ) : (
+        <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 14, alignItems: "center", padding: "14px 0 0" }}>
+          <span style={cab}>Operativa</span>
+          <span style={{ ...der, fontSize: 13.5, fontWeight: 700 }}>{mas(tot.e)}</span>
+          <span style={{ ...der, fontSize: 13.5, fontWeight: 700, color: T70 }}>{menos(tot.s)}</span>
+          <span style={{ ...der, fontSize: 15.5, fontWeight: 800, color: colorNeto(tot.e - tot.s) }}>{usdS(tot.e - tot.s)}</span>
+          <span />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Gastos({ gastos, celu, hayMb }) {
+  // Lo que no es de ninguna operación: salarios, software, oficina… Va solo, sin ingreso contra qué compararlo.
   const COLS = hayMb ? "minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1.5fr) minmax(0,1fr)";
   const tot = gastos.reduce((a, g) => ({ ac: a.ac + g.ac, mb: a.mb + g.mb }), { ac: 0, mb: 0 });
   const num = (v, fuerte) => <span style={{ ...der, fontSize: 13.5, fontWeight: fuerte ? 700 : 400, color: Math.abs(v) < 0.005 ? "rgba(255,255,255,0.22)" : fuerte ? "#fff" : T70 }}>{Math.abs(v) < 0.005 ? "—" : n2(v)}</span>;
-  if (!gastos.length) return <p style={{ margin: "10px 0 0", fontSize: 13.5, color: T45 }}>No salió plata en el período.</p>;
+  if (!gastos.length) return <p style={{ margin: "10px 0 0", fontSize: 13.5, color: T45 }}>Sin gastos en el período.</p>;
   if (celu) return (
     <div>
       {gastos.map((g) => (
@@ -328,7 +433,7 @@ function Gastos({ gastos, celu, hayMb }) {
           <span style={{ fontSize: 14, fontWeight: 700, whiteSpace: "nowrap" }}>{usd(g.ac + g.mb)}</span>
         </div>
       ))}
-      <div style={{ display: "flex", justifyContent: "space-between", padding: "14px 0 0", fontSize: 14.5, fontWeight: 800 }}><span style={{ ...cab, alignSelf: "center" }}>Salió</span><span>{usd(tot.ac + tot.mb)}</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", padding: "14px 0 0", fontSize: 14.5, fontWeight: 800 }}><span style={{ ...cab, alignSelf: "center" }}>Total</span><span>{usd(tot.ac + tot.mb)}</span></div>
     </div>
   );
   return (
@@ -346,7 +451,7 @@ function Gastos({ gastos, celu, hayMb }) {
         </div>
       ))}
       <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 14, alignItems: "center", padding: "14px 0 0" }}>
-        <span style={cab}>Salió</span>
+        <span style={cab}>Total</span>
         {hayMb && num(tot.ac, true)}{hayMb && num(tot.mb, true)}
         <span style={{ ...der, fontSize: 15.5, fontWeight: 800 }}>{n2(tot.ac + tot.mb)}</span>
       </div>
@@ -354,17 +459,20 @@ function Gastos({ gastos, celu, hayMb }) {
   );
 }
 
-function Columnas({ items, alto = 96 }) {
+function Columnas({ items, alto = 118, celu }) {
   const max = Math.max(...items.map((x) => Math.abs(x.v)), 1);
   return (
-    <div style={{ display: "flex", alignItems: "flex-end", gap: 8, height: alto, paddingBottom: 6, borderBottom: `1px solid ${LINEA_S}` }}>
-      {items.map((x) => (
-        <div key={x.key} onClick={x.onClick} title={`${x.label}: ${usdS(x.v)}`} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", gap: 6, cursor: x.onClick ? "pointer" : "default" }}>
-          {x.valor && <span style={{ fontSize: 11.5, fontWeight: 700, color: colorNeto(x.v), whiteSpace: "nowrap" }}>{x.v < -0.5 ? "−" : ""}{n0(Math.abs(x.v))}</span>}
-          <div className="fu-col" style={{ width: "100%", maxWidth: 44, height: `${Math.max(3, (Math.abs(x.v) / max) * (x.valor ? 62 : 78))}%`, borderRadius: "5px 5px 2px 2px", background: Math.abs(x.v) < 0.005 ? "rgba(255,255,255,0.08)" : x.v >= 0 ? VERDE : ROJO, opacity: x.fuerte ? 1 : 0.5 }} />
-          <span style={{ fontSize: 10.5, fontWeight: x.fuerte ? 800 : 500, color: x.fuerte ? "#fff" : T45, whiteSpace: "nowrap" }}>{x.corto}</span>
-        </div>
-      ))}
+    <div style={{ display: "flex", alignItems: "flex-end", gap: celu ? 4 : 10, height: alto, padding: "0 2px 8px", borderBottom: `1px solid ${LINEA_S}` }}>
+      {items.map((x, i) => {
+        const nulo = Math.abs(x.v) < 0.005, c = x.v >= 0 ? VERDE : ROJO;
+        return (
+          <div key={x.key} onClick={x.onClick} title={`${x.label}: ${usdS(x.v)}`} style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column", justifyContent: "flex-end", alignItems: "center", gap: 6, cursor: x.onClick ? "pointer" : "default" }}>
+            {x.valor && <span style={{ fontSize: 11.5, fontWeight: 700, color: colorNeto(x.v), whiteSpace: "nowrap" }}>{x.v < -0.5 ? "−" : ""}{n0(Math.abs(x.v))}</span>}
+            <div className="fu-col fu-in" style={{ width: "100%", maxWidth: 46, height: `${Math.max(3, (Math.abs(x.v) / max) * (x.valor ? 62 : 80))}%`, borderRadius: "8px 8px 3px 3px", background: nulo ? "rgba(255,255,255,0.06)" : `linear-gradient(180deg,${c},${c}33)`, boxShadow: x.fuerte && !nulo ? `0 0 18px ${c}55` : "none", opacity: x.fuerte ? 1 : 0.7, animationDelay: `${i * 40}ms` }} />
+            <span style={{ fontSize: 10.5, fontWeight: x.fuerte ? 800 : 600, color: x.fuerte ? "#fff" : "rgba(255,255,255,0.4)", whiteSpace: "nowrap" }}>{celu ? x.corto : x.label}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -389,8 +497,8 @@ function PorMes({ meses, detMes, celu }) {
     </div>
   );
   return (
-    <Seccion label="Por mes" derecha={<Tabs op={[["caja", "Caja"], ["resultado", "Resultado"]]} v={modo} set={(k) => { setModo(k); setAbierto(null); }} />} style={{ marginTop: 0 }}>
-      <Columnas items={filas.map((f) => ({ key: f.key, label: f.label, corto: f.label.slice(0, 3), v: f.neto, fuerte: f.actual || f.key === abierto, onClick: () => abrir(f.key) }))} />
+    <Seccion label="Por mes" derecha={<Tabs op={[["caja", "Caja"], ["resultado", "Resultado"]]} v={modo} set={(k) => { setModo(k); setAbierto(null); }} />}>
+      <Columnas key={modo} celu={celu} items={filas.map((f) => ({ key: f.key, label: f.label, corto: f.label.slice(0, 3), v: f.neto, fuerte: f.actual || f.key === abierto, onClick: () => abrir(f.key) }))} />
       <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 12, padding: "10px 0 8px" }}>
         <span style={cab}>Mes</span>
         {!celu && <span style={{ ...cab, ...der }}>{res ? "Ingresos" : "Entró"}</span>}
@@ -578,7 +686,7 @@ function Detalle({ d, celu }) {
 }
 
 // ───────────────────────── Pantalla ─────────────────────────
-export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, periodo, mbEstado, hero, cash, cobrar, servicios, gastos, meses, detMes, mejores, detalle, transito, onViejo }) {
+export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, periodo, mbEstado, hero, cash, cobrar, servicios, conceptos, fijos, meses, detMes, mejores, detalle, transito, onViejo }) {
   const ing = hero.ac.ing + (hero.mb ? hero.mb.ing : 0), cost = hero.ac.cost + (hero.mb ? hero.mb.cost : 0), quedo = ing - cost;
   const margen = ing > 0.005 ? (quedo / ing) * 100 : null;
   const esMb = vista.startsWith("mb:");
@@ -590,14 +698,14 @@ export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, peri
 
       {vista === "todo" ? (
         <>
-          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1fr) minmax(0,1.15fr)", gap: celu ? "26px 16px" : 40, alignItems: "start" }}>
+          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)", gap: celu ? "26px 16px" : 16, alignItems: "start" }}>
             {celu && <div style={{ gridColumn: "1 / -1" }}><Heroe celu grande label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={margen == null ? null : `${n1(margen)}% de margen`} /></div>}
             <Heroe celu={celu} label="Entró" v={ing} color="#fff" ac={hero.ac.ing} mb={hero.mb ? hero.mb.ing : null} mbEstado={mbEstado} />
             <Heroe celu={celu} label="Salió" v={cost} color={ROJO} ac={hero.ac.cost} mb={hero.mb ? hero.mb.cost : null} mbEstado={mbEstado} />
             {!celu && <Heroe label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={margen == null ? null : `${n1(margen)}% de margen`} />}
           </div>
 
-          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)", gap: 16, alignItems: "start", marginTop: celu ? 30 : 44, animationDelay: "80ms" }}>
+          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)", gap: 16, alignItems: "stretch", marginTop: celu ? 30 : 44, animationDelay: "80ms" }}>
             <CajaCash cash={cash} mbEstado={mbEstado} />
             <CajaCobrar cobrar={cobrar} />
             {transito}
@@ -605,10 +713,12 @@ export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, peri
 
           <Seccion label="Qué servicio deja más" style={{ animationDelay: "140ms" }}><Servicios servicios={servicios} celu={celu} setVista={setVista} /></Seccion>
 
-          <div style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.15fr)", gap: celu ? 34 : 56, alignItems: "start", marginTop: 34 }}>
-            <Seccion label="Gastos" style={{ marginTop: 0, animationDelay: "200ms" }}><Gastos gastos={gastos} celu={celu} hayMb={!!hero.mb} /></Seccion>
-            <PorMes meses={meses} detMes={detMes} celu={celu} />
+          <div style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1.45fr) minmax(0,1fr)", gap: celu ? 0 : 56, alignItems: "start" }}>
+            <Seccion label="Por concepto" style={{ animationDelay: "200ms" }}><Conceptos conceptos={conceptos} celu={celu} hayMb={!!hero.mb} /></Seccion>
+            <Seccion label="Gastos del negocio" style={{ animationDelay: "240ms" }}><Gastos gastos={fijos} celu={celu} hayMb={!!hero.mb} /></Seccion>
           </div>
+
+          <PorMes meses={meses} detMes={detMes} celu={celu} />
 
           <Seccion label="Mejores clientes"><Clientes lista={mejores} celu={celu} conMarca /></Seccion>
         </>
