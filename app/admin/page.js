@@ -6,7 +6,7 @@ import { calcOpBudget, applyAntidumpingFloor, costoPuestoEnArgentina, MAX_ITEMS_
 import { parseDsiTokens, asignarDsi, lineaDsi } from "../../lib/dsi.js";
 import { printRecibosEntrega, printRemitos, fusionarDocs } from "../../lib/print-entregas";
 import { TIPOS_LEGAJO, llevaLegajo, listarLegajo, legajoCompleto, nombresFaltan, urlFirmada, subirLegajo, quitarLegajo, marcarSinFactura, analizarDocumento, emparejarDocumento, destinosLegajo, docEsAdjunto } from "../../lib/legajo";
-import { DELIVERY_CFG_KEYS, matchLocality, computeDeliveryCostUsd, direccionDeCliente, kgDeBultos } from "../../lib/delivery";
+import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, direccionDeCliente, kgDeBultos } from "../../lib/delivery";
 import { ToastStack, toast, Skeleton, SkeletonTable, EmptyState, DialogHost, confirmDialog, alertDialog, promptDialog } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import QueEs from "../components/QueEs";
@@ -4279,6 +4279,26 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
           </tbody>
         </table>}
 
+        {/* Saldo pendiente (15/12/2026): mismo número que la solapa Entrega, el link y el recibo. */}
+        {budgetTot>0&&!op.is_collected&&(()=>{
+          const f=v=>`USD ${Number(v).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+          // Lo cobrado sale de los cobros registrados (fuente de verdad); el campo de la op queda para las viejas.
+          const cobradoVisto=(clientPayments.length>0?totalParciales:cobroUsd)+creditApplied;
+          const pend=Math.round((budgetEffective-Number(op.total_anticipos||0)-cobradoVisto-Number(op.discount_applied_usd||0))*100)/100;
+          const deMas=pend<-0.005,cero=Math.abs(pend)<=0.005;
+          const enPesos=pend>0.005&&esArsCobro&&nTc>0?Math.round(pend*nTc):0;
+          return <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",padding:"14px 18px",margin:"0 0 14px",borderRadius:12,background:cero||deMas?"rgba(34,197,94,0.07)":"rgba(184,149,106,0.08)",border:`1px solid ${cero||deMas?"rgba(34,197,94,0.28)":"rgba(184,149,106,0.25)"}`}}>
+            <div>
+              <p style={{fontSize:10,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:"rgba(255,255,255,0.42)",margin:0}}>{deMas?"Pagó de más":"Saldo pendiente"}</p>
+              <p style={{fontSize:11.5,color:"rgba(255,255,255,0.45)",margin:"4px 0 0",fontVariantNumeric:"tabular-nums"}}>Cobrado {f(cobradoVisto)} de {f(budgetEffective)}</p>
+            </div>
+            <div style={{textAlign:"right"}}>
+              <span style={{display:"block",fontSize:26,fontWeight:800,color:cero||deMas?"#22c55e":GOLD_LIGHT,letterSpacing:"-0.02em",fontVariantNumeric:"tabular-nums"}}>{f(Math.abs(pend))}</span>
+              {enPesos>0&&<span style={{display:"block",marginTop:2,fontSize:11.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>ARS {enPesos.toLocaleString("es-AR")} a {nTc.toLocaleString("es-AR")}</span>}
+            </div>
+          </div>;
+        })()}
+
         {payments.length>0&&<div style={{background:"rgba(184,149,106,0.06)",border:"1px solid rgba(184,149,106,0.12)",borderRadius:10,padding:"10px 14px",marginBottom:14}}><p style={{fontSize:11.5,color:IC,margin:0}}>Esta op también tiene gestión de pagos internacionales — se cobra aparte, ver esa sección más abajo.</p></div>}
 
         {/* Registrar cobro — inline, sin modal */}
@@ -6744,6 +6764,7 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
   const [wallet,setWallet]=useState("");
   const [guardando,setGuardando]=useState(false);
   const [costoEnvio,setCostoEnvio]=useState("");
+  const [dirEd,setDirEd]=useState(null); // dirección del envío en edición: {calle,piso,localidad,cp}
   const [cobro,setCobro]=useState(null); // {soloCobro}
   const [waUlt,setWaUlt]=useState(null); // último WhatsApp del bot sobre esta op
   // Cobros parciales registrados: sin esto la card mostraba el total entero aunque el
@@ -6898,6 +6919,47 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
     // Ya coordinada: el cliente tiene el total viejo en el WhatsApp del bot; se le avisa el nuevo.
     if(delta!==0&&op.delivery_confirmed_at&&!op.delivery_completed_at)await avisarNuevoTotal({token,op,whatsapp:opClient?.whatsapp,nombre:opClient?.first_name,viejo:total,nuevo:nuevoTotal,motivo:c===0?"bonificado":"envio",tcPesos:isTransferencia?tcNum:0});
   };
+  // Dirección del envío a domicilio (15/12/2026): antes era solo texto y no se podía corregir desde acá.
+  // Las casillas arrancan con lo mismo que usa la app de reparto (contacto de la entrega y, si falta, la
+  // ficha), y al guardar se escriben el texto y el contacto juntos para que el fletero vea lo corregido.
+  const dirDe=()=>{const d=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};const c=opClient||{};const t=(x)=>String(x??"").trim();const txt=t(op.delivery_address);
+    return {calle:t(d.direccion)||t(txt.split(",")[0])||t(c.street),piso:d.piso!=null?t(d.piso):t(c.floor_apt),localidad:t(d.localidad)||t(c.city),cp:t(d.cp)||((txt.match(/\b(\d{4})\b(?!.*\b\d{4}\b)/)||[])[1]||"")||t(c.postal_code)};};
+  const guardarDir=async()=>{
+    if(!dirEd)return;
+    const lim=(x)=>String(x??"").trim().slice(0,120);
+    const n={direccion:lim(dirEd.calle),piso:lim(dirEd.piso),localidad:lim(dirEd.localidad),cp:lim(dirEd.cp)};
+    if(!n.direccion||!n.localidad){toast("Falta la calle o la localidad","error");return;}
+    const base=op.delivery_contact&&typeof op.delivery_contact==="object"?op.delivery_contact:{};
+    const body={delivery_address:[n.direccion,n.piso,n.localidad,n.cp?`CP ${n.cp}`:""].filter(Boolean).join(", "),delivery_contact:{...base,...n}};
+    let aviso="Dirección guardada",sugerido=null;
+    setGuardando(true);
+    try{
+      // La zona sigue a la dirección nueva. El costo no se toca solo: queda propuesto en la casilla de al lado.
+      const [cfgR,locR,pkR]=await Promise.all([
+        dq("calc_config",{token,filters:`?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`}),
+        dq("delivery_localities",{token,filters:"?active=eq.true&select=name,keywords,km_from_origin&order=sort_order.asc"}),
+        dq("operation_packages",{token,filters:`?operation_id=eq.${op.id}&select=gross_weight_kg,quantity,length_cm,width_cm,height_cm`}),
+      ]);
+      if(Array.isArray(locR)){
+        const cfg={};(Array.isArray(cfgR)?cfgR:[]).forEach(r=>{cfg[r.key]=Number(r.value);});
+        const match=matchDireccion(n.localidad,n.cp,locR);
+        const zona=match?match.name:null;
+        if(zona!==(op.delivery_zone||null)){
+          body.delivery_zone=zona;
+          if(!match)aviso="Dirección guardada · fuera de la tabla de zonas";
+          else{const c=computeDeliveryCostUsd(match,cfg,kgDeBultos(Array.isArray(pkR)?pkR:[]));aviso=`Dirección guardada · zona ${zona}`;if(c>0&&c!==deliveryCost){sugerido=c;aviso+=` · envío por tabla ${usd(c)}`;}}
+        }
+      }
+    }catch(e){console.error("zona de la dirección",e);}
+    // Si la visita junta varias operaciones (mismo grupo), la dirección es la de todas.
+    const r=await dq("operations",{method:"PATCH",token,filters:op.delivery_group_id?`?delivery_group_id=eq.${op.delivery_group_id}&delivery_choice=eq.propio`:`?id=eq.${op.id}`,body});
+    setGuardando(false);
+    if(!Array.isArray(r)){toast("No se pudo guardar la dirección"+(r?.message?`: ${r.message}`:""),"error");return;}
+    setDirEd(null);
+    if(sugerido!=null)setCostoEnvio(String(sugerido));
+    onReload?.();
+    toast(aviso,"success");
+  };
   // Coordinar a mano: el cliente arregló por WhatsApp y no usó el link.
   const necesitaDia=op.delivery_choice==="oficina"||op.delivery_choice==="propio";
   const puedeCoordinar=!!op.delivery_choice&&(!necesitaDia||(op.delivery_day&&op.delivery_slot));
@@ -6981,8 +7043,26 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
         </div>
         {!op.delivery_choice&&<p style={sub}>El cliente todavía no eligió. Podés elegirlo vos.</p>}
         {op.delivery_choice==="propio"&&<div style={{marginTop:12}}>
-          <p style={{fontSize:13,color:"#fff",margin:0,fontWeight:600}}>📍 {op.delivery_address||"Sin dirección cargada"}</p>
-          {op.delivery_zone&&<p style={sub}>Zona {op.delivery_zone}</p>}
+          {dirEd?(()=>{
+            const campo=(k,l,ancho,extra={})=><label key={k} style={{display:"block",gridColumn:ancho?"1 / -1":"auto",minWidth:0}}>
+              <span style={{display:"block",fontSize:10,fontWeight:700,letterSpacing:"0.06em",textTransform:"uppercase",color:"rgba(255,255,255,0.4)",marginBottom:4}}>{l}</span>
+              <input value={dirEd[k]} onChange={e=>setDirEd(p=>({...p,[k]:e.target.value}))} {...extra} style={{width:"100%",boxSizing:"border-box",height:celu?42:36,padding:"0 10px",fontSize:celu?16:13,fontWeight:600,border:"1px solid rgba(255,255,255,0.12)",borderRadius:8,background:"rgba(255,255,255,0.04)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
+            </label>;
+            return <div data-enter-scope="1">
+              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+                {campo("calle","Calle y altura",true,{autoFocus:true})}
+                {campo("piso","Piso / depto")}{campo("cp","Código postal",false,{inputMode:"numeric"})}
+                {campo("localidad","Localidad",true)}
+              </div>
+              <div style={{marginTop:10,display:"flex",gap:8}}>{accion("Guardar dirección",guardarDir,true)}{accion("Cancelar",()=>setDirEd(null))}</div>
+            </div>;
+          })():<>
+            <div style={{display:"flex",alignItems:"flex-start",gap:10}}>
+              <p style={{flex:1,minWidth:0,fontSize:13,color:"#fff",margin:0,fontWeight:600,lineHeight:1.45}}>📍 {op.delivery_address||"Sin dirección cargada"}</p>
+              <button type="button" disabled={guardando} onClick={()=>setDirEd(dirDe())} style={{flexShrink:0,height:30,padding:"0 11px",fontSize:12,fontWeight:700,borderRadius:8,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",border:"1px solid rgba(255,255,255,0.14)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.85)"}}>✎ Editar</button>
+            </div>
+            {op.delivery_zone&&<p style={sub}>Zona {op.delivery_zone}</p>}
+          </>}
           <div style={{display:"flex",gap:8,alignItems:"center",marginTop:10,flexWrap:"wrap"}}>
             <span style={{fontSize:12,color:"rgba(255,255,255,0.5)"}}>Envío USD</span>
             <input value={costoEnvio} onChange={e=>setCostoEnvio(e.target.value)} placeholder={String(deliveryCost||0)} inputMode="decimal"
