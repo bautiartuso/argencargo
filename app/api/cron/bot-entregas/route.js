@@ -75,7 +75,7 @@ export async function GET(req) {
 
   // ── Avisos de retiro automáticos ──
   const out = { avisos: [], avisos_enviados: 0, recordatorios: [], enviados: 0, wa: waConfigured(), hora_ar: horaAr };
-  const r0 = await sb(`/operations?status=eq.entregada&delivery_ready_at=is.null&delivery_completed_at=is.null&ri_entrega_directa=not.is.true&select=id,client_id,delivery_confirmed_at,operation_code,description,channel,budget_total,delivery_public_token,sent_notifications,office_received_at,ri_entrega_directa,clients(first_name,client_code,email,whatsapp,tax_condition)`);
+  const r0 = await sb(`/operations?status=eq.entregada&delivery_ready_at=is.null&delivery_completed_at=is.null&ri_entrega_directa=not.is.true&select=id,client_id,delivery_confirmed_at,operation_code,description,channel,budget_total,delivery_public_token,sent_notifications,office_received_at,ri_entrega_directa,mybox_op_id,clients(first_name,client_code,email,whatsapp,tax_condition)`);
   const cand = Array.isArray(r0.body) ? r0.body : [];
   // Sin NCM en algún producto, el presupuesto está incompleto (derechos 0 %): NO se avisa —
   // el cliente pagaría de menos (AC-0128, 04/09). Se avisa al admin una vez por día.
@@ -88,11 +88,13 @@ export async function GET(req) {
   for (const op of cand) {
     const c = op.clients || {};
     if (op.sent_notifications?.silenciada) continue; // op silenciada a mano: nunca se le escribe
+    // Pasada desde MyBox sin aviso (15/12/2026): no sale sola; se avisa a mano desde la op.
+    if (op.sent_notifications?.aviso_manual) continue;
     // La entrega directa por courier es solo del aéreo A (un RI en marítimo se avisa como cualquiera).
     const riDir = op.channel === "aereo_blanco" && op.ri_entrega_directa !== false && (op.ri_entrega_directa === true || c.tax_condition === "responsable_inscripto");
     if (riDir) continue;
     if (!c.email && !waNumber(c.whatsapp)) continue;
-    const bloqueo = sinNcm.has(op.id) ? "productos sin NCM o sin alícuotas (presupuesto incompleto)" : String(op.channel || "").includes("blanco") && !conItems.has(op.id) ? "sin productos cargados (el presupuesto queda en USD 0)" : !(Number(op.budget_total) > 0) ? "presupuesto en cero" : "";
+    const bloqueo = sinNcm.has(op.id) ? "productos sin NCM o sin alícuotas (presupuesto incompleto)" : String(op.channel || "").includes("blanco") && !conItems.has(op.id) && !op.mybox_op_id ? "sin productos cargados (el presupuesto queda en USD 0)" : !(Number(op.budget_total) > 0) ? "presupuesto en cero" : "";
     if (bloqueo) {
       out.bloqueados = [...(out.bloqueados || []), `${op.operation_code}: ${bloqueo}`];
       const last = op.sent_notifications?.aviso_bloqueado_at ? new Date(op.sent_notifications.aviso_bloqueado_at).getTime() : 0;
