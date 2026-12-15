@@ -344,8 +344,9 @@ export async function GET(req, { params }) {
   {
     const bFl = Number(op.budget_flete || 0);
     const bat = Number(op.budget_tax_detail?.battExtra || 0);
-    const minKg = String(op.origin || "China") === "USA" ? 25 : (minKgPropio(op.clients) ?? 5); // el cliente puede tener un mínimo propio
-    if (String(op.channel || "").includes("aereo") && bFl > 0 && pesoFacturable >= minKg) {
+    // Las que vienen de MyBox se cobran por sus kilos reales: sin mínimo.
+    const minKg = op.mybox_op_id ? 0 : String(op.origin || "China") === "USA" ? 25 : (minKgPropio(op.clients) ?? 5); // el cliente puede tener un mínimo propio
+    if (String(op.channel || "").includes("aereo") && bFl > 0 && pesoFacturable > 0 && pesoFacturable >= minKg) {
       fleteDetalle = { usd_por_kg: Math.round(((bFl - bat) / pesoFacturable) * 100) / 100, kg: Math.round(pesoFacturable * 100) / 100, bateria: Math.round(bat * 100) / 100 };
     }
   }
