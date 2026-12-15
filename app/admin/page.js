@@ -17493,7 +17493,10 @@ function FinanceDashboard({token}){
     cobradoOps.forEach(o=>{const k=canalDe(o);const r=rinde(o);const g=grupos[k]||(grupos[k]={n:0,kg:0,cbm:0,cobrado:0,costo:0,gan:0});g.n++;g.kg+=kgOp[o.id]||0;g.cbm+=cbmOp[o.id]||0;g.cobrado+=r.neto;g.costo+=r.costos;g.gan+=r.gan;});
     const servicios=Object.entries(grupos).map(([k,g])=>({key:`ac:${k}`,vista:`ac:${k}`,marca:"ac",nombre:CM_U[k]||k,unidad:unidadDe(k),cuenta:"ops",...g}));
     if(mb){
-      mb.porServicio.forEach(s=>servicios.push({key:`mb:${s.tipo}|${s.origen}`,vista:`mb:${s.tipo}`,marca:"mb",nombre:s.label,unidad:s.tipo==="aereo"?"kg":"m3",cuenta:"bultos",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.cobrado,costo:s.costo,gan:s.gan}));
+      // MyBox se mide por lo VENDIDO de cada carga (lo facturado neto de descuentos y comisiones), esté
+      // cobrado o no: si se midiera por lo cobrado, una carga recién llegada figuraría como pérdida.
+      // Es la misma regla del bloque "Cargas" de su panel.
+      mb.porServicio.forEach(s=>servicios.push({key:`mb:${s.tipo}|${s.origen}`,vista:`mb:${s.tipo}`,marca:"mb",nombre:s.label,unidad:s.tipo==="aereo"?"kg":"m3",cuenta:"bultos",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.fact,costo:s.costo,gan:s.fact-s.costo}));
       if(mb.fleteLocalCobrado>0.005||mb.fleteLocalPagado>0.005)servicios.push({key:"mb:envios",vista:null,marca:"mb",nombre:"Envíos a domicilio",unidad:"",cuenta:"envios",n:mb.nEnvios,kg:0,cbm:0,cobrado:mb.fleteLocalCobrado,costo:mb.fleteLocalPagado,gan:mb.fleteLocalCobrado-mb.fleteLocalPagado});
     }
     servicios.sort((a2,b2)=>b2.gan-a2.gan);
@@ -17539,17 +17542,20 @@ function FinanceDashboard({token}){
     const sueltos=[];
     opsListasParaEntregar.forEach(x=>sueltos.push({marca:"ac",nombre:x.client,op:1,monto:x.falta,dias:diasDesde(x.fecha),tipo:"lista para retirar"}));
     girosColgadosDetail.forEach(x=>sueltos.push({marca:"ac",nombre:x.client,op:1,monto:x.real,dias:diasDesde(x.fecha),tipo:"giro sin cobrar"}));
-    deudores.forEach(x=>sueltos.push({marca:"ac",nombre:x.name,op:0,monto:x.debe,dias:diasDesde(ccUlt[x.id]),tipo:"cuenta corriente"}));
+    deudores.forEach(x=>sueltos.push({marca:"ac",nombre:x.name,op:0,monto:x.debe,dias:diasDesde(ccUlt[x.id]),tipo:"cuenta corriente",mov:true}));
     if(mb)mb.pendOps.forEach(x=>sueltos.push({marca:"mb",nombre:x.nombre,op:1,monto:x.saldo,dias:diasDesde(x.fecha),tipo:x.entregada?"entregada sin cobrar":"sin retirar"}));
     const tramos={dia:0,q:0,m:0};
     sueltos.forEach(x=>{if(x.dias!=null&&x.dias>30)tramos.m+=x.monto;else if(x.dias!=null&&x.dias>15)tramos.q+=x.monto;else tramos.dia+=x.monto;});
     const porQuien={};
-    sueltos.forEach(x=>{const k=`${x.marca}|${x.nombre}`;const g=porQuien[k]||(porQuien[k]={marca:x.marca,nombre:x.nombre,ops:0,monto:0,dias:null,tipos:[]});g.ops+=x.op;g.monto+=x.monto;if(x.dias!=null&&(g.dias==null||x.dias>g.dias))g.dias=x.dias;if(!g.tipos.includes(x.tipo))g.tipos.push(x.tipo);});
+    sueltos.forEach(x=>{const k=`${x.marca}|${x.nombre}`;const g=porQuien[k]||(porQuien[k]={marca:x.marca,nombre:x.nombre,ops:0,monto:0,dias:null,tipos:[]});g.ops+=x.op;g.monto+=x.monto;if(x.dias!=null&&(g.dias==null||x.dias>g.dias)){g.dias=x.dias;g.mov=!!x.mov;}if(!g.tipos.includes(x.tipo))g.tipos.push(x.tipo);});
     const cobrar={total:porCobrar+(mb?mb.pendiente:0),ac:porCobrar,mb:mb?mb.pendiente:null,nOps:sueltos.reduce((s2,x)=>s2+x.op,0),quienes:Object.values(porQuien).sort((a2,b2)=>b2.monto-a2.monto),tramos,
       porPagar:[girosPendientes>0.005&&{l:"Giros que falta mandar",v:girosPendientes},deudaTCUsd>0.005&&{l:"Tarjeta sin debitar",v:deudaTCUsd,sub:deudaTCArs>0?`más $ ${Math.round(deudaTCArs).toLocaleString("es-AR")} en pesos`:""}].filter(Boolean)};
 
     const hero={ac:{ing:totalIng,cost:totalCost},mb:mb?{ing:mb.ingresos,cost:mb.egresos}:null,nOps:periodOps.length,entregas:mb?mb.entregas:0};
-    const mejores=[...topClients.map(([n,d])=>({marca:"ac",nombre:n,ops:d.count,gan:d.gan})),...(mb?mb.topClientes.map(c=>({marca:"mb",nombre:c.nombre,ops:c.ops,gan:c.gan})):[])].sort((a2,b2)=>b2.gan-a2.gan).slice(0,8);
+    // Misma cuenta que la tabla de servicios: Argencargo neto de la comisión de la financiera, MyBox por lo vendido.
+    const cliAC={};cobradoOps.forEach(o=>{const n=nomCli(o);const c=cliAC[n]||(cliAC[n]={marca:"ac",nombre:n,ops:0,gan:0});c.ops++;c.gan+=rinde(o).gan;});
+    const cliMB={};if(mb)mb.bultosPeriodo.forEach(b=>{if(!b.clientId)return;const c=cliMB[b.clientId]||(cliMB[b.clientId]={marca:"mb",nombre:mb.nomCli(b.clientId),ops:0,gan:0,_o:new Set()});c._o.add(b.p.operation_id);c.ops=c._o.size;c.gan+=b.fact-b.costo;});
+    const mejores=[...Object.values(cliAC),...Object.values(cliMB)].filter(c=>c.gan>0.005).sort((a2,b2)=>b2.gan-a2.gan).slice(0,8);
 
     // ── Detalle de un servicio ──
     const seis=[];for(let i=5;i>=0;i--){const d=new Date(thisYear,thisMonth-i,1);seis.push({ym:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,label:MESES3[d.getMonth()],actual:i===0});}
@@ -17566,19 +17572,19 @@ function FinanceDashboard({token}){
       const porCli={};
       lista.forEach(({o,r})=>{tot.kg+=kgOp[o.id]||0;tot.cbm+=cbmOp[o.id]||0;tot.cobrado+=r.neto;tot.costo+=r.costos;tot.comision+=r.comision;const n=nomCli(o);const c=porCli[n]||(porCli[n]={nombre:n,ops:0,gan:0});c.ops++;c.gan+=r.gan;});
       const mesesServ=seis.map(m=>({label:m.label,actual:m.actual,v:ops.filter(o=>o.is_collected&&!o.lost_in_customs_at&&canalDe(o)===k&&String(o.collection_date||o.closed_at||"").slice(0,7)===m.ym).reduce((s2,o)=>s2+rinde(o).gan,0)}));
-      detalle={marca:"ac",nombre:CM_U[k]||k,unidad:unidadDe(k),tot,conceptos,origenes:null,meses:mesesServ,filasSon:"ops",clientes:top5(porCli),
+      detalle={marca:"ac",ingreso:"Cobrado",nombre:CM_U[k]||k,unidad:unidadDe(k),tot,conceptos,origenes:null,meses:mesesServ,filasSon:"ops",clientes:top5(porCli),
         filas:lista.map(({o,r})=>({id:o.id,code:o.operation_code,cliente:nomCli(o),n:1,kg:kgOp[o.id]||0,cbm:cbmOp[o.id]||0,cobrado:r.neto,costo:r.costos,gan:r.gan}))};
     }else if(vistaU.startsWith("mb:")&&mb){
       const t=vistaU.slice(3);
       const lista=mb.bultosPeriodo.filter(b=>b.tipo===t);
-      const tot={n:lista.length,cuenta:"bultos",kg:0,cbm:0,cobrado:0,costo:0,comision:0};
+      const tot={n:lista.length,cuenta:"bultos",kg:0,cbm:0,cobrado:0,costo:0,comision:0,yaCobrado:0};
       const porCli={};
-      lista.forEach(b=>{tot.kg+=b.kg;tot.cbm+=b.cbm;tot.cobrado+=b.cobrado;tot.costo+=b.costo;if(!b.clientId)return;const c=porCli[b.clientId]||(porCli[b.clientId]={nombre:mb.nomCli(b.clientId),ops:0,gan:0,_o:new Set()});c._o.add(b.p.operation_id);c.ops=c._o.size;c.gan+=b.gan;});
-      const origenes=mb.porServicio.filter(s=>s.tipo===t).map(s=>({k:s.origen,l:ORIGEN_MB[s.origen]||s.origen||"—",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.cobrado,costo:s.costo,gan:s.gan}));
+      lista.forEach(b=>{tot.kg+=b.kg;tot.cbm+=b.cbm;tot.cobrado+=b.fact;tot.yaCobrado+=b.cobrado;tot.costo+=b.costo;if(!b.clientId)return;const c=porCli[b.clientId]||(porCli[b.clientId]={nombre:mb.nomCli(b.clientId),ops:0,gan:0,_o:new Set()});c._o.add(b.p.operation_id);c.ops=c._o.size;c.gan+=b.fact-b.costo;});
+      const origenes=mb.porServicio.filter(s=>s.tipo===t).map(s=>({k:s.origen,l:ORIGEN_MB[s.origen]||s.origen||"—",n:s.n,kg:s.kg,cbm:s.cbm,cobrado:s.fact,costo:s.costo,gan:s.fact-s.costo}));
       const fechaCorta=(f)=>{const [,m2,d2]=String(f||"").slice(0,10).split("-");return d2?`${d2}/${m2}`:"—";};
-      const filas=mb.porCarga.filter(c=>c.tipo===t).sort((a2,b2)=>String(b2.fecha).localeCompare(String(a2.fecha))).map(c=>({id:c.cg.id,code:fechaCorta(c.fecha),cliente:c.cg.proveedor||ORIGEN_MB[c.origen]||c.origen||"Carga",n:c.n,kg:c.kg,cbm:c.cbm,cobrado:c.cobrado,costo:c.costo,gan:c.gan}));
-      const mesesServ=seis.map(m=>({label:m.label,actual:m.actual,v:mb.bultos.reduce((s2,b)=>s2+(b.tipo===t&&b.fecha.slice(0,7)===m.ym?b.gan:0),0)}));
-      detalle={marca:"mb",nombre:t==="aereo"?"Aéreo":"Marítimo",unidad:t==="aereo"?"kg":"m3",tot,conceptos:null,origenes,meses:mesesServ,filasSon:"cargas",clientes:top5(porCli),filas};
+      const filas=mb.porCarga.filter(c=>c.tipo===t).sort((a2,b2)=>String(b2.fecha).localeCompare(String(a2.fecha))).map(c=>({id:c.cg.id,code:fechaCorta(c.fecha),cliente:c.cg.proveedor||ORIGEN_MB[c.origen]||c.origen||"Carga",n:c.n,kg:c.kg,cbm:c.cbm,cobrado:c.fact,costo:c.costo,gan:c.fact-c.costo}));
+      const mesesServ=seis.map(m=>({label:m.label,actual:m.actual,v:mb.bultos.reduce((s2,b)=>s2+(b.tipo===t&&b.fecha.slice(0,7)===m.ym?b.fact-b.costo:0),0)}));
+      detalle={marca:"mb",ingreso:"Vendido",nombre:t==="aereo"?"Aéreo":"Marítimo",unidad:t==="aereo"?"kg":"m3",tot,conceptos:null,origenes,meses:mesesServ,filasSon:"cargas",clientes:top5(porCli),filas};
     }
 
     // ── Período: mismas reglas que el panel anterior ──
