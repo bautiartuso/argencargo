@@ -39,8 +39,8 @@ const FB = <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><c
 const GOOGLE = <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" /><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" /></svg>;
 const VERCEL = <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#fff" d="M12 2.6 23 21.4H1z" /></svg>;
 const SUPABASE = <svg width="19" height="20" viewBox="0 0 109 113" aria-hidden="true"><path fill="#249361" d="M63.7076 110.284C60.8481 113.885 55.0502 111.912 54.9813 107.314L53.9738 40.0627L99.1935 40.0627C107.384 40.0627 111.952 49.5228 106.859 55.9374L63.7076 110.284Z" /><path fill="#3ECF8E" d="M45.317 2.07103C48.1765 -1.53037 53.9745 0.442937 54.0434 5.041L54.4849 72.2922H9.83113C1.64038 72.2922 -2.92775 62.8321 2.1655 56.4175L45.317 2.07103Z" /></svg>;
-// Personal: su marca es la palabra en minúscula y celeste.
-const PERSONAL = <span aria-label="Personal Flow" style={{ fontSize: 18, fontWeight: 700, letterSpacing: "-0.03em", color: "#1AB5F1", lineHeight: 1 }}>personal</span>;
+// Personal: la «p» minúscula de su marca sobre el celeste, del mismo tamaño que los demás íconos.
+const PERSONAL = <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#1AB5F1" /><path fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" d="M9.2 8.2v10.6" /><circle cx="12.6" cy="11.6" r="3.4" fill="none" stroke="#fff" strokeWidth="2.4" /></svg>;
 // Carpetas con marca (16/11/2026; Personal Flow, Supabase y Vercel el 16/12/2026).
 const MARCAS_CARPETA = { whatsapp: 1, facebook: 2, google: 3, "personal flow": 4, supabase: 5, vercel: 6 };
 const pesoTxt = (n) => n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -230,7 +230,7 @@ export default function MailPanel({ token }) {
   const automaticas = carpetas.filter((c) => esAuto(c.nombre)).sort((x, y) => x.nombre.localeCompare(y.nombre));
   const ordenMarca = (c) => MARCAS_CARPETA[String(c.nombre).toLowerCase()] || 99;
   const otras = carpetas.filter((c) => !marca(c.nombre) && !esAuto(c.nombre)).sort((x, y) => ordenMarca(x) - ordenMarca(y) || x.nombre.localeCompare(y.nombre));
-  const iconoCarpeta = (n) => { const x = String(n).toLowerCase(); return x === "whatsapp" ? WA : x === "facebook" ? FB : x === "google" ? GOOGLE : x === "vercel" ? VERCEL : x === "supabase" ? SUPABASE : <Ico d={I.carpeta} />; };
+  const iconoCarpeta = (n) => { const x = String(n).toLowerCase(); return x === "whatsapp" ? WA : x === "facebook" ? FB : x === "google" ? GOOGLE : x === "personal flow" ? PERSONAL : x === "vercel" ? VERCEL : x === "supabase" ? SUPABASE : <Ico d={I.carpeta} />; };
 
   // soloLogo: los couriers van con su logo y sin texto (el logo ya dice qué es).
   const fila = (k, l, icono, n, { tenue = false, soloLogo = false } = {}) => {
@@ -253,9 +253,7 @@ export default function MailPanel({ token }) {
     {couriers.length > 0 && seccion("Couriers")}
     {couriers.map((c) => fila(c.id, c.nombre, <CarrierLogo k={marca(c.nombre)} alto={26} radio={7} />, c.noLeidos, { soloLogo: true }))}
     {otras.length > 0 && seccion("Carpetas")}
-    {otras.map((c) => String(c.nombre).toLowerCase() === "personal flow"
-      ? fila(c.id, c.nombre, PERSONAL, c.noLeidos, { soloLogo: true })
-      : fila(c.id, c.nombre, iconoCarpeta(c.nombre), c.noLeidos))}
+    {otras.map((c) => fila(c.id, c.nombre, iconoCarpeta(c.nombre), c.noLeidos))}
     {automaticas.length > 0 && seccion("Automáticas")}
     {automaticas.map((c) => fila(c.id, c.nombre, <Ico d={I.carpeta} />, c.noLeidos, { tenue: true }))}
     <div style={{ marginTop: "auto", paddingTop: 16 }}>
