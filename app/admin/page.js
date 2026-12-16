@@ -32,6 +32,13 @@ import {motivoWaFallo} from "../../lib/wa-error";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
 import VendedoresPanel from "./components/VendedoresPanel";
+import dynamic from "next/dynamic";
+// Marketing (16/12/2026): Campañas, Content Studio, Historias y Blog volvieron del CRM al admin (el CRM
+// quedó para vender). Se cargan recién al abrirlos, para no engordar el panel.
+const MktCampanas=dynamic(()=>import("../crm/_campanas"),{ssr:false});
+const MktStudio=dynamic(()=>import("../crm/_marketing").then(m=>m.StudioPanel),{ssr:false});
+const MktHistorias=dynamic(()=>import("../crm/_marketing").then(m=>m.HistoriasPanel),{ssr:false});
+const MktBlog=dynamic(()=>import("../crm/_marketing").then(m=>m.BlogPanel),{ssr:false});
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
@@ -20623,7 +20630,7 @@ function AdminDashboard({session,onLogout}){
   const readNav=()=>{if(typeof window==="undefined")return null;try{return JSON.parse(localStorage.getItem("ac_admin_nav")||"null");}catch{return null;}};
   const initNav=readNav()||{};
   // Vuelta del permiso de Gmail (/admin?mail=ok): abre la solapa Email.
-  const [page,setPage]=useState(()=>{try{if(new URLSearchParams(window.location.search).get("mail"))return "mail";}catch{}return ["entregas","gi_requests"].includes(initNav.page)?"operations":(initNav.page||"operations");});
+  const [page,setPage]=useState(()=>{try{const q0=new URLSearchParams(window.location.search);if(q0.get("mail"))return "mail";if(q0.get("li"))return "mkt_studio";}catch{}return ["entregas","gi_requests"].includes(initNav.page)?"operations":(initNav.page||"operations");});
   const [selOp,setSelOp]=useState(initNav.selOp||null);
   const [selOpTab,setSelOpTab]=useState(null); // solapa inicial al entrar a una op desde otro panel (ej. "Entregas")
   const [selClient,setSelClient]=useState(initNav.selClient||null);
@@ -20683,7 +20690,7 @@ function AdminDashboard({session,onLogout}){
   },[]);
   // El empleado tiene Operativa + Comercial + Ajustes (sin Finanzas ni GI): cualquier otra
   // pagina lo devuelve a Operaciones. Lo que muestra ganancia se tapa dentro de cada pantalla.
-  const EMP_PAGES=["operations","agents","maritime","agp","calc","entregas","bot","quotes","comms","clients","settings"];
+  const EMP_PAGES=["operations","agents","maritime","agp","calc","entregas","bot","quotes","comms","clients","settings","mkt_studio","mkt_blog"];
   useEffect(()=>{if(isEmpleado&&!EMP_PAGES.includes(page)&&!selOp)setPage("operations");},[isEmpleado,page,selOp]);
   // Paginado con Range: PostgREST corta en 1000 filas por request y ya hay mas clientes que eso.
   useEffect(()=>{(async()=>{
@@ -20716,6 +20723,12 @@ function AdminDashboard({session,onLogout}){
       {key:"quotes",label:"Cotizaciones",p:["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z","M14 2v6h6","M16 13H8","M16 17H8"]},
       {key:"clients",label:"Clientes",p:["M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2","M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z","M23 21v-2a4 4 0 0 0-3-3.87","M16 3.13a4 4 0 0 1 0 7.75"]},
       {key:"tariffs",label:"Tarifas",p:["M18 20V10","M12 20V4","M6 20v-6"]},
+    ]},
+    {section:"Marketing",items:[
+      ...(isEmpleado?[]:[{key:"mkt_campanas",label:"Campañas",p:["M3 11l18-5v12L3 14v-3z","M11.6 16.8a3 3 0 1 1-5.8-1.6"]}]),
+      {key:"mkt_studio",label:"Content Studio",p:["M4 4h16v12H4z","M8 20h8","M12 16v4","M8 8l3 3 2-2 3 3"]},
+      ...(isEmpleado?[]:[{key:"mkt_historias",label:"Hist. de reseña",p:["M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8-4.3-4.1 5.9-.9z"]}]),
+      {key:"mkt_blog",label:"Blog",p:["M4 4h16v16H4z","M8 8h8","M8 12h8","M8 16h5"]},
     ]},
     {section:"Finanzas",items:[
       {key:"dashboard",label:"Dashboard",p:["M3 3v18h18","M18 17V9","M13 17V5","M8 17v-3"]},
@@ -20892,6 +20905,10 @@ function AdminDashboard({session,onLogout}){
       {page==="finance"&&<FinancePanel token={token}/>}
       {page==="fijos"&&<GastosFijosPanel token={token}/>}
       {page==="vendedores"&&<VendedoresPanel token={token}/>}
+      {page==="mkt_campanas"&&!isEmpleado&&<MktCampanas ctx={{token,admin:true,vendedor:false,movil:typeof window!=="undefined"&&window.innerWidth<820,ir:(p,x={})=>window.open(`/crm?p=${p}${x.id?`&chat=${x.id}`:""}`,"_blank")}}/>}
+      {page==="mkt_studio"&&<MktStudio token={token}/>}
+      {page==="mkt_historias"&&!isEmpleado&&<MktHistorias token={token}/>}
+      {page==="mkt_blog"&&<MktBlog token={token}/>}
       {page==="stats"&&<EstadisticasPanel token={token}/>}
       {page==="tariffs"&&<TariffsManager token={token}/>}
       {page==="ccfin"&&<CcFinancieraPanel token={token}/>}

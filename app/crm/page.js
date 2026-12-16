@@ -15,7 +15,6 @@ import { C, BG, LOGO, GOLD_GRADIENT, dq, arr, ac, sesionInicial, saveSession, cl
 import { setRolCrm } from "./_compat";
 import Chats from "./_chats";
 import Contactos from "./_contactos";
-import Campanas from "./_campanas";
 import Operaciones from "./_operaciones";
 import Mails from "./_mails";
 import Conexiones from "./_conexiones";
@@ -23,7 +22,6 @@ import { SeguimientoPanel } from "./_seguimiento";
 import { ObjetivosPanel } from "./_objetivos";
 import { RespuestasPanel } from "./_respuestas";
 import Etiquetas from "./_etiquetas";
-import { StudioPanel, HistoriasPanel, BlogPanel } from "./_marketing";
 
 const CSS = `@keyframes giShimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 *{-webkit-tap-highlight-color:transparent}
@@ -138,6 +136,7 @@ function Shell({ sesion, perfil, onLogout }) {
       if (p && PAGINAS.includes(p)) {
         const m = /[#&]cotizar=([0-9a-f-]{36})/i.exec(window.location.hash || ""); const ct = q.get("cotizacion");
         if (p === "calculadora" || p === "cotizaciones") { try { window.history.replaceState(null, "", "/crm"); } catch {} }
+        const chat = q.get("chat"); if (p === "chats" && /^[0-9a-f-]{36}$/i.test(chat || "")) { try { window.history.replaceState(null, "", "/crm"); } catch {} return { p, id: chat }; }
         return { p, ...(p === "calculadora" && m ? { cotizar: m[1] } : {}), ...(p === "cotizaciones" && /^[0-9a-f-]{36}$/i.test(ct || "") ? { cotizacion: ct } : {}) };
       }
     } catch {}
@@ -150,8 +149,8 @@ function Shell({ sesion, perfil, onLogout }) {
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
   // Operaciones LCL/FCL que esperan sus etiquetas de caja (globo rojo en Etiquetado LCL).
   const [porEtiquetar, setPorEtiquetar] = useState(0);
-  // El vendedor no tiene Campañas ni Marketing: si venía parado ahí, vuelve al Seguimiento.
-  useEffect(() => { if (vendedor && ["campanas", "studio", "historias", "blog"].includes(nav.p)) setNav({ p: "seguimiento" }); }, [vendedor, nav.p]);
+  // Campañas y Marketing ya no están acá: quien venía parado ahí vuelve al Seguimiento.
+  useEffect(() => { if (["campanas", "studio", "historias", "blog"].includes(nav.p)) setNav({ p: "seguimiento" }); }, [nav.p]);
   useEffect(() => {
     const ver = () => fetch("/api/crm/etiquetado?cuenta=1", { cache: "no-store" }).then((r) => r.json()).then((r) => { if (typeof r?.pendientes === "number") setPorEtiquetar(r.pendientes); }).catch(() => {});
     ver(); const t = setInterval(ver, 5 * 60 * 1000); return () => clearInterval(t);
@@ -161,12 +160,11 @@ function Shell({ sesion, perfil, onLogout }) {
   const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
-    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "operaciones", l: "Operaciones" }, vendedor ? null : { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
+    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "operaciones", l: "Operaciones" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
     { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
-    // Campañas y Marketing no son del vendedor (16/12/2026): los ven el dueño y el empleado de oficina.
-    vendedor ? null : { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
+    // Campañas y Marketing se mudaron al admin (16/12/2026): el CRM quedó para vender.
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
 
@@ -178,13 +176,9 @@ function Shell({ sesion, perfil, onLogout }) {
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "etiquetas") cuerpo = <Etiquetas ctx={ctx} onPendientes={setPorEtiquetar} />;
   else if (nav.p === "operaciones") cuerpo = <Operaciones ctx={ctx} />;
-  else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel ir={ir} />;
   else if (nav.p === "respuestas") cuerpo = <RespuestasPanel token={token} admin={admin} onPendientes={setSinResponder} />;
-  else if (nav.p === "studio") cuerpo = <StudioPanel token={token} />;
-  else if (nav.p === "historias" && admin) cuerpo = <HistoriasPanel token={token} />;
-  else if (nav.p === "blog") cuerpo = <BlogPanel token={token} />;
   else if (nav.p === "conexiones" && admin) cuerpo = <Conexiones />;
   else cuerpo = <Chats ctx={ctx} inicial={nav.id || null} borrador={nav.borrador || ""} />;
 

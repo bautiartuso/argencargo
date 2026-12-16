@@ -124,7 +124,10 @@ export async function POST(req) {
     if (b.accion === "numero") {
       if (!v || !/^\d+$/.test(String(b.phone_number_id || ""))) return Response.json({ error: "Falta el número o el vendedor" }, { status: 400 });
       const r = await sb(`/crm_numbers?phone_number_id=eq.${b.phone_number_id}`, { method: "PATCH", headers: MIN, body: JSON.stringify({ vendedor_id: v.id, updated_at: new Date().toISOString() }) });
-      return r.ok ? Response.json({ ok: true }) : Response.json({ error: "No se pudo guardar" }, { status: 500 });
+      if (!r.ok) return Response.json({ error: "No se pudo guardar" }, { status: 500 });
+      // Los chats que ya habían entrado por ese número sin dueño (y sin cliente) pasan a ser del vendedor.
+      if (!v.duenio) await sb(`/crm_contacts?phone_number_id=eq.${b.phone_number_id}&vendedor_id=is.null&client_id=is.null`, { method: "PATCH", headers: MIN, body: JSON.stringify({ vendedor_id: v.id }) });
+      return Response.json({ ok: true });
     }
 
     if (b.accion === "liquidar") {
