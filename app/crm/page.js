@@ -16,6 +16,7 @@ import { setRolCrm } from "./_compat";
 import Chats from "./_chats";
 import Contactos from "./_contactos";
 import Campanas from "./_campanas";
+import Operaciones from "./_operaciones";
 import Mails from "./_mails";
 import Conexiones from "./_conexiones";
 import { SeguimientoPanel } from "./_seguimiento";
@@ -95,6 +96,7 @@ const ICON = {
   chats: ["M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
   contactos: ["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2", "M9 7a4 4 0 1 0 0 .01", "M22 21v-2a4 4 0 0 0-3-3.87", "M16 3.13a4 4 0 0 1 0 7.75"],
   seguimiento: ["M8 2v4", "M16 2v4", "M3 10h18", "M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", "M9 16l2 2 4-4"],
+  operaciones: ["M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z", "M3.3 7L12 12l8.7-5", "M12 22V12"],
   campanas: ["M3 11l18-5v12L3 14v-3z", "M11.6 16.8a3 3 0 1 1-5.8-1.6"],
   mails: ["M3 6h18v12H3z", "M3 7l9 6 9-6"],
   studio: ["M4 4h16v12H4z", "M8 20h8", "M12 16v4", "M8 8l3 3 2-2 3 3"],
@@ -111,7 +113,7 @@ const ICON = {
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
 const ANCHO_MENU = 172;
-const PAGINAS = ["chats", "contactos", "seguimiento", "campanas", "calculadora", "cotizaciones", "etiquetas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
+const PAGINAS = ["chats", "contactos", "seguimiento", "operaciones", "campanas", "calculadora", "cotizaciones", "etiquetas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
 
 // Pantalla del panel mostrada dentro del CRM: ocupa todo el alto y tiene su propio scroll.
 function Marco({ src, titulo, movil }) {
@@ -159,7 +161,7 @@ function Shell({ sesion, perfil, onLogout }) {
   const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
-    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, vendedor ? null : { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
+    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "operaciones", l: "Operaciones" }, vendedor ? null : { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
     { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
@@ -175,6 +177,7 @@ function Shell({ sesion, perfil, onLogout }) {
   else if (nav.p === "calculadora") cuerpo = <Marco movil={movil} titulo="Calculadora" src={`/admin?embed=calc${nav.cotizar ? `#cotizar=${nav.cotizar}` : ""}`} />;
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "etiquetas") cuerpo = <Etiquetas ctx={ctx} onPendientes={setPorEtiquetar} />;
+  else if (nav.p === "operaciones") cuerpo = <Operaciones ctx={ctx} />;
   else if (nav.p === "campanas") cuerpo = <Campanas ctx={ctx} />;
   else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel ir={ir} />;
