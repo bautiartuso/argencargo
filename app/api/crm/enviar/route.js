@@ -17,8 +17,10 @@ export async function POST(req) {
   const text = String(b.text || "").trim().slice(0, 4000);
   if (!b.contact_id || !text) return Response.json({ error: "Faltan contact_id o text" }, { status: 400 });
 
-  const con = await sb(`/crm_contacts?id=eq.${encodeURIComponent(b.contact_id)}&select=id,phone,last_in_at,stage,stage_manual,phone_number_id`).then((r) => r.json()).then((r) => r?.[0] || null);
+  const con = await sb(`/crm_contacts?id=eq.${encodeURIComponent(b.contact_id)}&select=id,phone,last_in_at,stage,stage_manual,phone_number_id,vendedor_id,clients(vendedor_id)`).then((r) => r.json()).then((r) => r?.[0] || null);
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
+  // Un vendedor escribe solo a sus chats (16/12/2026): los del dueño y los de otro vendedor no son suyos.
+  if (u.esVendedor && (con.clients?.vendedor_id || con.vendedor_id) !== u.id) return Response.json({ error: "Ese chat no es tuyo" }, { status: 403 });
   // Sale por la línea del chat: el número con el que esa persona viene hablando.
   const num = await lineaCrm(con.phone_number_id);
   if (!num) return Response.json({ error: "El número de este chat no está conectado", motivo: "apagado" }, { status: 409 });
@@ -36,7 +38,7 @@ export async function POST(req) {
   const ts = new Date().toISOString();
   const wamid = d?.messages?.[0]?.id || null;
   await Promise.all([
-    sb(`/crm_messages`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ contact_id: con.id, phone: con.phone, wamid, direction: "out", via: "api", type: "text", text, ts, status: "sent", phone_number_id: num.phone_number_id }) }),
+    sb(`/crm_messages`, { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ contact_id: con.id, phone: con.phone, wamid, direction: "out", via: "api", type: "text", text, ts, status: "sent", phone_number_id: num.phone_number_id, sent_by: u.id }) }),
     sb(`/crm_contacts?id=eq.${con.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ last_out_at: ts, last_msg_at: ts, last_preview: text.slice(0, 160), last_direction: "out", unread: 0, seen_at: ts, updated_at: ts, ...(con.stage === "nuevo" && !con.stage_manual ? { stage: "hablando", stage_at: ts } : {}) }) }),
     sb(`/crm_numbers?phone_number_id=eq.${num.phone_number_id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ send_month: mes, send_count: usados + 1, updated_at: ts }) }),
   ]);

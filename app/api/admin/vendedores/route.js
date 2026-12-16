@@ -9,6 +9,10 @@
 //   POST {accion:"liquidar", vendedor, mes}            congela la comisión de un mes terminado
 //   POST {accion:"anular", id}                         deshace una liquidación sin pagar
 //   POST {accion:"pagar", id, medio}                   la marca pagada y carga el gasto
+//   POST {accion:"editar", vendedor, nombre, desde}    nombre y mes desde el que cobra comisión
+//   POST {accion:"nuevo", nombre, email, password, desde}  crea la cuenta de un vendedor
+// El GET trae además la actividad de cada uno en el CRM (30 días), sus operaciones en curso, lo que
+// tiene por cobrar y el último informe de la IA (que se arma en /api/admin/vendedores/informe).
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { leerBase, armarObjetivos, deVendedor } from "../../../../lib/objetivos";
 import { comisionDe } from "../../../../lib/comision";
@@ -59,15 +63,24 @@ export async function GET(req) {
     }
     const armado = armarObjetivos(base);
     const meses = [0, 1, 2, 3, 4, 5].map((i) => mesAnterior(mesHoy, i));
-    const [liqs, nums] = await Promise.all([
+    const [liqs, nums, act, infs, totalCli] = await Promise.all([
       leer(`/vendedor_liquidaciones?select=id,vendedor_id,mes,n_ops,ganancia_usd,gastos_usd,pct,comision_usd,liquidada_at,pagada_at&mes=gte.${meses[meses.length - 1]}`),
       leer("/crm_numbers?select=phone_number_id,display_phone,status,vendedor_id&order=connected_at.asc"),
+      sb("/rpc/vendedores_actividad", { method: "POST", body: JSON.stringify({ p_dias: 30 }) }).then((r) => r.json()).then((r) => (Array.isArray(r) ? r : [])).catch(() => []),
+      leer("/vendedor_informes?select=id,vendedor_id,desde,hasta,n_chats,n_mensajes,informe,created_at&order=created_at.desc&limit=40"),
+      sb("/clients?select=id", { headers: { Prefer: "count=exact", Range: "0-0" } }).then((r) => Number(String(r.headers.get("content-range") || "").split("/")[1]) || 0).catch(() => 0),
     ]);
+    const asignados = Object.keys(base.vendedorDe).length;
+    const enCurso = {}; (base.ops || []).forEach((o) => { if (o.mybox_op_id || o.status === "operacion_cerrada") return; const w = base.vendedorDe[o.client_id]; const de = w && base.vendedores.some((x) => x.id === w) ? w : base.duenio; enCurso[de] = (enCurso[de] || 0) + 1; });
     const nCli = {}; Object.values(base.vendedorDe).forEach((v) => { nCli[v] = (nCli[v] || 0) + 1; });
     const vendedores = base.vendedores.map((v) => ({
       ...v,
       numeros: nums.filter((x) => x.vendedor_id === v.id).map((x) => ({ numero: x.display_phone, estado: x.status })),
-      clientes: v.duenio ? null : nCli[v.id] || 0,
+      clientes: v.duenio ? Math.max(0, totalCli - asignados) + (nCli[v.id] || 0) : nCli[v.id] || 0,
+      actividad: act.find((x) => x.vendedor_id === v.id) || null,
+      opsEnCurso: enCurso[v.id] || 0,
+      porCobrar: r2(deVendedor(armado, v.id).porCobrar.reduce((s, x) => s + Number(x.saldo || 0), 0)),
+      informe: infs.find((x) => x.vendedor_id === v.id) || null,
       meses: meses.map((k) => {
         const m = mesDe(armado, v, k, base.escalones);
         const l = liqs.find((x) => x.vendedor_id === v.id && x.mes === k) || null;
@@ -122,6 +135,34 @@ export async function POST(req) {
       const fila = { vendedor_id: v.id, mes, n_ops: m.nOps, ganancia_usd: m.ganancia, gastos_usd: m.gastos, pct: m.pct, comision_usd: m.comision, detalle: m.ops, liquidada_at: new Date().toISOString(), liquidada_por: u.id };
       const r = await sb("/vendedor_liquidaciones?on_conflict=vendedor_id,mes", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
       return r.ok ? Response.json({ ok: true, comision: m.comision }) : Response.json({ error: "No se pudo liquidar" }, { status: 500 });
+    }
+
+    if (b.accion === "editar") {
+      if (!v) return Response.json({ error: "Falta el vendedor" }, { status: 400 });
+      const nombre = String(b.nombre || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      const desde = /^\d{4}-\d{2}$/.test(String(b.desde || "")) ? `${b.desde}-01` : null;
+      if (!nombre) return Response.json({ error: "Falta el nombre" }, { status: 400 });
+      const r = await sb(`/profiles?id=eq.${v.id}`, { method: "PATCH", headers: MIN, body: JSON.stringify({ nombre, vendedor_desde: desde }) });
+      return r.ok ? Response.json({ ok: true }) : Response.json({ error: "No se pudo guardar" }, { status: 500 });
+    }
+
+    if (b.accion === "nuevo") {
+      const nombre = String(b.nombre || "").replace(/\s+/g, " ").trim().slice(0, 60);
+      const email = String(b.email || "").trim().toLowerCase(); const password = String(b.password || "");
+      const desde = /^\d{4}-\d{2}$/.test(String(b.desde || "")) ? `${b.desde}-01` : `${hoyAR().slice(0, 7)}-01`;
+      if (!nombre) return Response.json({ error: "Falta el nombre" }, { status: 400 });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return Response.json({ error: "El mail no es válido" }, { status: 400 });
+      if (password.length < 8) return Response.json({ error: "La contraseña tiene que tener al menos 8 caracteres" }, { status: 400 });
+      if ((await leer(`/profiles?select=id&email=eq.${encodeURIComponent(email)}&limit=1`)).length) return Response.json({ error: "Ya hay una cuenta con ese mail" }, { status: 400 });
+      const k = process.env.SUPABASE_SERVICE_ROLE; const H = { apikey: k, Authorization: `Bearer ${k}`, "Content-Type": "application/json" };
+      const alta = await fetch(`${SB_URL}/auth/v1/admin/users`, { method: "POST", headers: H, cache: "no-store", body: JSON.stringify({ email, password, email_confirm: true }) });
+      const d = await alta.json().catch(() => ({}));
+      if (!alta.ok || !d.id) return Response.json({ error: /already|registered|exists/i.test(d.msg || d.message || "") ? "Ya hay una cuenta con ese mail" : "No se pudo crear la cuenta" }, { status: 400 });
+      // El perfil nace como cliente (trigger de alta); acá pasa a ser vendedor.
+      const p = await sb(`/profiles?id=eq.${d.id}`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ role: "empleado", is_vendedor: true, email, nombre, vendedor_desde: desde }) });
+      const filas = await p.json().catch(() => []);
+      if (!p.ok || !Array.isArray(filas) || !filas.length) { await fetch(`${SB_URL}/auth/v1/admin/users/${d.id}`, { method: "DELETE", headers: H }); return Response.json({ error: "No se pudo crear la cuenta" }, { status: 500 }); }
+      return Response.json({ ok: true, id: d.id });
     }
 
     const id = String(b.id || "");
