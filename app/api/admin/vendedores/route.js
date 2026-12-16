@@ -29,11 +29,14 @@ const MEDIOS = ["transferencia", "efectivo"];
 
 // La cuenta de un vendedor en un mes: sus operaciones cerradas y cobradas, la ganancia y la comisión.
 function mesDe(armado, v, k, escalones) {
-  const propio = deVendedor(armado, v.id).meses[k] || { ops: [] };
-  const ops = v.desde && k < v.desde ? [] : [...propio.ops].sort((a, b) => b.ganancia - a.ganancia);
+  const propio = deVendedor(armado, v.id).meses[k] || { ops: [], gastos: 0 };
+  const antes = !!(v.desde && k < v.desde);
+  const ops = antes ? [] : [...propio.ops].sort((a, b) => b.ganancia - a.ganancia);
   const ganancia = r2(ops.reduce((s, x) => s + x.ganancia, 0));
-  const c = comisionDe(ganancia, escalones);
-  return { mes: k, nOps: ops.length, cobrado: r2(ops.reduce((s, x) => s + x.cobrado, 0)), ganancia, pct: c.pct, comision: c.comision, proximo: c.proximo, ops: ops.map((x) => ({ id: x.id, codigo: x.codigo, cliente: x.cliente, fecha: x.fecha, cobrado: x.cobrado, costo: x.costo, ganancia: x.ganancia })) };
+  const gastos = antes ? 0 : r2(propio.gastos);
+  const limpio = r2(ganancia - gastos);
+  const c = comisionDe(limpio, escalones);
+  return { mes: k, nOps: ops.length, cobrado: r2(ops.reduce((s, x) => s + x.cobrado, 0)), ganancia, gastos, limpio, pct: c.pct, comision: c.comision, proximo: c.proximo, ops: ops.map((x) => ({ id: x.id, codigo: x.codigo, cliente: x.cliente, fecha: x.fecha, cobrado: x.cobrado, costo: x.costo, ganancia: x.ganancia })) };
 }
 
 export async function GET(req) {
@@ -57,7 +60,7 @@ export async function GET(req) {
     const armado = armarObjetivos(base);
     const meses = [0, 1, 2, 3, 4, 5].map((i) => mesAnterior(mesHoy, i));
     const [liqs, nums] = await Promise.all([
-      leer(`/vendedor_liquidaciones?select=id,vendedor_id,mes,n_ops,ganancia_usd,pct,comision_usd,liquidada_at,pagada_at&mes=gte.${meses[meses.length - 1]}`),
+      leer(`/vendedor_liquidaciones?select=id,vendedor_id,mes,n_ops,ganancia_usd,gastos_usd,pct,comision_usd,liquidada_at,pagada_at&mes=gte.${meses[meses.length - 1]}`),
       leer("/crm_numbers?select=phone_number_id,display_phone,status,vendedor_id&order=connected_at.asc"),
     ]);
     const nCli = {}; Object.values(base.vendedorDe).forEach((v) => { nCli[v] = (nCli[v] || 0) + 1; });
@@ -69,7 +72,7 @@ export async function GET(req) {
         const m = mesDe(armado, v, k, base.escalones);
         const l = liqs.find((x) => x.vendedor_id === v.id && x.mes === k) || null;
         // Un mes liquidado muestra lo que se liquidó, aunque la cuenta de hoy dé distinto.
-        return { ...m, enCurso: k === mesHoy, terminado: hoy >= ultimoDia(k), liquidacion: l ? { id: l.id, nOps: l.n_ops, ganancia: Number(l.ganancia_usd), pct: Number(l.pct), comision: Number(l.comision_usd), el: l.liquidada_at, pagada: l.pagada_at } : null };
+        return { ...m, enCurso: k === mesHoy, terminado: hoy >= ultimoDia(k), liquidacion: l ? { id: l.id, nOps: l.n_ops, ganancia: Number(l.ganancia_usd), gastos: Number(l.gastos_usd || 0), limpio: r2(Number(l.ganancia_usd) - Number(l.gastos_usd || 0)), pct: Number(l.pct), comision: Number(l.comision_usd), el: l.liquidada_at, pagada: l.pagada_at } : null };
       }),
     }));
     return Response.json({ hoy, mes: mesHoy, escalones: base.escalones, vendedores, sinVendedor: nums.filter((x) => !x.vendedor_id).map((x) => ({ id: x.phone_number_id, numero: x.display_phone, estado: x.status })) });
@@ -116,7 +119,7 @@ export async function POST(req) {
       const ya = (await leer(`/vendedor_liquidaciones?vendedor_id=eq.${v.id}&mes=eq.${mes}&select=id,pagada_at`))[0];
       if (ya?.pagada_at) return Response.json({ error: "Ese mes ya está pagado" }, { status: 400 });
       const m = mesDe(armarObjetivos(base), v, mes, base.escalones);
-      const fila = { vendedor_id: v.id, mes, n_ops: m.nOps, ganancia_usd: m.ganancia, pct: m.pct, comision_usd: m.comision, detalle: m.ops, liquidada_at: new Date().toISOString(), liquidada_por: u.id };
+      const fila = { vendedor_id: v.id, mes, n_ops: m.nOps, ganancia_usd: m.ganancia, gastos_usd: m.gastos, pct: m.pct, comision_usd: m.comision, detalle: m.ops, liquidada_at: new Date().toISOString(), liquidada_por: u.id };
       const r = await sb("/vendedor_liquidaciones?on_conflict=vendedor_id,mes", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
       return r.ok ? Response.json({ ok: true, comision: m.comision }) : Response.json({ error: "No se pudo liquidar" }, { status: 500 });
     }

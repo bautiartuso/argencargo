@@ -148,6 +148,8 @@ function Shell({ sesion, perfil, onLogout }) {
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
   // Operaciones LCL/FCL que esperan sus etiquetas de caja (globo rojo en Etiquetado LCL).
   const [porEtiquetar, setPorEtiquetar] = useState(0);
+  // El vendedor no tiene Campañas ni Marketing: si venía parado ahí, vuelve al Seguimiento.
+  useEffect(() => { if (vendedor && ["campanas", "studio", "historias", "blog"].includes(nav.p)) setNav({ p: "seguimiento" }); }, [vendedor, nav.p]);
   useEffect(() => {
     const ver = () => fetch("/api/crm/etiquetado?cuenta=1", { cache: "no-store" }).then((r) => r.json()).then((r) => { if (typeof r?.pendientes === "number") setPorEtiquetar(r.pendientes); }).catch(() => {});
     ver(); const t = setInterval(ver, 5 * 60 * 1000); return () => clearInterval(t);
@@ -157,11 +159,12 @@ function Shell({ sesion, perfil, onLogout }) {
   const ctx = { token, rol, admin, vendedor, perfil, ir, movil, setSinLeer };
 
   const SECCIONES = [
-    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
+    { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, vendedor ? null : { k: "campanas", l: "Campañas" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
     { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "cotizaciones", l: "Cotizaciones" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
     admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
-    { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
+    // Campañas y Marketing no son del vendedor (16/12/2026): los ven el dueño y el empleado de oficina.
+    vendedor ? null : { s: "Marketing", items: [{ k: "studio", l: "Content Studio" }, admin ? { k: "historias", l: "Hist. de reseña" } : null, { k: "blog", l: "Blog" }].filter(Boolean) },
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
 
@@ -205,7 +208,7 @@ function Shell({ sesion, perfil, onLogout }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
         <div style={{ width: 34, height: 34, flexShrink: 0, borderRadius: "50%", background: "linear-gradient(135deg, rgba(184,149,106,0.22), rgba(184,149,106,0.08))", border: "1px solid rgba(184,149,106,0.25)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, color: C.goldHi }}>{iniciales}</div>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", margin: 0 }}>{admin ? "Admin" : vendedor ? "Vendedor" : "Empleado"}</p>
+          <p style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", margin: 0 }}>{perfil.nombre || (admin ? "Admin" : vendedor ? "Vendedor" : "Empleado")}</p>
           <p style={{ fontSize: 10.5, color: "rgba(255,255,255,0.4)", margin: "1px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{perfil.email}</p>
         </div>
       </div>
