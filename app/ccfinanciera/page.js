@@ -195,7 +195,7 @@ function Dashboard({ token, onLogout, embebido }) {
           <div style={{ display: isMobile ? "grid" : "flex", gridTemplateColumns: "repeat(3,minmax(0,1fr))", gap: 8, flexWrap: "wrap", alignItems: "center", width: isMobile ? "100%" : "auto" }}>
             <button onClick={() => setShowShare(true)} style={btnBar}>🔗 Compartir</button>
             <button onClick={() => setShowDollarize(true)} style={{ ...btnBar, ...btnDolarTone }}><IconoDolarizar size={18} />Dolarizar</button>
-            <button onClick={() => setShowPuente(true)} style={{ ...btnBar, ...btnMyBoxTone }}><LogoMyBox size={18} />{isMobile ? "MyBox" : "Traer de MyBox"}</button>
+            {/* «Traer de MyBox» se sacó el 16/12/2026: la CC de MyBox quedó en $0 y se cerró. */}
             <button onClick={() => setShowCable(true)} style={{ ...btnBar, ...btnCableTone }}>🌏 Cable China</button>
             <button onClick={() => setShowCourier(true)} style={{ ...btnBar, ...btnCourierTone }}>
               <span style={{ display: "inline-flex", gap: 3 }}>{["dhl", "fedex", "ups"].map((k) => <LogoCarrier key={k} k={k} size={isMobile ? 20 : 18} />)}</span>{!isMobile && " Courier"}
