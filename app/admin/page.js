@@ -17410,6 +17410,13 @@ function FinanceDashboard({token}){
   const opPorId={};ops.forEach(o=>{opPorId[o.id]=o;});
   const libroCaja=(filtro,det,detIng)=>{
     let ing=0,cost=0;
+    // Gestión de pagos (16/12/2026, pedido de Bautista): es plata del cliente que pasa hacia su
+    // proveedor, así que no cuenta como entrada ni como salida: infla los dos números. Lo que se
+    // muestra es solo su resultado (cobrado − girado − comisión), el día en que quedan hechas las dos
+    // puntas. Mientras falte una, lo girado sin cobrar está en Pendiente por cobrar y lo cobrado sin
+    // girar en "Giros que falta mandar". pasaIng/pasaCost guardan esa plata que pasa, para que el cash
+    // disponible se siga calculando con lo que entró y salió de verdad (real).
+    let pasaIng=0,pasaCost=0;
     // detIng (14/12/2026): lo que entró por concepto, para compararlo con lo que salió por ese mismo
     // concepto. El cobro de una op se reparte según lo que pesa cada concepto en su presupuesto.
     const entra=(k,v)=>{if(detIng&&v)detIng[k]=(detIng[k]||0)+v;};
@@ -17458,7 +17465,14 @@ function FinanceDashboard({token}){
     cost+=comCobros;sale("comisiones",comCobros);
     // Diferencia de cambio de esos cobros, el día que la CC terminó de dolarizar sus pesos.
     clientPmts.forEach(p=>{const dz=dolarizacionDe(p);if(!dz||!filtro(dz.dolar_date||p.payment_date))return;const d=difCambioCobro(p);if(d>0){ing+=d;entra("diferencia_cambio",d);}else{cost-=d;sale("diferencia_cambio",-d);}});
-    {const v=Object.values(pmtsByOp).flat().filter(p=>p.client_paid&&filtro(p.client_paid_date)).reduce((s,p)=>s+Number(p.client_paid_amount_usd??p.client_amount_usd??0),0);ing+=v;entra("giros",v);}
+    pasaIng+=Object.values(pmtsByOp).flat().filter(p=>p.client_paid&&filtro(p.client_paid_date)).reduce((s,p)=>s+Number(p.client_paid_amount_usd??p.client_amount_usd??0),0);
+    Object.values(pmtsByOp).flat().forEach(p=>{
+      if(!p.client_paid||p.giro_status!=="confirmado")return;
+      const cuando=[p.client_paid_date,p.giro_date].filter(Boolean).map(x=>String(x).slice(0,10)).sort().pop()||null;
+      if(!filtro(cuando))return;
+      const r=Number(p.client_paid_amount_usd??p.client_amount_usd??0)-Number(p.giro_amount_usd||0)-Number(p.cost_comision_giro||0);
+      if(r>=0){ing+=r;entra("giros",r);}else{cost-=r;sale("giros",-r);}
+    });
     {const v=ccMovs.filter(m=>m.type==="payment"&&filtro(m.movement_date||m.created_at?.slice(0,10))).reduce((s,m)=>s+Math.max(0,Number(m.amount_usd||0)),0);ing+=v;entra("cc",v);}
     {const v=supplierPmts.filter(p=>p.is_paid&&p.type==="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);ing+=v;entra("proveedores",v);}
     ing+=finEntries.filter(e=>e.type==="ingreso"&&filtro(e.date)).reduce((s,e)=>{const c=e.currency==="ARS"&&Number(e.exchange_rate||0)>0?Number(e.amount||0)/Number(e.exchange_rate):Number(e.amount||0);entra(e.category==="comisiones_socio"?"comisiones_socio":"otros_ing",c);return s+c;},0);
@@ -17480,15 +17494,23 @@ function FinanceDashboard({token}){
     const pagosProv=supplierPmts.filter(p=>p.is_paid&&p.type!=="refund"&&filtro(p.payment_date)).reduce((s,p)=>s+Number(p.amount_usd||0),0);
     cost+=pagosProv;sale("proveedores",pagosProv);
     Object.values(pmtsByOp).flat().forEach(p=>{
-      if(p.giro_status==="confirmado"&&Number(p.cost_comision_giro||0)>0&&filtro(p.giro_date||p.client_paid_date)){cost+=Number(p.cost_comision_giro);sale("giros",Number(p.cost_comision_giro));}
+      if(p.giro_status==="confirmado"&&Number(p.cost_comision_giro||0)>0&&filtro(p.giro_date||p.client_paid_date))pasaCost+=Number(p.cost_comision_giro);
       const tarjetaPend=p.giro_payment_method==="tarjeta_credito"&&!p.giro_tarjeta_paid;
       const giroDate=p.giro_tarjeta_paid_at?p.giro_tarjeta_paid_at.slice(0,10):p.giro_date;
-      if(p.giro_status==="confirmado"&&!tarjetaPend&&Number(p.giro_amount_usd||0)>0&&filtro(giroDate)){cost+=Number(p.giro_amount_usd);sale("giros",Number(p.giro_amount_usd));}
+      if(p.giro_status==="confirmado"&&!tarjetaPend&&Number(p.giro_amount_usd||0)>0&&filtro(giroDate))pasaCost+=Number(p.giro_amount_usd);
     });
     cost+=finEntries.filter(e=>e.type==="gasto"&&!(e.payment_method==="tarjeta_credito"&&!e.is_paid)&&filtro(e.date)).reduce((s,e)=>{const c=e.currency==="ARS"&&Number(e.exchange_rate||0)>0?Number(e.amount||0)/Number(e.exchange_rate):Number(e.amount||0);sale(conceptoFE(e),c);return s+c;},0);
     const anticipos=agentMvs.filter(m=>m.type==="anticipo"&&filtro(m.date)).reduce((s,m)=>{const recv=m.amount_received_usd!=null?Number(m.amount_received_usd):Number(m.amount_usd||0);return s+recv;},0);
     cost+=anticipos;sale("flete",anticipos);
-    return {ing,cost};
+    // real = la plata que entró y salió de verdad, con las gestiones de pago enteras.
+    const pasaRes=Object.values(pmtsByOp).flat().reduce((s,p)=>{
+      if(!p.client_paid||p.giro_status!=="confirmado")return s;
+      const cuando=[p.client_paid_date,p.giro_date].filter(Boolean).map(x=>String(x).slice(0,10)).sort().pop()||null;
+      if(!filtro(cuando))return s;
+      const r=Number(p.client_paid_amount_usd??p.client_amount_usd??0)-Number(p.giro_amount_usd||0)-Number(p.cost_comision_giro||0);
+      return {i:s.i+(r>=0?r:0),c:s.c+(r<0?-r:0)};
+    },{i:0,c:0});
+    return {ing,cost,real:{ing:ing-pasaRes.i+pasaIng,cost:cost-pasaRes.c+pasaCost}};
   };
   const gastosAC={},ingresosAC={};
   const {ing:totalIng,cost:totalCost}=libroCaja(periodFilter,gastosAC,ingresosAC);
@@ -17526,7 +17548,7 @@ function FinanceDashboard({token}){
   // ── Por mes (26/10/2026): un solo bloque con dos modos. Caja = la plata que entró y salió ese mes
   // (libroCaja). Resultado = lo que dejó cada mes: sus operaciones cerradas, menos lo que costaron y
   // los gastos fijos del mes (reemplaza al "Devengado"). Siempre los últimos 12 meses.
-  const CANAL_LBL={aereo_blanco:"Aéreo Courier Comercial",maritimo_blanco:"Marítimo LCL/FCL",maritimo_negro:"Marítimo Integral AC",aereo_negro:"Aéreo Integral AC",gi:"Gestión Integral",otro:"Otros servicios"};
+  const CANAL_LBL={aereo_blanco:"Aéreo Courier Comercial",maritimo_blanco:"Marítimo LCL/FCL",maritimo_negro:"Marítimo Integral AC",aereo_negro:"Aéreo Integral AC",gi:"Gestión Integral",otro:"Otros servicios",gestion:"Gestión de pagos"};
   const usdFE=(e)=>e.currency==="ARS"&&Number(e.exchange_rate||0)>0?Number(e.amount||0)/Number(e.exchange_rate):Number(e.amount||0);
   const partesOp=(o)=>{
     const g=calcGan(o);const pm=pmtsByOp[o.id]||[];
@@ -17542,11 +17564,22 @@ function FinanceDashboard({token}){
     const ini=`${y}-${String(m+1).padStart(2,"0")}-01`;const nx=new Date(y,m+1,1);const fin=`${nx.getFullYear()}-${String(nx.getMonth()+1).padStart(2,"0")}-01`;
     const en=(ds)=>{if(!ds)return false;const s2=String(ds).slice(0,10);return s2>=ini&&s2<fin;};
     const key=`${y}-${m}`;const label=`${MESES3[m]} ${String(y).slice(2)}`;
-    const {ing:cIng,cost:cCost}=libroCaja(en);
-    mesesCaja.push({key,label,m,actual:i===0,a:cIng,b:cCost,fij:0,neto:cIng-cCost});
+    const {ing:cIng,cost:cCost,real:cReal}=libroCaja(en);
+    mesesCaja.push({key,label,m,actual:i===0,a:cIng,b:cCost,fij:0,neto:cIng-cCost,real:cReal.ing-cReal.cost});
     const opsM=closedOps.filter(o=>en(o.closed_at));
     let ingR=0,cosR=0;const porCanal={};const detOps=[];
-    opsM.forEach(o=>{const x=partesOp(o);ingR+=x.g.ing;cosR+=x.g.cost;porCanal[x.canal]=(porCanal[x.canal]||0)+x.g.gan;detOps.push({o,x});});
+    // Las gestiones de pago de una op no engordan ingresos ni costos: cuenta solo lo que dejaron.
+    opsM.forEach(o=>{const x=partesOp(o);const pasa=Math.min(x.pmtIng,x.pmtCost);ingR+=x.g.ing-pasa;cosR+=x.g.cost-pasa;porCanal[x.canal]=(porCanal[x.canal]||0)+x.g.gan;detOps.push({o,x});});
+    // Las que no cuelgan de ninguna op (las nuevas) antes no figuraban: entran por su resultado, el mes
+    // en que quedan cobradas y giradas.
+    Object.values(pmtsByOp).flat().forEach(p=>{
+      if(p.operation_id||!p.client_paid||p.giro_status!=="confirmado")return;
+      const cuando=[p.client_paid_date,p.giro_date].filter(Boolean).map(x2=>String(x2).slice(0,10)).sort().pop()||null;
+      if(!en(cuando))return;
+      const r=Number(p.client_paid_amount_usd??p.client_amount_usd??0)-Number(p.giro_amount_usd||0)-Number(p.cost_comision_giro||0);
+      if(r>=0)ingR+=r;else cosR-=r;
+      porCanal.gestion=(porCanal.gestion||0)+r;
+    });
     const otrosIngList=finEntries.filter(e=>e.type==="ingreso"&&en(e.date));
     const otrosIng=otrosIngList.reduce((s2,e)=>s2+usdFE(e),0);ingR+=otrosIng;
     const fijosList=fixedCostsManual.filter(e=>en(e.date));
@@ -17558,7 +17591,8 @@ function FinanceDashboard({token}){
   const selRes=mesesRes.find(x=>x.key===devMesSel)||null;
 
   // ── Falta: lo que todavía no es plata (misma cuenta que antes) ──
-  const {ing:cashIngHist,cost:cashCostHist}=libroCaja(()=>true);
+  const {real:cashHist}=libroCaja(()=>true);
+  const cashIngHist=cashHist.ing,cashCostHist=cashHist.cost;
   const cashDisponible=cashIngHist-cashCostHist;
   const girosColgadosDetail=[];
   ops.forEach(o=>{const pmts=pmtsByOp[o.id]||[];const colgados=pmts.filter(p=>p.giro_status==="confirmado"&&!p.client_paid);if(colgados.length===0)return;const debe=colgados.reduce((a,p)=>a+Number(p.client_amount_usd||0),0);const ant=Number(o.total_anticipos||0);const real=Math.max(0,debe-ant);if(real>0)girosColgadosDetail.push({code:o.operation_code,real,client:nomCli(o),fecha:colgados.map(p=>String(p.giro_date||"").slice(0,10)).filter(Boolean).sort()[0]||""});});
@@ -17610,7 +17644,7 @@ function FinanceDashboard({token}){
   // Acá solo se ARMAN los datos para la pantalla (app/admin/components/FinanzasPanel): las cuentas de
   // Argencargo son las de arriba, sin cambios, y las de MyBox vienen de lib/mybox-finanzas.
   if(!verViejo){
-    const CM_U={aereo_blanco:"Aéreo A",maritimo_blanco:"Marítimo A",maritimo_negro:"Marítimo B",aereo_negro:"Aéreo B",gi:"Gestión Integral",otro:"Otros servicios"};
+    const CM_U={aereo_blanco:"Aéreo A",maritimo_blanco:"Marítimo A",maritimo_negro:"Marítimo B",aereo_negro:"Aéreo B",gi:"Gestión Integral",otro:"Otros servicios",gestion:"Gestión de pagos"};
     const ORIGEN_MB={usa:"USA",china:"China",espana:"España"};
     const canalDe=(o)=>o.service_type==="gestion_integral"?"gi":(CM_U[o.channel]?o.channel:"otro");
     const unidadDe=(k)=>k.startsWith("maritimo")?"m3":k==="gi"?"":"kg";
@@ -17656,7 +17690,7 @@ function FinanceDashboard({token}){
 
     // ── Por mes: los dos libros, mes contra mes (los dos arman los mismos 12 meses) ──
     const meses=mesesCaja.map((x,i)=>{const r=mesesRes[i];const mc=mb?mb.caja[i]:null;const mr=mb?mb.res[i]:null;return {key:x.key,label:x.label,actual:x.actual,i,
-      caja:{ac:{a:x.a,b:x.b},mb:mc?{a:mc.a,b:mc.b}:null},
+      caja:{ac:{a:x.a,b:x.b,real:x.real},mb:mc?{a:mc.a,b:mc.b}:null},
       res:{ac:{a:r.a,b:r.b,fij:r.fij},mb:mr?{a:mr.a,b:mr.b,fij:mr.fij}:null}};});
     const detMes=(i)=>{
       const r=mesesRes[i];const mr=mb?mb.res[i]:null;if(!r)return null;
@@ -17677,7 +17711,8 @@ function FinanceDashboard({token}){
 
     // ── Cash disponible: hoy, cuánto se movió este mes y cómo vino los últimos 12 ──
     const cashMb=mb?mb.cash:0;
-    const netoMes=meses.map(m=>(m.caja.ac.a-m.caja.ac.b)+(m.caja.mb?m.caja.mb.a-m.caja.mb.b:0));
+    // Lo que se movió el cash: con la plata real (las gestiones de pago enteras), no con lo que se muestra.
+    const netoMes=meses.map(m=>m.caja.ac.real+(m.caja.mb?m.caja.mb.a-m.caja.mb.b:0));
     const serie=[];{let c=cashDisponible+cashMb;for(let i=11;i>=0;i--){serie[i]=c;c-=netoMes[i];}}
     const cash={total:cashDisponible+cashMb,ac:cashDisponible,mb:mb?cashMb:null,mes:netoMes[11],serie};
 

@@ -741,7 +741,7 @@ export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, peri
   const cero = (o) => ({ ac: marca === "ac" ? o.ac : 0, mb: marca === "mb" ? o.mb : 0 });
   let cashV = cash, cobrarV = cobrar, serviciosV = servicios, conceptosV = conceptos, fijosV = fijos, mesesV = meses, mejoresV = mejores;
   if (marca) {
-    const neto = meses.map((m) => (m.caja[marca] ? m.caja[marca].a - m.caja[marca].b : 0));
+    const neto = meses.map((m) => { const l = m.caja[marca]; return l ? (l.real != null ? l.real : l.a - l.b) : 0; });
     const serie = []; let c = cash[marca] || 0;
     for (let i = neto.length - 1; i >= 0; i--) { serie[i] = c; c -= neto[i]; }
     cashV = { total: cash[marca] || 0, mes: neto[neto.length - 1] || 0, serie, sola: true };
