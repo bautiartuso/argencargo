@@ -249,7 +249,7 @@ export function ObjetivosPanel({ ir }) {
   const pcLista = todasPc ? pc : pc.slice(0, 8);
 
   let falta;
-  if (m.limpio <= 0) falta = <>{m.enCurso ? "El mes todavía no tiene limpio" : "El mes cerró sin limpio"}: los gastos superan la ganancia de las operaciones.</>;
+  if (m.limpio <= 0) falta = <>{m.enCurso ? "El mes todavía no tiene limpio" : "El mes cerró sin limpio"}.</>;
   else if (!c.proximo) falta = <>{m.enCurso ? "Estás" : "Cerró"} en el escalón más alto: <b>{pctTxt(c.pct)}</b> de todo el limpio.</>;
   else if (m.enCurso) falta = <>Te faltan <b>USD {num(c.proximo.falta)}</b> limpios para el <b>{pctTxt(c.proximo.pct)}</b>. Ahí pasás a cobrar <b>USD {num(c.proximo.comision)}</b>.
     {promOp > 0 && <small>Con la ganancia promedio por operación (USD {num(promOp)}), son unas {Math.max(1, Math.ceil(c.proximo.falta / promOp))} operaciones más.</small>}</>;

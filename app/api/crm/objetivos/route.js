@@ -9,7 +9,7 @@
 // cliente para abrirle el chat) y, en cada operación con pérdida, el porqué. POST { id, nota } (solo
 // admin): la nota del dueño sobre esa pérdida. La pérdida cuenta siempre (resta del limpio del mes).
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { leerBase, armarObjetivos, resumenAnio, aniosCon } from "../../../../lib/objetivos";
+import { leerBase, armarObjetivos, deVendedor, resumenAnio, aniosCon } from "../../../../lib/objetivos";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -43,8 +43,11 @@ export async function GET(req) {
     const hoy = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
     const pedido = new URL(req.url).searchParams.get("anio");
     const base = await leerBase();
-    const armado = armarObjetivos(base);
-    const desde = u.esVendedor && /^\d{4}-\d{2}/.test(u.vendedorDesde || "") ? u.vendedorDesde.slice(0, 7) : null;
+    // Cada uno ve lo suyo; el dueño puede pedir la de otro vendedor (?vendedor=).
+    const pedidoV = new URL(req.url).searchParams.get("vendedor");
+    const quien = u.role === "admin" && base.vendedores.some((v) => v.id === pedidoV) ? pedidoV : u.id;
+    const armado = deVendedor(armarObjetivos(base), quien);
+    const desde = base.vendedores.find((v) => v.id === quien)?.desde || null;
     const anios = aniosCon(armado, hoy).filter((a) => !desde || a >= desde.slice(0, 4));
     const anio = /^\d{4}$/.test(pedido || "") && anios.includes(pedido) ? pedido : hoy.slice(0, 4);
     let meses = resumenAnio(armado, anio, hoy, base.escalones);

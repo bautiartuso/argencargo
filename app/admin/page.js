@@ -31,6 +31,7 @@ import { opsLiberadasAduana } from "../../lib/vuelo-etapa";
 import {motivoWaFallo} from "../../lib/wa-error";
 import TicketsPanel from "./components/TicketsPanel";
 import RepartoPanel from "./components/RepartoPanel";
+import VendedoresPanel from "./components/VendedoresPanel";
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
@@ -20721,6 +20722,7 @@ function AdminDashboard({session,onLogout}){
       {key:"finance",label:"Libro diario",p:["M4 19.5A2.5 2.5 0 0 1 6.5 17H20","M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"]},
       {key:"stats",label:"Estadísticas",p:["M3 3v18h18","M7 16l4-5 3 3 5-7"]},
       {key:"fijos",label:"Gastos fijos",p:["M8 2v4","M16 2v4","M3 10h18","M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z","M9 16l2 2 4-4"]},
+      {key:"vendedores",label:"Vendedores",p:["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2","M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z","M19 8v6","M22 11h-6"]},
       {key:"facturas",label:"Facturación",p:["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z","M14 2v6h6","M9 13h6","M9 17h4"]},
       {key:"ccfin",label:"CC Financiera",p:["M3 10h18","M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z","M7 15h2","M11 15h2"]},
     ]},
@@ -20889,6 +20891,7 @@ function AdminDashboard({session,onLogout}){
       {page==="agp"&&<AgpPanel token={token} allClients={allClients}/>}
       {page==="finance"&&<FinancePanel token={token}/>}
       {page==="fijos"&&<GastosFijosPanel token={token}/>}
+      {page==="vendedores"&&<VendedoresPanel token={token}/>}
       {page==="stats"&&<EstadisticasPanel token={token}/>}
       {page==="tariffs"&&<TariffsManager token={token}/>}
       {page==="ccfin"&&<CcFinancieraPanel token={token}/>}
