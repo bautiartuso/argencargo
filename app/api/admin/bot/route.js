@@ -273,6 +273,33 @@ export async function POST(req) {
     return Response.json({ ok: true, human_mode: on });
   }
 
+  // Comprobante que quedó sin acreditar (16/12/2026): el admin confirma que la plata entró y se acredita con
+  // lo que ya leyó el bot (monto, moneda, referencia), en la operación donde quedó guardado el comprobante.
+  if (body.action === "acreditar") {
+    const mr = await sb(`/bot_messages?id=eq.${Number(body.message_id) || 0}&role=eq.user&select=id,content,media_url&limit=1`);
+    const m = Array.isArray(mr.body) ? mr.body[0] : null;
+    if (!m?.media_url) return Response.json({ error: "Ese mensaje no tiene comprobante" }, { status: 400 });
+    const c = String(m.content || "");
+    const mm = c.match(/^(USDT|ARS)\s+([\d.]+(?:,\d+)?)/);
+    const monto = mm ? Number(mm[2].replace(/\./g, "").replace(",", ".")) : 0;
+    if (!(monto > 0)) return Response.json({ error: "No se pudo leer el monto del comprobante: cargá el cobro desde la operación" }, { status: 400 });
+    const archivo = String(m.media_url).split("/").pop();
+    const nr = await sb(`/op_communications?content=ilike.*${encodeURIComponent(archivo)}*&select=operation_id,operations(operation_code)&order=created_at.desc&limit=1`);
+    const op = Array.isArray(nr.body) ? nr.body[0]?.operations?.operation_code : null;
+    if (!op) return Response.json({ error: "Ese comprobante no quedó atado a ninguna operación: cargá el cobro desde la operación" }, { status: 400 });
+    const comunes = { accion: "acreditar", op, referencia: (c.match(/ · ref ([A-Za-z0-9-]+)/) || [])[1] || "", receipt_url: m.media_url, fecha: (c.match(/ · el (\d{2}\/\d{2}\/\d{4})/) || [])[1] || "" };
+    let pedido = { ...comunes, metodo: "cripto", monto_usd: monto };
+    if (mm[1] === "ARS") {
+      const d = await fetchDolar({ signal: AbortSignal.timeout(4000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      if (!(Number(d?.venta) > 0)) return Response.json({ error: "No se pudo traer el dólar del día: probá de nuevo" }, { status: 502 });
+      pedido = { ...comunes, monto_ars: monto, tc: Number(d.venta) };
+    }
+    const r = await fetch(`${BASE_URL}/api/bot/entrega`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.CRON_SECRET}` }, body: JSON.stringify(pedido) }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    if (!r?.ok && !r?.duplicado) return Response.json({ error: r?.error || "No se pudo acreditar" }, { status: 400 });
+    await sb(`/bot_messages?id=eq.${m.id}`, { method: "PATCH", body: JSON.stringify({ content: `${c.replace(/ · ⛔ no acreditado:[\s\S]*$/, "")} · ✅ acreditado a mano` }) });
+    return Response.json({ ...r, ok: true, op });
+  }
+
   if (body.action === "reply") {
     const text = String(body.text || "").trim().slice(0, 4000);
     if (!text) return Response.json({ error: "Texto vacío" }, { status: 400 });

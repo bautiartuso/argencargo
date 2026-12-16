@@ -5333,6 +5333,26 @@ function BotPanel({token}){
     catch(e){toast(e.message,"error");}
     finally{setSending(false);}
   };
+  // Comprobante que Argy no acreditó: se acredita a mano cuando ya se vio entrar la plata, y se le avisa al cliente.
+  const [acreditando,setAcreditando]=useState(null);
+  const pendienteDeAcreditar=m=>m.role==="user"&&!!m.media_url&&/⛔ no acreditado/.test(m.content||"")&&/^(USDT|ARS)\s+[\d.]/.test(m.content||"");
+  const acreditarComp=async(m)=>{
+    const mm=String(m.content||"").match(/^(USDT|ARS)\s+([\d.]+(?:,\d+)?)/);if(!mm||acreditando)return;
+    if(!await confirmDialog(`¿Acreditar ${mm[1]} ${mm[2]}?\n\nSe registra el cobro y se le avisa al cliente por WhatsApp.`))return;
+    setAcreditando(m.id);
+    try{
+      const r=await api("",{method:"POST",body:JSON.stringify({phone:sel,action:"acreditar",message_id:m.id})});
+      const usdT=n=>`USD ${Number(n).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
+      if(r.duplicado)toast("Ese comprobante ya estaba acreditado","success");
+      else{
+        const aviso=r.cierra?`✅ Confirmado: acreditamos tu pago de *${mm[1]} ${mm[2]}* de la operación *${r.op}*. Queda paga, ¡gracias!`:`✅ Acreditamos tu pago de *${mm[1]} ${mm[2]}* de la operación *${r.op}*. Queda un saldo de *${usdT(r.restante)}*.`;
+        let avisado=true;try{await api("",{method:"POST",body:JSON.stringify({phone:sel,action:"reply",text:aviso})});}catch(e){avisado=false;toast("Quedó acreditado, pero no se le pudo avisar: "+e.message,"error");}
+        if(avisado)toast(`Acreditado en ${r.op}${Number(r.excedente)>0.5?` · sobran ${usdT(r.excedente)}`:""}`,"success");
+      }
+      await loadThread(sel);
+    }catch(e){toast(e.message,"error");}
+    finally{setAcreditando(null);}
+  };
   const toggleHuman=async()=>{
     if(!thread)return;
     const on=!thread.human_mode;
@@ -5485,6 +5505,7 @@ function BotPanel({token}){
                 ?<a href={m.media_url} target="_blank" rel="noreferrer"><img src={m.media_url} alt="adjunto" style={{maxWidth:"100%",maxHeight:260,borderRadius:10,display:"block",marginBottom:6}}/></a>
                 :<a href={m.media_url} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:12.5,color:"#fff",marginBottom:6,padding:"7px 10px",borderRadius:9,background:"rgba(0,0,0,0.25)",textDecoration:"none"}}>📄 Abrir documento</a>)}
               {m.content&&<span style={{fontSize:13.5,color:"#fff",whiteSpace:"pre-wrap",wordBreak:"break-word",lineHeight:1.45}}>{m.content}</span>}
+              {pendienteDeAcreditar(m)&&<button type="button" onClick={()=>acreditarComp(m)} disabled={acreditando===m.id} style={{display:"block",marginTop:8,height:34,padding:"0 16px",borderRadius:9,border:"1px solid rgba(232,208,152,0.5)",background:"rgba(184,149,106,0.22)",color:"#E8D098",fontSize:12.5,fontWeight:800,fontFamily:"inherit",cursor:acreditando===m.id?"default":"pointer",opacity:acreditando===m.id?0.6:1}}>{acreditando===m.id?"Acreditando…":"Acreditar"}</button>}
               <span style={{display:"flex",justifyContent:"flex-end",gap:5,fontSize:10,color:"rgba(255,255,255,0.4)",marginTop:3}}>{hora(m.created_at)}{estadoTicks(m)}</span>
             </div></Fragment>;})}
           <div ref={endRef}/>
