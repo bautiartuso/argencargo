@@ -17285,8 +17285,8 @@ function FinanceDashboard({token}){
   // Por mes (26/10/2026): Caja (lo que entró y salió) o Resultado (lo que dejó cada mes); mes abierto en detalle.
   const [mesModo,setMesModo]=useState("caja");const [devMesSel,setDevMesSel]=useState(null);const [conceptoAbierto,setConceptoAbierto]=useState(null);const [verTodoConcepto,setVerTodoConcepto]=useState(false);
   const celu=useEsCelu();
-  // Panel único (14/12/2026): Argencargo + MyBox en una sola pantalla. vistaU = "todo", "ac:<canal>" o
-  // "mb:aereo" / "mb:maritimo". MyBox se LEE por /api/finanzas/mybox (no se migra nada) y se calcula
+  // Panel único (14/12/2026): Argencargo + MyBox en una sola pantalla. vistaU = "todo", "ac" o "mb"
+  // (una marca entera, 16/12/2026), "ac:<canal>" o "mb:aereo" / "mb:maritimo". MyBox se LEE por /api/finanzas/mybox (no se migra nada) y se calcula
   // con su misma cuenta (lib/mybox-finanzas). verViejo deja a mano el panel anterior para comparar.
   const [vistaU,setVistaU]=useState("todo");const [verViejo,setVerViejo]=useState(false);
   const [mbRaw,setMbRaw]=useState(null);const [pkgsOp,setPkgsOp]=useState([]);const [ccUlt,setCcUlt]=useState({});
@@ -17691,18 +17691,18 @@ function FinanceDashboard({token}){
     gestSinCobrar.forEach(x=>sueltos.push({marca:"ac",nombre:nomDeCliente(x.client_id)||x.code,op:1,monto:x.monto,dias:diasDesde(x.fecha),tipo:"gestión de pagos sin cobrar"}));
     deudores.forEach(x=>sueltos.push({marca:"ac",nombre:x.name,op:0,monto:x.debe,dias:diasDesde(ccUlt[x.id]),tipo:"cuenta corriente",mov:true}));
     if(mb)mb.pendOps.forEach(x=>sueltos.push({marca:"mb",nombre:x.nombre,op:1,monto:x.saldo,dias:diasDesde(x.fecha),tipo:x.entregada?"entregada sin cobrar":"sin retirar"}));
-    const tramos={dia:0,q:0,m:0};
-    sueltos.forEach(x=>{if(x.dias!=null&&x.dias>30)tramos.m+=x.monto;else if(x.dias!=null&&x.dias>15)tramos.q+=x.monto;else tramos.dia+=x.monto;});
+    const tramos={dia:0,q:0,m:0};const tramosPor={ac:{dia:0,q:0,m:0},mb:{dia:0,q:0,m:0}};
+    sueltos.forEach(x=>{const k=x.dias!=null&&x.dias>30?"m":x.dias!=null&&x.dias>15?"q":"dia";tramos[k]+=x.monto;tramosPor[x.marca][k]+=x.monto;});
     const porQuien={};
     sueltos.forEach(x=>{const k=`${x.marca}|${x.nombre}`;const g=porQuien[k]||(porQuien[k]={marca:x.marca,nombre:x.nombre,ops:0,monto:0,dias:null,tipos:[]});g.ops+=x.op;g.monto+=x.monto;if(x.dias!=null&&(g.dias==null||x.dias>g.dias)){g.dias=x.dias;g.mov=!!x.mov;}if(!g.tipos.includes(x.tipo))g.tipos.push(x.tipo);});
-    const cobrar={total:porCobrar+gestSinCobrarUsd+(mb?mb.pendiente:0),ac:porCobrar+gestSinCobrarUsd,mb:mb?mb.pendiente:null,nOps:sueltos.reduce((s2,x)=>s2+x.op,0),quienes:Object.values(porQuien).sort((a2,b2)=>b2.monto-a2.monto),tramos,
+    const cobrar={total:porCobrar+gestSinCobrarUsd+(mb?mb.pendiente:0),ac:porCobrar+gestSinCobrarUsd,mb:mb?mb.pendiente:null,nOps:sueltos.reduce((s2,x)=>s2+x.op,0),quienes:Object.values(porQuien).sort((a2,b2)=>b2.monto-a2.monto),tramos,tramosPor,
       porPagar:[girosPendientes>0.005&&{l:"Giros que falta mandar",v:girosPendientes},deudaTCUsd>0.005&&{l:"Tarjeta sin debitar",v:deudaTCUsd,sub:deudaTCArs>0?`más $ ${Math.round(deudaTCArs).toLocaleString("es-AR")} en pesos`:""}].filter(Boolean)};
 
     const hero={ac:{ing:totalIng,cost:totalCost},mb:mb?{ing:mb.ingresos,cost:mb.egresos}:null,nOps:periodOps.length,entregas:mb?mb.entregas:0};
     // Misma cuenta que la tabla de servicios: Argencargo neto de la comisión de la financiera, MyBox por lo vendido.
     const cliAC={};cobradoOps.forEach(o=>{const n=nomCli(o);const c=cliAC[n]||(cliAC[n]={marca:"ac",nombre:n,ops:0,gan:0});c.ops++;c.gan+=rinde(o).gan;});
     const cliMB={};if(mb)mb.bultosPeriodo.forEach(b=>{if(!b.clientId)return;const c=cliMB[b.clientId]||(cliMB[b.clientId]={marca:"mb",nombre:mb.nomCli(b.clientId),ops:0,gan:0,_o:new Set()});c._o.add(b.p.operation_id);c.ops=c._o.size;c.gan+=b.fact-b.costo;});
-    const mejores=[...Object.values(cliAC),...Object.values(cliMB)].filter(c=>c.gan>0.005).sort((a2,b2)=>b2.gan-a2.gan).slice(0,8);
+    const mejores=[...Object.values(cliAC),...Object.values(cliMB)].filter(c=>c.gan>0.005).sort((a2,b2)=>b2.gan-a2.gan);
 
     // ── Detalle de un servicio ──
     const seis=[];for(let i=5;i>=0;i--){const d=new Date(thisYear,thisMonth-i,1);seis.push({ym:`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`,label:MESES3[d.getMonth()],actual:i===0});}

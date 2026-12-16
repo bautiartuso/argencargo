@@ -4,6 +4,9 @@
 // las de siempre para Argencargo y lib/mybox-finanzas para MyBox.
 // Forma: sin título, números grandes sin caja, líneas finas y listas planas; solo tres cajas
 // (Cash disponible, Pendiente por cobrar, En tránsito). Dorado = Argencargo, lima = MyBox.
+// 16/12/2026: los logos de la barra filtran la marca entera (vista "ac" / "mb"): es la misma pantalla
+// general con los números de esa marca sola. Orden: Entró · Salió · Quedó, las tres cajas, Por mes,
+// Qué servicio deja más, Por concepto y Mejores clientes.
 import { useEffect, useRef, useState } from "react";
 
 const ORO = "#E8D098", LIMA = "#C6F24E", VERDE = "#5fd68b", ROJO = "#ff8a80", AMBAR = "#f5c26b";
@@ -37,6 +40,8 @@ const CSS = `
 .fu-tab:hover{color:#fff}
 .fu-tab.on{color:#fff;box-shadow:inset 0 -2px 0 #E8D098}
 .fu-tab.b{padding:6px 0 13px}
+.fu-logo{display:flex;align-items:center;flex-shrink:0;padding:6px 0 14px;opacity:.5;transition:opacity .15s}
+.fu-logo:hover,.fu-logo.suya{opacity:1}
 .fu-fila{transition:background .15s}
 .fu-fila.clic{cursor:pointer}
 .fu-fila.clic:hover{background:rgba(255,255,255,.035)}
@@ -95,16 +100,33 @@ function PorMarca({ ac, mb, mbEstado, signo, corto }) {
   return <div>{fila("ac", ac)}{fila("mb", mb)}</div>;
 }
 
-function Heroe({ label, v, color, ac, mb, mbEstado, pie, celu, grande }) {
-  return (
-    <div style={{ minWidth: 0, display: "flex", justifyContent: celu ? "flex-start" : "center" }}>
-      <div style={{ minWidth: celu ? 0 : 250, flex: celu ? 1 : "0 1 auto", maxWidth: celu && grande ? 280 : "none" }}>
+function Heroe({ label, v, color, ac, mb, mbEstado, pie, celu, grande, sola, borde }) {
+  if (celu) return (
+    <div style={{ minWidth: 0, display: "flex", justifyContent: "flex-start" }}>
+      <div style={{ minWidth: 0, flex: 1, maxWidth: grande ? 280 : "none" }}>
         <p className="fu-lbl">{label}</p>
-        <p className="fu-num" style={{ fontSize: celu ? (grande ? 44 : 26) : 52, color, letterSpacing: "-0.035em" }}><Cuenta v={v} /></p>
-        <Reparto ac={ac} mb={mb} />
-        <PorMarca ac={ac} mb={mb} mbEstado={mbEstado} signo corto={celu && !grande} />
+        <p className="fu-num" style={{ fontSize: grande ? 44 : 26, color, letterSpacing: "-0.035em" }}><Cuenta v={v} /></p>
+        {!sola && <Reparto ac={ac} mb={mb} />}
+        {!sola && <PorMarca ac={ac} mb={mb} mbEstado={mbEstado} signo corto={!grande} />}
         {pie && <p style={{ margin: "8px 0 0", fontSize: 12.5, color: T45 }}>{pie}</p>}
       </div>
+    </div>
+  );
+  // En la compu los tres van alineados con las cajas de abajo y separados por una línea fina: se leen
+  // como una sola cuenta (Entró − Salió = Quedó) y no como tres números sueltos.
+  const corto = (x) => `${x < -0.5 ? "−" : ""}${n0(Math.abs(x))}`;
+  const lado = (m, x) => (
+    <span style={{ whiteSpace: "nowrap", color: T70 }}><Punto m={m} />{MARCA[m].l}<b style={{ marginLeft: 8, fontWeight: 600, color: x == null ? T45 : "#fff" }}>{x == null ? (mbEstado === "cargando" ? "…" : "—") : corto(x)}</b></span>
+  );
+  return (
+    <div style={{ minWidth: 0, padding: "2px 24px", borderLeft: borde ? `1px solid ${LINEA}` : "none" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+        <p className="fu-lbl">{label}</p>
+        {pie && <span style={{ fontSize: 12.5, color: T45, whiteSpace: "nowrap" }}>{pie}</span>}
+      </div>
+      <p className="fu-num" style={{ fontSize: 52, color, letterSpacing: "-0.04em", marginTop: 10 }}><Cuenta v={v} /></p>
+      {!sola && <Reparto ac={ac} mb={mb} />}
+      {!sola && <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "4px 18px", fontSize: 13 }}>{lado("ac", ac)}{lado("mb", mb)}</div>}
     </div>
   );
 }
@@ -161,7 +183,12 @@ function movio(s) {
 
 // ───────────────────────── Barra de arriba: servicio y período ─────────────────────────
 function Barra({ celu, vista, setVista, serviciosAC, periodo }) {
-  const logo = (m) => <span key={`logo-${m}`} style={{ display: "flex", alignItems: "center", paddingBottom: 14, flexShrink: 0 }}><img src={MARCA[m].logo} alt={MARCA[m].l} title={MARCA[m].l} style={{ height: MARCA[m].alto, width: "auto", display: "block" }} /></span>;
+  // El logo es la solapa de la marca entera: todas sus operaciones, de cualquier servicio.
+  const logo = (m) => (
+    <button key={`logo-${m}`} className={`fu-tab fu-logo${vista === m ? " on" : ""}${vista === m || vista.startsWith(`${m}:`) ? " suya" : ""}`} onClick={() => setVista(m)} aria-label={`Todo ${MARCA[m].l}`} aria-pressed={vista === m}>
+      <img src={MARCA[m].logo} alt="" style={{ height: MARCA[m].alto, width: "auto", display: "block" }} />
+    </button>
+  );
   const tab = (k, l, on, clic) => <button key={k} className={`fu-tab b${on ? " on" : ""}`} onClick={clic}>{l}</button>;
   const sep = (k) => <span key={k} style={{ width: 1, height: 16, background: LINEA, flexShrink: 0, marginBottom: 14 }} />;
   const serv = (k, l) => tab(k, l, vista === k, () => setVista(k));
@@ -215,56 +242,68 @@ function CajaCash({ cash, mbEstado }) {
       <p className="fu-num" style={{ color: cash.total >= 0 ? "#fff" : ROJO }}><Cuenta v={cash.total} /></p>
       <p style={{ margin: "6px 0 0", fontSize: 12.5, fontWeight: 600, color: sube ? VERDE : ROJO }}>{sube ? "▲" : "▼"} {usd(Math.abs(cash.mes))} este mes</p>
       <Tendencia serie={cash.serie} />
-      <div style={{ borderTop: `1px solid ${LINEA_S}`, paddingTop: 10 }}>
-        {[["ac", cash.ac], ["mb", cash.mb]].map(([m, v]) => (
-          <div key={m} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13.5, padding: "5px 0" }}>
-            <span style={{ color: T70 }}><Punto m={m} />{MARCA[m].l}</span>
-            <span style={{ fontWeight: 600, color: v == null ? T45 : v < -0.005 ? ROJO : "#fff" }}>{v == null ? (mbEstado === "cargando" ? "…" : "—") : usdS(v)}</span>
-          </div>
-        ))}
-      </div>
+      {!cash.sola && (
+        <div style={{ borderTop: `1px solid ${LINEA_S}`, paddingTop: 10 }}>
+          {[["ac", cash.ac], ["mb", cash.mb]].map(([m, v]) => (
+            <div key={m} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13.5, padding: "5px 0" }}>
+              <span style={{ color: T70 }}><Punto m={m} />{MARCA[m].l}</span>
+              <span style={{ fontWeight: 600, color: v == null ? T45 : v < -0.005 ? ROJO : "#fff" }}>{v == null ? (mbEstado === "cargando" ? "…" : "—") : usdS(v)}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
-function CajaCobrar({ cobrar }) {
-  const [todos, setTodos] = useState(false);
-  const t = cobrar.tramos, suma = t.dia + t.q + t.m || 1;
-  const quienes = todos ? cobrar.quienes : cobrar.quienes.slice(0, 3);
+// La caja queda corta: el total, cuántos deben y hace cuánto. Quién debe se abre aparte, a lo ancho,
+// debajo de las tres cajas (16/12/2026: con la lista adentro las tres quedaban muy altas).
+function CajaCobrar({ cobrar, abierto, setAbierto, style }) {
+  const t = cobrar.tramos, suma = t.dia + t.q + t.m || 1, n = cobrar.quienes.length;
   const tramo = (l, v, c) => v > 0.005 && (
     <span style={{ fontSize: 12, color: T70, whiteSpace: "nowrap" }}><span style={{ display: "inline-block", width: 7, height: 7, borderRadius: 2, background: c, marginRight: 6 }} />{l} <b style={{ color: "#fff", fontWeight: 600 }}>{usd(v)}</b></span>
   );
   return (
-    <section className="fu-caja">
+    <section className="fu-caja" style={{ display: "flex", flexDirection: "column", ...(style || {}) }}>
       <p className="fu-lbl">Pendiente por cobrar</p>
       <p className="fu-num"><Cuenta v={cobrar.total} /></p>
-      <p style={{ margin: "6px 0 0", fontSize: 12.5, color: T45 }}>{cobrar.quienes.length ? pl(cobrar.quienes.length, "cliente", "clientes") : "Nadie te debe nada"}</p>
+      <p style={{ margin: "6px 0 0", fontSize: 12.5, color: T45 }}>{n ? pl(n, "cliente", "clientes") : "Nadie te debe nada"}</p>
       {cobrar.total > 0.005 && <>
         <div style={{ display: "flex", gap: 2, height: 6, margin: "16px 0 9px", borderRadius: 99, overflow: "hidden" }}>
           {t.dia > 0.005 && <div className="fu-barra" style={{ width: `${(t.dia / suma) * 100}%`, background: "rgba(255,255,255,0.55)", borderRadius: 0 }} />}
           {t.q > 0.005 && <div className="fu-barra" style={{ width: `${(t.q / suma) * 100}%`, background: AMBAR, borderRadius: 0 }} />}
           {t.m > 0.005 && <div className="fu-barra" style={{ width: `${(t.m / suma) * 100}%`, background: ROJO, borderRadius: 0 }} />}
         </div>
-        <div style={{ display: "flex", gap: "4px 16px", flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ display: "flex", gap: "4px 16px", flexWrap: "wrap" }}>
           {tramo("Al día", t.dia, "rgba(255,255,255,0.55)")}{tramo("Más de 15 días", t.q, AMBAR)}{tramo("Más de 30 días", t.m, ROJO)}
         </div>
       </>}
-      {quienes.map((q) => (
-        <div key={`${q.marca}|${q.nombre}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "10px 0", borderTop: `1px solid ${LINEA_S}` }}>
-          <span style={{ minWidth: 0 }}>
-            <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, ...corta }}><Punto m={q.marca} />{q.nombre}</span>
-            <span style={{ display: "block", fontSize: 12, color: q.dias != null && q.dias > 30 ? ROJO : q.dias != null && q.dias > 15 ? AMBAR : T45, marginTop: 2, paddingLeft: 15, lineHeight: 1.35 }}>{q.tipos.join(" · ")}{q.dias != null ? ` · ${q.mov ? "último movimiento " : ""}${cuando(q.dias)}` : ""}</span>
-          </span>
-          <span style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap" }}>{usd(q.monto)}</span>
-        </div>
-      ))}
-      {cobrar.quienes.length > 3 && <div style={{ paddingTop: 10, borderTop: `1px solid ${LINEA_S}` }}><button className="fu-link" onClick={() => setTodos((x) => !x)}>{todos ? "Ver menos" : `Ver los ${cobrar.quienes.length}`}</button></div>}
       {cobrar.porPagar.map((p) => (
         <div key={p.l} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "10px 0 0", marginTop: 10, borderTop: `1px solid ${LINEA_S}`, fontSize: 13 }}>
           <span style={{ color: T70 }}>{p.l}{p.sub ? <span style={{ color: T45 }}> · {p.sub}</span> : null}</span>
           <span style={{ fontWeight: 600, color: ROJO, whiteSpace: "nowrap" }}>−{usd(p.v)}</span>
         </div>
       ))}
+      {n > 0 && <div style={{ marginTop: "auto", paddingTop: 14 }}><button className="fu-link" onClick={() => setAbierto(!abierto)} aria-expanded={abierto}>{abierto ? "Ocultar quién debe" : "Ver quién debe"}</button></div>}
+    </section>
+  );
+}
+
+function Deben({ quienes, celu, conMarca }) {
+  return (
+    <section className="fu-in" style={{ marginTop: 22, padding: celu ? 0 : "0 8px" }}>
+      <p className="fu-lbl" style={{ marginBottom: 6 }}>Quién debe · {n0(quienes.length)}</p>
+      <div style={{ columnCount: celu ? 1 : 3, columnGap: 40 }}>
+        {quienes.map((q) => (
+          <div key={`${q.marca}|${q.nombre}`} style={{ breakInside: "avoid", display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, padding: "10px 0", borderBottom: `1px solid ${LINEA_S}` }}>
+            <span style={{ minWidth: 0 }}>
+              <span style={{ display: "block", fontSize: 13.5, fontWeight: 600, ...corta }}>{conMarca && <Punto m={q.marca} />}{q.nombre}</span>
+              <span style={{ display: "block", fontSize: 12, color: q.dias != null && q.dias > 30 ? ROJO : q.dias != null && q.dias > 15 ? AMBAR : T45, marginTop: 2, paddingLeft: conMarca ? 15 : 0, lineHeight: 1.35 }}>{q.tipos.join(" · ")}{q.dias != null ? ` · ${q.mov ? "último movimiento " : ""}${cuando(q.dias)}` : ""}</span>
+            </span>
+            <span style={{ fontSize: 13.5, fontWeight: 700, whiteSpace: "nowrap" }}>{usd(q.monto)}</span>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
@@ -477,13 +516,14 @@ function Columnas({ items, alto = 118, celu }) {
   );
 }
 
-function PorMes({ meses, detMes, celu }) {
+function PorMes({ meses, detMes, celu, style }) {
   const [modo, setModo] = useState("caja");
   const [abierto, setAbierto] = useState(null);
   const [verOps, setVerOps] = useState(false);
   const filas = meses.map((m) => {
     const x = m[modo === "caja" ? "caja" : "res"];
-    const a = x.ac.a + (x.mb ? x.mb.a : 0), b = x.ac.b + (x.mb ? x.mb.b : 0), fij = modo === "caja" ? 0 : x.ac.fij + (x.mb ? x.mb.fij : 0);
+    const lados = [x.ac, x.mb].filter(Boolean);
+    const a = lados.reduce((t, l) => t + l.a, 0), b = lados.reduce((t, l) => t + l.b, 0), fij = modo === "caja" ? 0 : lados.reduce((t, l) => t + (l.fij || 0), 0);
     return { ...m, a, b, fij, neto: a - b - fij, x };
   });
   const abrir = (k) => { setAbierto((p) => (p === k ? null : k)); setVerOps(false); };
@@ -497,7 +537,7 @@ function PorMes({ meses, detMes, celu }) {
     </div>
   );
   return (
-    <Seccion label="Por mes" derecha={<Tabs op={[["caja", "Caja"], ["resultado", "Resultado"]]} v={modo} set={(k) => { setModo(k); setAbierto(null); }} />}>
+    <Seccion label="Por mes" style={style} derecha={<Tabs op={[["caja", "Caja"], ["resultado", "Resultado"]]} v={modo} set={(k) => { setModo(k); setAbierto(null); }} />}>
       <Columnas key={modo} celu={celu} items={filas.map((f) => ({ key: f.key, label: f.label, corto: f.label.slice(0, 3), v: f.neto, fuerte: f.actual || f.key === abierto, onClick: () => abrir(f.key) }))} />
       <div style={{ display: "grid", gridTemplateColumns: COLS, gap: 12, padding: "10px 0 8px" }}>
         <span style={cab}>Mes</span>
@@ -687,40 +727,66 @@ function Detalle({ d, celu }) {
 
 // ───────────────────────── Pantalla ─────────────────────────
 export default function FinanzasPanel({ celu, vista, setVista, serviciosAC, periodo, mbEstado, hero, cash, cobrar, servicios, conceptos, fijos, meses, detMes, mejores, detalle, transito, onViejo }) {
-  const ing = hero.ac.ing + (hero.mb ? hero.mb.ing : 0), cost = hero.ac.cost + (hero.mb ? hero.mb.cost : 0), quedo = ing - cost;
+  const [verDeben, setVerDeben] = useState(false);
+  // marca = el logo tocado: la pantalla general con los números de esa marca sola.
+  const marca = vista === "ac" || vista === "mb" ? vista : null;
+  const general = vista === "todo" || !!marca;
+  const esMb = vista === "mb" || vista.startsWith("mb:");
+  const H = marca ? hero[marca] : null;
+  const ing = marca ? (H ? H.ing : 0) : hero.ac.ing + (hero.mb ? hero.mb.ing : 0);
+  const cost = marca ? (H ? H.cost : 0) : hero.ac.cost + (hero.mb ? hero.mb.cost : 0);
+  const quedo = ing - cost;
   const margen = ing > 0.005 ? (quedo / ing) * 100 : null;
-  const esMb = vista.startsWith("mb:");
+  const sola = (o) => ({ ac: marca === "ac" ? o.ac : null, mb: marca === "mb" ? o.mb : null });
+  const cero = (o) => ({ ac: marca === "ac" ? o.ac : 0, mb: marca === "mb" ? o.mb : 0 });
+  let cashV = cash, cobrarV = cobrar, serviciosV = servicios, conceptosV = conceptos, fijosV = fijos, mesesV = meses, mejoresV = mejores;
+  if (marca) {
+    const neto = meses.map((m) => (m.caja[marca] ? m.caja[marca].a - m.caja[marca].b : 0));
+    const serie = []; let c = cash[marca] || 0;
+    for (let i = neto.length - 1; i >= 0; i--) { serie[i] = c; c -= neto[i]; }
+    cashV = { total: cash[marca] || 0, mes: neto[neto.length - 1] || 0, serie, sola: true };
+    cobrarV = { total: cobrar[marca] || 0, quienes: cobrar.quienes.filter((q) => q.marca === marca), tramos: cobrar.tramosPor[marca], porPagar: marca === "ac" ? cobrar.porPagar : [] };
+    serviciosV = servicios.filter((s) => s.marca === marca);
+    conceptosV = conceptos.map((x) => ({ ...x, ent: cero(x.ent), sal: cero(x.sal) })).filter((x) => Math.abs(x.ent[marca]) + Math.abs(x.sal[marca]) > 0.005);
+    fijosV = fijos.map((g) => ({ ...g, ...cero(g) })).filter((g) => Math.abs(g[marca]) > 0.005);
+    mesesV = meses.map((m) => ({ ...m, caja: sola(m.caja), res: sola(m.res) }));
+    mejoresV = mejores.filter((x) => x.marca === marca);
+  }
+  const hayMb = !marca && !!hero.mb;
+  const COLS3 = "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)";
+  const pieQuedo = margen == null ? null : `${n1(margen)}% de margen`;
   return (
     <div className="fu">
       <style>{CSS}</style>
       <Barra celu={celu} vista={vista} setVista={setVista} serviciosAC={serviciosAC} periodo={periodo} />
       {mbEstado === "error" && <p style={{ margin: "-14px 0 24px", fontSize: 13, color: AMBAR }}>No se pudo leer MyBox: {vista === "todo" ? "estos números son solo de Argencargo." : "probá recargar la página."}</p>}
 
-      {vista === "todo" ? (
+      {general && (!marca || H) ? (
         <>
-          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr) minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)", gap: celu ? "26px 16px" : 16, alignItems: "start" }}>
-            {celu && <div style={{ gridColumn: "1 / -1" }}><Heroe celu grande label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={margen == null ? null : `${n1(margen)}% de margen`} /></div>}
-            <Heroe celu={celu} label="Entró" v={ing} color="#fff" ac={hero.ac.ing} mb={hero.mb ? hero.mb.ing : null} mbEstado={mbEstado} />
-            <Heroe celu={celu} label="Salió" v={cost} color={ROJO} ac={hero.ac.cost} mb={hero.mb ? hero.mb.cost : null} mbEstado={mbEstado} />
-            {!celu && <Heroe label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={margen == null ? null : `${n1(margen)}% de margen`} />}
+          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr) minmax(0,1fr)" : COLS3, gap: celu ? "26px 16px" : 16, alignItems: "stretch" }}>
+            {celu && <div style={{ gridColumn: "1 / -1" }}><Heroe celu grande sola={!!marca} label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={pieQuedo} /></div>}
+            <Heroe celu={celu} sola={!!marca} label="Entró" v={ing} color="#fff" ac={hero.ac.ing} mb={hero.mb ? hero.mb.ing : null} mbEstado={mbEstado} />
+            <Heroe celu={celu} sola={!!marca} borde label="Salió" v={cost} color={ROJO} ac={hero.ac.cost} mb={hero.mb ? hero.mb.cost : null} mbEstado={mbEstado} />
+            {!celu && <Heroe sola={!!marca} borde label="Quedó" v={quedo} color={colorNeto(quedo)} ac={hero.ac.ing - hero.ac.cost} mb={hero.mb ? hero.mb.ing - hero.mb.cost : null} mbEstado={mbEstado} pie={pieQuedo} />}
           </div>
 
-          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr)", gap: 16, alignItems: "stretch", marginTop: celu ? 30 : 44, animationDelay: "80ms" }}>
-            <CajaCash cash={cash} mbEstado={mbEstado} />
-            <CajaCobrar cobrar={cobrar} />
-            {transito}
+          <div className="fu-in" style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : COLS3, gap: 16, alignItems: "stretch", marginTop: celu ? 30 : 30, animationDelay: "80ms" }}>
+            <CajaCash cash={cashV} mbEstado={mbEstado} />
+            <CajaCobrar cobrar={cobrarV} abierto={verDeben} setAbierto={setVerDeben} style={marca === "mb" && !celu ? { gridColumn: "2 / -1" } : null} />
+            {marca !== "mb" && transito}
           </div>
+          {verDeben && cobrarV.quienes.length > 0 && <Deben quienes={cobrarV.quienes} celu={celu} conMarca={!marca} />}
 
-          <Seccion label="Qué servicio deja más" style={{ animationDelay: "140ms" }}><Servicios servicios={servicios} celu={celu} setVista={setVista} /></Seccion>
+          <PorMes key={marca || "todo"} meses={mesesV} detMes={detMes} celu={celu} style={{ animationDelay: "140ms" }} />
+
+          <Seccion label="Qué servicio deja más" style={{ animationDelay: "200ms" }}><Servicios servicios={serviciosV} celu={celu} setVista={setVista} /></Seccion>
 
           <div style={{ display: "grid", gridTemplateColumns: celu ? "minmax(0,1fr)" : "minmax(0,1.45fr) minmax(0,1fr)", gap: celu ? 0 : 56, alignItems: "start" }}>
-            <Seccion label="Por concepto" style={{ animationDelay: "200ms" }}><Conceptos conceptos={conceptos} celu={celu} hayMb={!!hero.mb} /></Seccion>
-            <Seccion label="Gastos del negocio" style={{ animationDelay: "240ms" }}><Gastos gastos={fijos} celu={celu} hayMb={!!hero.mb} /></Seccion>
+            <Seccion label="Por concepto" style={{ animationDelay: "240ms" }}><Conceptos conceptos={conceptosV} celu={celu} hayMb={hayMb} /></Seccion>
+            <Seccion label="Gastos del negocio" style={{ animationDelay: "280ms" }}><Gastos gastos={fijosV} celu={celu} hayMb={hayMb} /></Seccion>
           </div>
 
-          <PorMes meses={meses} detMes={detMes} celu={celu} />
-
-          <Seccion label="Mejores clientes"><Clientes lista={mejores} celu={celu} conMarca /></Seccion>
+          <Seccion label="Mejores clientes"><Clientes lista={mejoresV.slice(0, 8)} celu={celu} conMarca={!marca} /></Seccion>
         </>
       ) : detalle ? (
         <Detalle key={vista} d={detalle} celu={celu} />
