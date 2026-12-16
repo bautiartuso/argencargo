@@ -84,7 +84,7 @@ function Comisiones({ api }) {
                     <button disabled={ocupado} onClick={() => hacer({ accion: "pagar", id: l.id, medio: "efectivo" }, "Pago registrado")} style={btn()}>Pagué en efectivo</button>
                     <button disabled={ocupado} onClick={() => hacer({ accion: "anular", id: l.id }, "Liquidación anulada")} style={link(ROJO)}>Anular</button>
                   </>
-                  : m.terminado && !sinArrancar ? <button disabled={ocupado} onClick={async () => { if (await confirmDialog(`Comisión de ${v.nombre} por ${mesLargo(mes)}: USD ${num(m.comision)} (${pct(m.pct)} de USD ${num(m.ganancia)}).`, { title: "¿Liquidar el mes?", confirmText: "Liquidar" })) hacer({ accion: "liquidar", vendedor: v.id, mes }, "Mes liquidado"); }} style={btn("oro")}>Liquidar {mesLargo(mes)}</button>
+                  : m.terminado && !sinArrancar && m.nOps > 0 ? <button disabled={ocupado} onClick={async () => { if (await confirmDialog(`Comisión de ${v.nombre} por ${mesLargo(mes)}: USD ${num(m.comision)} (${pct(m.pct)} de USD ${num(m.ganancia)}).`, { title: "¿Liquidar el mes?", confirmText: "Liquidar" })) hacer({ accion: "liquidar", vendedor: v.id, mes }, "Mes liquidado"); }} style={btn("oro")}>Liquidar {mesLargo(mes)}</button>
                   : m.enCurso ? <span style={{ fontSize: 12.5, color: TENUE }}>Mes en curso</span> : null}
                 {m.ops.length ? <button onClick={() => setAbierto(abierto === v.id ? null : v.id)} style={link()}>{abierto === v.id ? "Ocultar operaciones" : "Ver operaciones"}</button> : null}
               </div>
