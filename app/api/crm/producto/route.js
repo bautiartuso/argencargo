@@ -6,7 +6,7 @@
 // muestra la ficha del chat y él decide qué contestar.
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText, callClaudeVision } from "../../../../lib/anthropic";
-import { GRAPH_CRM, tokenVigente } from "../../../../lib/crm-wa";
+import { GRAPH_CRM, tokenVigente, lineaCrm } from "../../../../lib/crm-wa";
 import { VOZ_BAUTI } from "../../../../lib/crm-mensaje";
 
 export const maxDuration = 120;
@@ -82,12 +82,12 @@ export async function POST(req) {
   if (!u) return Response.json({ error: "No autorizado" }, { status: 401 });
   const b = await req.json().catch(() => ({}));
   if (!/^[0-9a-f-]{36}$/i.test(String(b.contact_id || ""))) return Response.json({ error: "Falta el contacto" }, { status: 400 });
-  const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id`))[0];
+  const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id,phone_number_id`))[0];
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
   const desde = new Date(Date.now() - 10 * 864e5).toISOString();
   const [msgs, numeros] = await Promise.all([
     leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,media_id,ts&order=ts.desc&limit=40`),
-    leer(`/crm_numbers?select=phone_number_id,token&status=eq.conectado&order=connected_at.desc&limit=1`),
+    lineaCrm(con.phone_number_id).then((n) => (n ? [n] : [])),
   ]);
   if (!msgs.length) return Response.json({ error: "No hay mensajes guardados de este chat" }, { status: 404 });
 

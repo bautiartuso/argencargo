@@ -9,7 +9,7 @@
 import * as XLSX from "xlsx";
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText } from "../../../../lib/anthropic";
-import { GRAPH_CRM, tokenVigente } from "../../../../lib/crm-wa";
+import { GRAPH_CRM, tokenVigente, lineaCrm } from "../../../../lib/crm-wa";
 
 export const maxDuration = 120;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
@@ -106,13 +106,13 @@ export async function POST(req) {
   if (!u) return Response.json({ error: "No autorizado" }, { status: 401 });
   const b = await req.json().catch(() => ({}));
   if (!/^[0-9a-f-]{36}$/i.test(String(b.contact_id || ""))) return Response.json({ error: "Falta el contacto" }, { status: 400 });
-  const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id,client_id,name,wa_name`))[0];
+  const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id,client_id,name,wa_name,phone_number_id`))[0];
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
   const desde = new Date(Date.now() - 30 * 864e5).toISOString();
   const [cl, msgs, numeros] = await Promise.all([
     con.client_id ? leer(`/clients?id=eq.${con.client_id}&select=id,client_code,first_name,last_name,tax_condition`) : [],
     leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,media_id,media_mime,media_filename,ts&order=ts.desc&limit=90`),
-    leer(`/crm_numbers?select=phone_number_id,token&status=eq.conectado&order=connected_at.desc&limit=1`),
+    lineaCrm(con.phone_number_id).then((n) => (n ? [n] : [])),
   ]);
   const c = cl[0] || null;
   const cliente = c ? { id: c.id, code: c.client_code || "", nombre: [c.first_name, c.last_name].filter(Boolean).join(" ").trim(), regimen: c.tax_condition === "responsable_inscripto" ? "responsable_inscripto" : "monotributo" } : { id: null, code: "", nombre: con.name || con.wa_name || "", regimen: null };

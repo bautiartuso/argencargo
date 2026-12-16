@@ -3,14 +3,16 @@
 // cuando alguien abre el adjunto y se devuelven en el momento. La URL de Meta vence a los 5 minutos,
 // por eso se resuelve siempre de nuevo.
 import { usuarioConRol } from "../../../../lib/auth-server";
-import { GRAPH_CRM, tokenVigente } from "../../../../lib/crm-wa";
+import { GRAPH_CRM, tokenVigente, lineaCrm } from "../../../../lib/crm-wa";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
-// El token que anda hoy para el número conectado: el permanente del usuario del sistema o el del alta.
-async function tokenCrm() {
+// El token que anda hoy para la línea por la que entró ese adjunto: el permanente del usuario del
+// sistema o el del alta.
+async function tokenCrm(mediaId) {
   const k = process.env.SUPABASE_SERVICE_ROLE;
-  const r = await fetch(`${SB_URL}/rest/v1/crm_numbers?select=phone_number_id,token&status=eq.conectado&order=connected_at.desc&limit=1`, { headers: { apikey: k, Authorization: `Bearer ${k}` }, cache: "no-store" }).then((x) => x.json()).catch(() => []);
-  return Array.isArray(r) && r[0] ? tokenVigente(r[0]) : null;
+  const r = await fetch(`${SB_URL}/rest/v1/crm_messages?media_id=eq.${mediaId}&select=phone_number_id&limit=1`, { headers: { apikey: k, Authorization: `Bearer ${k}` }, cache: "no-store" }).then((x) => x.json()).catch(() => []);
+  const num = await lineaCrm(Array.isArray(r) && r[0] ? r[0].phone_number_id : null);
+  return num ? tokenVigente(num) : null;
 }
 
 export async function GET(req) {
@@ -18,7 +20,7 @@ export async function GET(req) {
   if (!u) return Response.json({ error: "No autorizado" }, { status: 401 });
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!/^\d+$/.test(id)) return Response.json({ error: "id inválido" }, { status: 400 });
-  const token = await tokenCrm();
+  const token = await tokenCrm(id);
   if (!token) return Response.json({ error: "El número no está conectado" }, { status: 409 });
   const meta = await fetch(`${GRAPH_CRM}/${id}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((r) => r.json()).catch(() => null);
   if (!meta?.url) return Response.json({ error: meta?.error?.message || "Meta ya no tiene este archivo" }, { status: 404 });
