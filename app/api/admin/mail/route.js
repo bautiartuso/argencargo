@@ -73,8 +73,15 @@ const AUTO = [
   // un mail trucho "de Facebook" que Gmail frenó no tiene que aparecer en la carpeta de Facebook.
   { nombre: "Facebook", q: "{from:facebook.com from:facebookmail.com from:meta.com from:instagram.com} -subject:whatsapp", soloBandeja: true },
   { nombre: "Google", q: '{from:google.com from:googleworkspace.com} -from:dmarc -subject:"Report domain" -from:calendar-notification@google.com -from:drive-shares-dm-noreply@google.com -from:drive-shares-noreply@google.com', soloBandeja: true },
-  { nombre: "Tracking cargas China", q: "from:xiexieltd.com", soloBandeja: true },
+  // 16/12/2026: los avisos de Xiexie son de MyBox, así que la carpeta ya no se muestra acá (oculta).
+  // El filtro sigue: los mails quedan guardados con su etiqueta y no ensucian la bandeja.
+  { nombre: "Tracking cargas China", q: "from:xiexieltd.com", soloBandeja: true, oculta: true },
+  // 16/12/2026: Personal Flow (línea e internet), Vercel y Supabase, cada uno en su carpeta.
+  { nombre: "Personal Flow", q: "{from:personal.com.ar from:flow.com.ar}", soloBandeja: true },
+  { nombre: "Vercel", q: "from:vercel.com", soloBandeja: true },
+  { nombre: "Supabase", q: "{from:supabase.com from:supabase.io}", soloBandeja: true },
 ];
+const OCULTAS = AUTO.filter((a) => a.oculta).map((a) => a.nombre.toLowerCase());
 // Filtros viejos que se reemplazaron (se borran al ordenar).
 const AVISOS_15_10 = ['subject:"Documentación de soporte para AWB"', 'subject:"Recibo de pago de DHL"', 'subject:"On Demand Delivery"'];
 const FILTROS_VIEJOS = ["from:dhl", `from:dhl ${AVISOS_15_10.map((x) => `-${x}`).join(" ")}`, `from:dhl {${AVISOS_15_10.join(" ")}}`, "from:fedex OR subject:875399955921", "from:ups"];
@@ -139,7 +146,7 @@ export async function GET(req) {
     }
     if (accion === "carpetas") {
       const d = await gm("/labels");
-      const propias = (d.labels || []).filter((l) => l.type === "user");
+      const propias = (d.labels || []).filter((l) => l.type === "user" && !OCULTAS.includes(String(l.name).toLowerCase()));
       const conteos = await Promise.all(propias.map((l) => gm(`/labels/${l.id}`).catch(() => ({}))));
       const cuenta = (q, max = 100) => gm(`/messages?maxResults=${max}&includeSpamTrash=true&q=${encodeURIComponent(q)}`).then((d) => (d.messages || []).length).catch(() => 0);
       const [nl, tot] = await Promise.all([cuenta(`is:unread ${CONSULTA.bandeja}`), cuenta(Q_NO_LEIDOS, 200)]);
