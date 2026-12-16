@@ -43,18 +43,19 @@ const CSS = `
 .vd-big small{font-size:20px;font-weight:700;letter-spacing:0;margin-right:10px;opacity:.8}
 .vd-kpis{display:flex;flex-wrap:wrap;gap:0;margin-top:6px}
 .vd-kpi{padding:2px 26px 4px 0;margin-right:26px;border-right:${LINEA};min-width:104px}.vd-kpi:last-child{border-right:none;margin-right:0}
-.vd-kpi b{display:block;margin-top:8px;font-size:24px;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vd-kpi b{display:block;margin-top:8px;color:#fff;font-size:24px;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
 .vd-kpi b small{font-size:12px;font-weight:600;letter-spacing:0;color:${TENUE};margin-right:5px}
 .vd-kpi em{display:block;margin-top:6px;font-style:normal;font-size:12px;color:${TENUE}}
-.vd-barras{display:flex;align-items:flex-end;gap:10px;height:150px;margin-top:6px}
+.vd-barras{display:flex;align-items:flex-end;gap:18px;height:170px;margin-top:6px;max-width:760px}
 .vd-barra{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch;gap:6px;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;color:#fff;min-width:0}
 .vd-barra span{font-size:11.5px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
-.vd-barra i{display:block;border-radius:4px 4px 0 0;min-height:2px}
+.vd-barra i{display:block;border-radius:4px 4px 0 0;min-height:2px;width:100%;max-width:64px;margin:0 auto}
+.vd-barra u{display:block;text-decoration:none;font-size:11px;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
 .vd-barra em{font-style:normal;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding-top:6px;border-top:${LINEA}}
 .vd-dos{display:flex;gap:44px;flex-wrap:wrap}.vd-dos>div{flex:1 1 300px;min-width:0}
 .vd-pt{display:flex;gap:10px;padding:8px 0;font-size:14px;line-height:1.45;color:rgba(255,255,255,0.88)}.vd-pt::before{content:"";flex:none;width:6px;height:6px;margin-top:8px;border-radius:50%;background:var(--c)}
 .vd-hacer{display:grid;grid-template-columns:130px minmax(0,1fr) minmax(0,1fr);gap:16px;padding:11px 0;border-top:${LINEA};font-size:13.5px;line-height:1.45}
-.vd-hacer b{font-weight:700}.vd-hacer span{color:${TENUE}}
+.vd-hacer b{font-weight:700;color:#fff}.vd-hacer span{color:${TENUE}}.vd-hacer div{color:rgba(255,255,255,0.9)}
 .vd-op{display:flex;gap:12px;padding:8px 0;border-top:${LINEA};font-size:13px;align-items:baseline}
 @media (max-width:860px){
  .vd-cab{display:none}
@@ -175,7 +176,7 @@ function Ficha({ v, d, api, cargar, volver }) {
   const m = v.meses.find((x) => x.mes === mes) || v.meses[0];
   const l = m.liquidacion; const ver = l || m;
   const sinArrancar = v.desde && mes < v.desde;
-  const tope = Math.max(1, ...v.meses.map((x) => (x.liquidacion ? x.liquidacion.comision : x.comision)));
+  const tope = Math.max(1, ...v.meses.map((x) => x.trajo));
   const meta = !l && m.proximo ? m.limpio + m.proximo.falta : null;
   const inf = informe?.informe;
   const libres = d.sinVendedor || [];
@@ -221,13 +222,14 @@ function Ficha({ v, d, api, cargar, volver }) {
         </div>
       </div>
 
-      <div className="vd-sep">Últimos meses</div>
+      <div className="vd-sep">Limpio que trajo · últimos meses</div>
       <div className="vd-barras">
         {[...v.meses].reverse().map((x) => { const c = x.liquidacion ? x.liquidacion.comision : x.comision; const on = x.mes === mes;
           return <button key={x.mes} type="button" className="vd-barra" onClick={() => { setMes(x.mes); setVerOps(false); }}>
-            <span style={{ color: on ? "#fff" : TENUE }}>{c > 0 ? num(c) : "—"}</span>
-            <i style={{ height: `${Math.max(1.5, (c / tope) * 100)}%`, background: on ? GOLD : "rgba(232,208,152,0.28)" }} />
+            <span style={{ color: on ? "#fff" : TENUE }}>{x.trajo > 0 ? num(x.trajo) : "—"}</span>
+            <i style={{ height: `${Math.max(1.5, (Math.max(0, x.trajo) / tope) * 100)}%`, background: on ? GOLD : "rgba(232,208,152,0.28)" }} />
             <em style={{ color: on ? GOLD : TENUE }}>{mesCorto(x.mes)}{x.liquidacion?.pagada ? " ✓" : ""}</em>
+            <u style={{ color: c > 0 ? (on ? GOLD : "rgba(255,255,255,0.7)") : "rgba(255,255,255,0.3)" }}>{c > 0 ? `comisión ${num(c)}` : "sin comisión"}</u>
           </button>; })}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 18 }}>

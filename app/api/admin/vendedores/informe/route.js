@@ -29,7 +29,7 @@ Devolvé un informe honesto, concreto y útil, en español rioplatense, sin rell
 - clientes_dicen: de 3 a 6 cosas que le dicen o le reclaman los clientes (dudas que se repiten, objeciones, quejas, elogios).
 - para_hacer: hasta 6 chats puntuales donde hay plata o un cliente en juego: persona (el nombre como viene), que_paso (una oración) y que_hacer (una oración).
 
-Reglas: basate solo en lo que está en los chats; si algo no se ve, no lo inventes. No copies mensajes enteros. Cada punto, una oración. Los mensajes entre corchetes son archivos sin texto ([audio], [image]…): contalos como tales, no supongas qué decían.`;
+Reglas: basate solo en lo que está en los chats; si algo no se ve, no lo inventes. No copies mensajes enteros. Cada punto, una oración. Nombrá a las personas por su nombre, nunca por el número de chat. Los mensajes entre corchetes son archivos sin texto ([audio], [image]…): contalos como tales, no supongas qué decían.`;
 
 export async function POST(req) {
   const u = await usuarioConRol(req, ["admin"]);

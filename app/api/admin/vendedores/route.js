@@ -40,7 +40,9 @@ function mesDe(armado, v, k, escalones) {
   const gastos = antes ? 0 : r2(propio.gastos);
   const limpio = r2(ganancia - gastos);
   const c = comisionDe(limpio, escalones);
-  return { mes: k, nOps: ops.length, cobrado: r2(ops.reduce((s, x) => s + x.cobrado, 0)), ganancia, gastos, limpio, pct: c.pct, comision: c.comision, proximo: c.proximo, ops: ops.map((x) => ({ id: x.id, codigo: x.codigo, cliente: x.cliente, fecha: x.fecha, cobrado: x.cobrado, costo: x.costo, ganancia: x.ganancia })) };
+  // trajo: el limpio de sus operaciones aunque todavía no cobrara comisión (para ver la historia).
+  const trajo = r2(propio.ops.reduce((s, x) => s + x.ganancia, 0) - propio.gastos);
+  return { mes: k, trajo, nOps: ops.length, cobrado: r2(ops.reduce((s, x) => s + x.cobrado, 0)), ganancia, gastos, limpio, pct: c.pct, comision: c.comision, proximo: c.proximo, ops: ops.map((x) => ({ id: x.id, codigo: x.codigo, cliente: x.cliente, fecha: x.fecha, cobrado: x.cobrado, costo: x.costo, ganancia: x.ganancia })) };
 }
 
 export async function GET(req) {
