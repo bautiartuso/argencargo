@@ -1,11 +1,15 @@
 // GET /api/portal/dsi?op_id=…[&formato=html][&ver=1][&s=firma]
 // Destinación simplificada de Argencargo (27/10/2026) para monotributistas y consumidores finales:
 // formato de la de DHL con los datos reales de la DSI de ARCA y solo la mercadería del cliente.
+// 16/12/2026: a monotributistas y consumidores finales ya no les sale esa destinación sino la
+// "Liquidación de la operación" de Argencargo (lib/dsi-argencargo.js, armarLiquidacionOp): la
+// mercadería y los importes de la operación, con los datos de identificación de la guía. Para un
+// responsable inscripto sigue saliendo el documento con los datos de la DSI.
 // Acceso: el cliente dueño de la op, admin/empleado, o un link firmado (?s=) que genera el equipo
 // con &firmar=1 para poder mandarlo o abrirlo sin sesión.
 import { quienLlama, firmaLink } from "../../../../lib/auth-server";
 import { leerDsiPdf } from "../../../../lib/dsi-server";
-import { armarDsiArgencargo, dsiArgencargoHtml, condicionDgi } from "../../../../lib/dsi-argencargo";
+import { armarDsiArgencargo, dsiArgencargoHtml, condicionDgi, armarLiquidacionOp, liquidacionOpHtml } from "../../../../lib/dsi-argencargo";
 import { nombreArchivo, BASE_URL } from "../../../../lib/legajo-server";
 import { launchBrowser } from "../../../../lib/chromium";
 import { arcaReady, arcaConfig, consultarPadron } from "../../../../lib/arca";
@@ -31,7 +35,7 @@ export async function GET(req) {
   if (!UUID.test(opId)) return json({ error: "op_invalida" }, 400);
   const firmado = q.get("s") && q.get("s") === firmaLink(`dsi:${opId}`);
 
-  const [op] = lista(await svc(`/rest/v1/operations?id=eq.${opId}&select=id,operation_code,channel,origin,created_at,client_id,clients(auth_user_id,tax_condition,min_kg_aereo,first_name,last_name,street,floor_apt,city,province,postal_code)&limit=1`));
+  const [op] = lista(await svc(`/rest/v1/operations?id=eq.${opId}&select=id,operation_code,channel,origin,created_at,client_id,budget_taxes,budget_tax_detail,clients(auth_user_id,tax_condition,min_kg_aereo,first_name,last_name,street,floor_apt,city,province,postal_code)&limit=1`));
   if (!op) return json({ error: "no_encontrada" }, 404);
   let quien = null;
   if (!firmado) {
@@ -45,12 +49,13 @@ export async function GET(req) {
     return json({ url: `${BASE_URL}/api/portal/dsi?op_id=${opId}&s=${firmaLink(`dsi:${opId}`)}&ver=1` });
   }
 
-  const [docs, fos, bultosR, fii, cfgR] = await Promise.all([
+  const [docs, fos, bultosR, fii, cfgR, itemsOpR] = await Promise.all([
     svc(`/rest/v1/legajo_docs?operation_id=eq.${opId}&tipo=eq.dsi&borrado_at=is.null&storage_path=not.is.null&select=id,storage_path,datos,flight_id,uploaded_at&order=uploaded_at.desc`),
     svc(`/rest/v1/flight_operations?operation_id=eq.${opId}&select=flight_id,flights(id,flight_code,international_carrier,international_tracking,dest_name,dest_tax_id,dest_address,received_at)`),
     svc(`/rest/v1/operation_packages?operation_id=eq.${opId}&select=quantity,gross_weight_kg,length_cm,width_cm,height_cm`),
     svc(`/rest/v1/flight_invoice_items?operation_id=eq.${opId}&select=flight_id,description,quantity,unit_price_declared_usd,hs_code,sort_order&order=sort_order.asc`),
     svc(`/rest/v1/calc_config?key=eq.cert_flete_aereo_ficticio&select=value`),
+    svc(`/rest/v1/operation_items?operation_id=eq.${opId}&select=description,quantity,unit_price_usd,ncm_code,import_duty_rate,statistics_rate,iva_rate&order=created_at.asc`),
   ]);
   const doc = lista(docs)[0];
   if (!doc) return json({ error: "sin_dsi", mensaje: "La operación todavía no tiene la DSI cargada en el legajo." }, 404);
@@ -100,7 +105,11 @@ export async function GET(req) {
     ? { nombre: mayus(`${cl.first_name || ""} ${cl.last_name || ""}`), domicilio: [mayus(`${cl.street || ""} ${cl.floor_apt || ""}`), mayus(cl.city), mayus(cl.province)].filter(Boolean).join(" ") }
     : null;
   const d = armarDsiArgencargo({ dsi: datos, flight, op, items, bultos, condicion: condicionDgi(datos.cab?.destinatarioCondIva), unica: opsEnGuia === 1, fleteDeclarado, cliente });
-  const html = dsiArgencargoHtml(d);
+  // Monotributo y consumidor final: la liquidación de la operación (no la destinación).
+  const esLiquidacion = !!cliente && lista(itemsOpR).length > 0;
+  const html = esLiquidacion
+    ? liquidacionOpHtml(armarLiquidacionOp({ cabecera: { guia: d.guia, solicitud: d.solicitud, remitente: d.remitente, contacto: d.contacto, destinatario: d.destinatario, domicilio: d.domicilio, fechaLlegada: d.fechaLlegada, piezas: d.piezas, importador: d.importador, cuit: d.cuit }, items: lista(itemsOpR), td: op.budget_tax_detail, impuestos: op.budget_taxes }))
+    : dsiArgencargoHtml(d);
   if (q.get("formato") === "html") return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
   let browser = null;
@@ -109,7 +118,7 @@ export async function GET(req) {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0", timeout: 30000 });
     const pdf = await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true });
-    const nombre = nombreArchivo(`Destinacion simplificada ${op.operation_code}.pdf`);
+    const nombre = nombreArchivo(`${esLiquidacion ? "Liquidacion" : "Destinacion simplificada"} ${op.operation_code}.pdf`);
     return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${q.get("ver") === "1" ? "inline" : "attachment"}; filename="${nombre}"`, "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[portal/dsi] pdf", e?.message);
