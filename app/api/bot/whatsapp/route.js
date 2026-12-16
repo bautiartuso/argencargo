@@ -182,7 +182,11 @@ function motivoNoAcreditar(l, cuenta, feriados) {
     const w = String(cuenta.payment_crypto_wallet || "").replace(/\s/g, "");
     const d = String(l.destinatario || "").replace(/\s/g, "");
     if (!w) return "no hay billetera cargada en el sistema";
-    const ok = d === w || (d.length >= 12 && (w.startsWith(d.slice(0, 8)) && w.endsWith(d.slice(-8))));
+    // Las billeteras de exchange muestran la dirección cortada ("ABCDEF...UVWXYZ"): vale si el principio y el
+    // final coinciden con la nuestra (16/12/2026: dos comprobantes a nuestra billetera quedaron sin acreditar).
+    const [ini, fin, ...resto] = d.split(/\.{2,}|…+|\*{2,}/).filter(Boolean);
+    const cortada = !!ini && !!fin && !resto.length && ini.length >= 4 && fin.length >= 4 && ini.length + fin.length >= 10 && w.startsWith(ini) && w.endsWith(fin);
+    const ok = d === w || cortada || (d.length >= 12 && (w.startsWith(d.slice(0, 8)) && w.endsWith(d.slice(-8))));
     if (!ok) return "la billetera destino no es la nuestra";
     if (l.red && !/trc|trx|tron/i.test(l.red)) return `red ${l.red} (se cobra por TRC-20)`;
     return motivoFecha(l, feriados);
