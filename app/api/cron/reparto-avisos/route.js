@@ -3,7 +3,7 @@
 // · Después: cada envío a domicilio que se coordina para hoy mismo avisa una sola vez.
 // Lo que ya se avisó queda en reparto_avisos. Los repartidores de prueba no reciben estos avisos.
 import { esCronValido } from "../../../../lib/auth-server";
-import { ac, cargarEnvios } from "../../../../lib/reparto";
+import { ac, cargarEnvios, marcarEnReparto } from "../../../../lib/reparto";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
 import { hoyAR } from "../../../../lib/fecha-ar";
 
@@ -13,6 +13,8 @@ const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 
 export async function GET(req) {
   if (!esCronValido(req)) return Response.json({ error: "No autorizado" }, { status: 401 });
+  // Red de seguridad del «En reparto» de las operaciones, por si algún cambio de viaje no lo dejó al día.
+  await marcarEnReparto().catch((e) => console.error("[reparto] en reparto", e));
   if (!hayPush()) return Response.json({ ok: true, sin_push: true });
   const hoy = hoyAR(), hora = new Date(Date.now() - 3 * 3600e3).getUTCHours();
   if (hora < 9 || hora >= 21) return Response.json({ ok: true, fuera_de_hora: true });

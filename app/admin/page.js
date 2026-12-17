@@ -202,6 +202,11 @@ const rotuloFlete=(base,rate,esAereo)=>Number(rate)>0?`${base} (USD ${String(Num
 // Condición fiscal del cliente, para la columna CF del depósito (16/09/2026).
 const CF_META={responsable_inscripto:{l:"RI",c:"#ef4444",t:"Responsable Inscripto"},monotributista:{l:"MO",c:"#fbbf24",t:"Monotributista"},ninguna:{l:"CF",c:"#94a3b8",t:"Consumidor final"}};
 const SM={pendiente:{l:"PROVEEDOR",c:"#94a3b8"},en_deposito_origen:{l:"WAREHOUSE ARGENCARGO",c:"#fbbf24"},en_preparacion:{l:"DOCUMENTACIÓN",c:"#a78bfa"},en_transito:{l:"EN TRÁNSITO",c:"#60a5fa"},arribo_argentina:{l:"ARRIBO ARGENTINA",c:"#818cf8"},en_aduana:{l:"GESTIÓN ADUANERA",c:"#fb923c"},entregada:{l:"LISTA PARA RETIRAR",c:"#22c55e"},operacion_cerrada:{l:"OPERACIÓN CERRADA",c:"#10b981"},cancelada:{l:"CANCELADA",c:"#f87171"}};
+// En reparto (17/12/2026): la operación está arriba de un flete. Lo deja la app de reparto en
+// operations.en_reparto_at / en_reparto_por al cargarla en un viaje y lo saca al entregarla o bajarla.
+const enReparto=(o)=>!!o?.en_reparto_at&&!o.delivery_completed_at&&!["operacion_cerrada","cancelada"].includes(o.status);
+const C_REPARTO="#38bdf8";
+const stReparto=(o)=>({l:`EN REPARTO${o.en_reparto_por?` · ${String(o.en_reparto_por).toUpperCase()}`:""}`,c:C_REPARTO});
 // calcOpBudget se importa desde lib/calc.js (extraído para testing)
 const CM={aereo_blanco:"Aéreo A",maritimo_blanco:"Marítimo A",maritimo_negro:"Marítimo B"};
 const STATUSES=Object.keys(SM);
@@ -727,7 +732,7 @@ function OperationsList({token,onSelect,onNew,onOpenEntrega}){
     // En el celu (04/10/2026): tarjetas en vez de tabla. Código, estado y saldo arriba; cliente y
     // descripción abajo. Tocar abre la op.
     const renderCards=(rows,showGanancia)=>rows.length===0?<p style={{textAlign:"center",color:"rgba(255,255,255,0.45)",padding:"2rem 0"}}>No hay operaciones</p>:<div style={{display:"flex",flexDirection:"column",gap:8}}>
-      {rows.map(op=>{const st=SM[estadoVisto(op)]||{l:op.status,c:"#999"};const cn=op.clients?`${op.clients.first_name} ${op.clients.last_name}`:"—";const saldo=showGanancia?null:calcSaldo(op);const gan=showGanancia?calcGan(op):0;
+      {rows.map(op=>{const st=enReparto(op)?stReparto(op):SM[estadoVisto(op)]||{l:op.status,c:"#999"};const cn=op.clients?`${op.clients.first_name} ${op.clients.last_name}`:"—";const saldo=showGanancia?null:calcSaldo(op);const gan=showGanancia?calcGan(op):0;
         return <div key={op.id} role="button" tabIndex={0} onClick={()=>onSelect(op)} style={{padding:"13px 14px",borderRadius:14,background:"rgba(255,255,255,0.035)",border:"1px solid rgba(255,255,255,0.07)",borderLeft:`3px solid ${st.c}`,cursor:"pointer"}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>
             <span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontWeight:700,color:"#fff",fontSize:13.5,letterSpacing:"0.03em"}}>{op.operation_code}{op.service_type==="gestion_integral"&&<span style={{marginLeft:6,fontSize:9,fontWeight:800,padding:"2px 6px",borderRadius:5,background:GOLD_GRADIENT,color:"#0A1628",fontFamily:"inherit"}}>GI</span>}</span>
@@ -749,7 +754,7 @@ function OperationsList({token,onSelect,onNew,onOpenEntrega}){
           <th style={{padding:"14px 12px",width:36}}><input type="checkbox" checked={rows.length>0&&rows.every(o=>selectedIds.has(o.id))} onChange={()=>{if(rows.every(o=>selectedIds.has(o.id))){setSelectedIds(p=>{const n=new Set(p);rows.forEach(o=>n.delete(o.id));return n;});}else{setSelectedIds(p=>{const n=new Set(p);rows.forEach(o=>n.add(o.id));return n;});}}} title="Seleccionar todas las visibles" style={{cursor:"pointer",accentColor:GOLD}}/></th>
           <SH label="Código" col="operation_code" narrow/><SH label="Cliente" col="client"/><SH label="Descripción" col="description"/><SH label="Canal" col="channel"/><SH label="Estado" col="status"/>{showGanancia?<SH label="Cobrada" col="collection_date"/>:<><SH label="ETA" col="eta"/><SH label="Saldo" col="saldo" alignRight/></>}{showGanancia&&<SH label="Ganancia" col="ganancia" alignRight/>}
         </tr></thead>
-        <tbody>{rows.map(op=>{const st=SM[estadoVisto(op)]||{l:op.status,c:"#999"};const cn=op.clients?`${op.clients.first_name} ${op.clients.last_name}`:"—";const gan=calcGan(op);const saldo=showGanancia?null:calcSaldo(op);const isSel=selectedIds.has(op.id);
+        <tbody>{rows.map(op=>{const st=enReparto(op)?stReparto(op):SM[estadoVisto(op)]||{l:op.status,c:"#999"};const cn=op.clients?`${op.clients.first_name} ${op.clients.last_name}`:"—";const gan=calcGan(op);const saldo=showGanancia?null:calcSaldo(op);const isSel=selectedIds.has(op.id);
         return <tr key={op.id} style={{borderBottom:"1px solid rgba(255,255,255,0.04)",cursor:"pointer",transition:"background 120ms",background:isSel?"rgba(184,149,106,0.08)":"transparent"}} onClick={()=>onSelect(op)} onMouseEnter={e=>{if(!isSel)e.currentTarget.style.background="rgba(184,149,106,0.05)";}} onMouseLeave={e=>{e.currentTarget.style.background=isSel?"rgba(184,149,106,0.08)":"transparent";}}>
           <td style={{padding:"14px 12px",width:36}} onClick={e=>{e.stopPropagation();toggleSelected(op.id);}}><input type="checkbox" checked={isSel} onChange={()=>{}} style={{cursor:"pointer",accentColor:GOLD}}/></td>
           <td style={{padding:"14px 8px 14px 16px",fontFamily:"'JetBrains Mono','SF Mono',monospace",fontWeight:600,color:"#fff",whiteSpace:"nowrap",fontSize:12.5,letterSpacing:"0.04em"}}>{op.operation_code}{op.service_type==="gestion_integral"&&<span title="Gestión Integral" style={{marginLeft:8,fontSize:9.5,fontWeight:800,padding:"3px 9px",borderRadius:6,background:GOLD_GRADIENT,color:"#0A1628",letterSpacing:"0.12em",textTransform:"uppercase",border:`1.5px solid ${GOLD_DEEP}`,boxShadow:`${GOLD_GLOW}, inset 0 1px 0 rgba(255,255,255,0.4)`,animation:"acGiPulse 2.4s ease-in-out infinite",fontFamily:"'Inter','Segoe UI',sans-serif",verticalAlign:"middle"}}>GI</span>}</td>
@@ -5841,7 +5846,7 @@ function EntregasPanel({token,onOpenOp,vista}){
   //      pierden de vista al marcarlas entregadas, como pasaba antes.
   const load=async()=>{
     setLo(true);
-    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,service_type,retenida_at,liberada_rg_at,sin_legajo_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
+    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,en_reparto_at,en_reparto_por,service_type,retenida_at,liberada_rg_at,sin_legajo_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
     const [pend,entr,done]=await Promise.all([
       dq("operations",{token,filters:`?delivery_completed_at=is.null&or=(status.eq.entregada,delivery_ready_at.not.is.null)&status=not.in.(${PRE_ARRIBO.join(",")})&select=${sel}&order=eta.desc`}),
       dq("operations",{token,filters:`?delivery_completed_at=not.is.null&is_collected=eq.false&select=${sel}&order=delivery_completed_at.desc&limit=200`}).catch(()=>[]),
@@ -6327,7 +6332,10 @@ function EntregasPanel({token,onOpenOp,vista}){
       :metodo==="transferencia"?{l:"🏦 Transferencia",c:"#60a5fa"}
       :metodo==="crypto"||metodo==="cripto"?{l:"🪙 Cripto",c:"#c084fc"}:{l:metodo,c:"rgba(255,255,255,0.6)"};
   };
-  const diaBadge=(o)=>{
+  // Arriba de un flete: se ve al lado del día en todas las filas de la agenda.
+  const repartoBadge=(o)=>enReparto(o)?<span key="rp" title={`La cargó a las ${new Date(o.en_reparto_at).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"})}`} style={{fontSize:9.5,fontWeight:800,padding:"2px 8px",borderRadius:999,background:C_REPARTO,color:"#0A1628",letterSpacing:"0.05em",whiteSpace:"nowrap"}}>{stReparto(o).l}</span>:null;
+  const diaBadge=(o)=>{const dia=diaSolo(o),rp=repartoBadge(o);return dia&&rp?<>{dia}{rp}</>:dia||rp;};
+  const diaSolo=(o)=>{
     if(!o.delivery_day)return null;
     const hoyIso=hoyAR();
     const d=new Date(o.delivery_day+"T12:00:00");
@@ -6983,11 +6991,12 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
   const dc=op.delivery_contact||{};
 
   // ── Estado
-  const estado=op.delivery_completed_at?"entregada":op.delivery_confirmed_at?"coordinada":avisadaAt?"esperando":"sinaviso";
+  const estado=op.delivery_completed_at?"entregada":enReparto(op)?"reparto":op.delivery_confirmed_at?"coordinada":avisadaAt?"esperando":"sinaviso";
   const EST={
     sinaviso:{c:"#fbbf24",t:"Falta avisarle al cliente que la carga está lista"},
     esperando:{c:"#60a5fa",t:`Avisado el ${formatDate(avisadaAt)} · esperando que coordine`},
     coordinada:{c:"#22c55e",t:`Coordinada el ${formatDate(op.delivery_confirmed_at)}`},
+    reparto:{c:C_REPARTO,t:`En reparto${op.en_reparto_por?` · la lleva ${op.en_reparto_por}`:""}${op.en_reparto_at?` desde las ${new Date(op.en_reparto_at).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"})}`:""}`},
     entregada:{c:"#22c55e",t:`Entregada el ${formatDate(op.delivery_completed_at)}`},
   }[estado];
   const pagada=total<=0.005;

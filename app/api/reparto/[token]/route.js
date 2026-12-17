@@ -9,7 +9,7 @@
 // plata). Al confirmarlo se guarda cuántas cajas trajo y si dejó la plata; no se toca ninguna operación.
 // Desde el 15/12/2026 la oficina también puede armarle el viaje a un repartidor (Admin → Reparto): le
 // aparece directo en la ruta, igual que si lo hubiera cargado él.
-import { ac, hayMyBox, cargarEnvios, ubicar, origenOficina, pagoViaje, claveEnvio, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
+import { ac, hayMyBox, cargarEnvios, ubicar, origenOficina, pagoViaje, claveEnvio, viajeAbierto, replanificar, subirAlViaje, marcarEnReparto } from "../../../../lib/reparto";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
 import { MOTIVOS, alDia, resolverParada, terminarViaje } from "../../../../lib/reparto-entrega";
@@ -119,6 +119,7 @@ export async function POST(req, { params }) {
     viaje.paradas = viaje.paradas.filter((x) => x.id !== p.id);
     if (!viaje.paradas.length) await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" });
     else await replanificar(viaje, { reordenar: true });
+    if (!rep.prueba) await marcarEnReparto();
     return json(await estado(rep));
   }
 

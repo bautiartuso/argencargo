@@ -11,7 +11,7 @@
 //        una parada en la ruta) · pasar (darle la parada a otro repartidor) · terminar (cerrar el viaje).
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { esPaseMyBox, usuarioMyBox } from "../../../../lib/auth-mybox";
-import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje, claveEnvio, ubicar, origenOficina, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
+import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje, claveEnvio, ubicar, origenOficina, viajeAbierto, replanificar, subirAlViaje, marcarEnReparto } from "../../../../lib/reparto";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
@@ -335,5 +335,7 @@ export async function POST(req) {
     await ac(`/reparto_retiros?id=eq.${b.id}&estado=eq.pendiente`, usado ? { method: "PATCH", body: JSON.stringify({ estado: "cancelado" }) } : { method: "DELETE" });
   } else return error("Acción desconocida");
 
+  // Lo que bajó de un flete o cambió de manos: se actualiza el «En reparto» de la operación.
+  if (["sacar", "pasar", "borrar_viaje", "borrar_repartidor"].includes(b.accion)) await marcarEnReparto();
   return json(await panel());
 }
