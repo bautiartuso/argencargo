@@ -66,7 +66,7 @@ export default function Direcciones({ token }) {
 
   return <div style={{ color: C.txt }}>
     <style>{CSS}</style>
-    {(conMarca || editable) && <div className="dr-top">
+    {(conMarca || (editable && !edit)) && <div className="dr-top">
       {conMarca && <label style={{ flex: "0 1 380px", minWidth: 240 }}><span className="dr-lb" style={{ marginBottom: 7 }}>Para qué cliente</span><ElegirCliente valor={cliente} onChange={setCliente} /></label>}
       <span style={{ flex: 1 }} />
       {editable && !edit && <Btn v="gold" onClick={() => setEdit({ titulo: "", texto: "" })}>Nueva dirección</Btn>}
@@ -74,7 +74,7 @@ export default function Direcciones({ token }) {
     {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
     {edit && !edit.id && form}
     {!data.error && lista.length === 0 && !edit && <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>Todavía no hay direcciones cargadas.</p>}
-    <div className="dr-g" style={{ marginTop: conMarca || editable ? 14 : 0 }}>
+    <div className="dr-g" style={{ marginTop: conMarca || (editable && !edit) ? 14 : 0 }}>
       {lista.map((d) => (edit?.id === d.id ? <div key={d.id}>{form}</div> : <div key={d.id} className="dr-i">
         <div className="dr-h"><b>{d.titulo}</b>{editable && <button type="button" onClick={() => setEdit({ id: d.id, titulo: d.titulo, texto: d.texto })}>Editar</button>}<button type="button" className="oro" onClick={() => copiar(d)}>Copiar</button></div>
         <p className="dr-t">{pintado(d.texto)}</p>

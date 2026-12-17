@@ -130,7 +130,7 @@ export default function Operaciones({ ctx, soloVendedor = null, diseno: disenoFi
   if (!data) return <div style={{ padding: 40, color: C.mute, fontSize: 14 }}>Cargando…</div>;
   const buscador = <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por cliente, operación o guía" style={{ ...inp, marginBottom: 14 }} data-enter-libre="1" />;
   const porVend = vendedores.length > 1 ? <Chips value={vend} onChange={setVend} items={[{ k: "todos", l: "De todos" }, ...vendedores.map((v) => ({ k: v.id, l: v.nombre.split(" ")[0], n: ops.filter((o) => o.vendedor === v.id && o.estado !== "operacion_cerrada").length }))]} /> : null;
-  const vacio = <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{ops.length === 0 ? "Todavía no hay operaciones de tus clientes." : "Nada con ese filtro."}</p>;
+  const vacio = <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{deVend.length === 0 ? (soloVendedor ? "Todavía no tiene operaciones de sus clientes." : "Todavía no hay operaciones de tus clientes.") : "Nada con ese filtro."}</p>;
   const t = q.trim().toLowerCase();
   const busca = (o) => !t || `${o.codigo} ${o.cliente} ${o.clienteCodigo} ${o.empresa} ${o.descripcion} ${o.guia}`.toLowerCase().includes(t);
   const sub = (o) => [o.clienteCodigo, vend === "todos" && vendedores.length > 1 ? (nombreV[o.vendedor] || "").split(" ")[0] : "", o.descripcion].filter(Boolean).join(" · ");
