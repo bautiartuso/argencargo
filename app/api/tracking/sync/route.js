@@ -417,7 +417,17 @@ async function runSync(req) {
   let dhlPlan = null;
   if (modo === "rapido" || modo === "medio") { dhlOmitidos = dhlGroups.length; dhlGroups.length = 0; }
   else if (modo === "completo") {
-    const enAr = dhlGroups.filter(g => g.ops.some(o => EN_ARGENTINA.includes(o.status)));
+    // Por llegar (17/12/2026, FL-0256): DHL ya mandó el aviso previo de aduana, que sale cuando la carga
+    // vuela el último tramo. Esas guías se miran con el ritmo de las que están en Argentina, para que
+    // el arribo no tarde hasta 3 horas (o más) en aparecer.
+    let porLlegar = new Set();
+    try {
+      const desde = new Date(Date.now() - 48 * 3600 * 1000).toISOString();
+      const rPl = await fetch(`${SB_URL}/rest/v1/tracking_events?source=eq.dhl&occurred_at=gte.${encodeURIComponent(desde)}&courier_text=ilike.*iniciando%20el%20proceso%20de%20aduana*&select=operation_id&limit=200`, { headers: { apikey: SB_SERVICE, Authorization: `Bearer ${SB_SERVICE}` } });
+      const filasPl = await rPl.json();
+      if (Array.isArray(filasPl)) porLlegar = new Set(filasPl.map(x => x.operation_id));
+    } catch (e) { console.error("[sync] por llegar", e?.message); }
+    const enAr = dhlGroups.filter(g => g.ops.some(o => EN_ARGENTINA.includes(o.status) || porLlegar.has(o.id)));
     const enViaje = dhlGroups.filter(g => !enAr.includes(g));
     dhlPlan = planDhl(enAr.length, enViaje.length);
     const hora = new Date().getUTCHours();
