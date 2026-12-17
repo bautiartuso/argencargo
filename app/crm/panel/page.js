@@ -279,14 +279,14 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
     const body = { client_id: x.id, name: est.c.name || x.nombre || null };
     const r = await dq("crm_contacts", { token, method: "PATCH", filters: `?id=eq.${est.c.id}`, body });
     setCreando(false);
-    if (r?.code || r?.error) { toast("No se pudo vincular", "error"); return; }
+    if (!arr(r).length) { toast("No se pudo vincular", "error"); return; }
     setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...body }, deshacer: antes } : e));
   };
   const noEsCuenta = async () => {
     if (est.v !== "ficha" || !est.deshacer) return;
     const body = est.deshacer;
     const r = await dq("crm_contacts", { token, method: "PATCH", filters: `?id=eq.${est.c.id}`, body });
-    if (r?.code || r?.error) { toast("No se pudo deshacer", "error"); return; }
+    if (!arr(r).length) { toast("No se pudo deshacer", "error"); return; }
     setEst((e) => (e.v === "ficha" ? { v: "ficha", c: { ...e.c, ...body }, porNombre: e.porNombre } : e));
   };
 
