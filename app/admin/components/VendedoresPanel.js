@@ -240,6 +240,13 @@ function Ficha({ v, d, api, cargar, volver }) {
   const libres = d.sinVendedor || [];
   const conv = a.cotizaciones ? Math.round((a.aceptadas / a.cotizaciones) * 100) : null;
 
+  // Mientras el vendedor no tenga número, conectarlo es lo primero de la ficha.
+  const bloqueWa = <>
+      <div className="vd-sep">WhatsApp</div>
+    {v.numeros.length === 0 ? <div style={{ marginBottom: libres.length ? 14 : 0 }}><ConectarWhatsapp vendedor={v.id} nombre={pila(v.nombre)} alListo={() => { toast(`WhatsApp de ${pila(v.nombre)} conectado`); cargar(); }} /></div> : null}
+    {v.numeros.map((n) => <div key={n.numero} className="vd-op" style={{ fontSize: 14, borderTop: "none" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero}</span><span style={{ color: n.estado === "conectado" ? VERDE : AMBAR }}>{n.estado}</span></div>)}
+    {libres.map((n) => <div key={n.id} className="vd-op" style={{ fontSize: 14, alignItems: "center" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span><button disabled={ocupado} onClick={() => hacer({ accion: "numero", phone_number_id: n.id, vendedor: v.id }, `Número de ${v.nombre}`)} style={chip(false)}>Es de {pila(v.nombre)}</button></div>)}
+  </>;
   return (
     <div>
       <button onClick={volver} style={{ ...link(TENUE), marginBottom: 18 }}>← Equipo</button>
@@ -317,6 +324,8 @@ function Ficha({ v, d, api, cargar, volver }) {
         ))}
       </div> : null}
 
+      {v.numeros.length === 0 && bloqueWa}
+
       <div className="vd-sep">Cuenta</div>
       <CuentaVista cuenta={v.cuenta} deQuien="admin" onBorrar={async (p) => { if (await confirmDialog(`Se borra el pago de USD ${num(Math.abs(p.importe))} del ${dia(p.fecha)} y su gasto en el libro diario.`, { title: "¿Borrar el pago?", confirmText: "Borrar" })) hacer({ accion: "borrar_pago", pago: p.id }, "Pago borrado"); }} />
       <div data-enter-scope="1" style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end", marginTop: 22, paddingTop: 20, borderTop: LINEA }}>
@@ -355,10 +364,7 @@ function Ficha({ v, d, api, cargar, volver }) {
       <div className="vd-sep">Operaciones de sus clientes</div>
       <OperacionesCrm ctx={{}} soloVendedor={v.id} />
 
-      <div className="vd-sep">WhatsApp</div>
-      {v.numeros.length === 0 ? <div style={{ marginBottom: libres.length ? 14 : 0 }}><ConectarWhatsapp vendedor={v.id} nombre={pila(v.nombre)} alListo={() => { toast(`WhatsApp de ${pila(v.nombre)} conectado`); cargar(); }} /></div> : null}
-      {v.numeros.map((n) => <div key={n.numero} className="vd-op" style={{ fontSize: 14, borderTop: "none" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero}</span><span style={{ color: n.estado === "conectado" ? VERDE : AMBAR }}>{n.estado}</span></div>)}
-      {libres.map((n) => <div key={n.id} className="vd-op" style={{ fontSize: 14, alignItems: "center" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span><button disabled={ocupado} onClick={() => hacer({ accion: "numero", phone_number_id: n.id, vendedor: v.id }, `Número de ${v.nombre}`)} style={chip(false)}>Es de {pila(v.nombre)}</button></div>)}
+      {v.numeros.length > 0 && bloqueWa}
     </div>
   );
 }
