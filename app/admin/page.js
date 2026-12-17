@@ -7009,7 +7009,16 @@ function EntregaTab({op,opClient,token,onMarkDelivered,onEntregarPaga,onReload})
     if(!op.delivery_ready_at)body.delivery_ready_at=new Date().toISOString();
     await guardar(body);
     dq("op_communications",{method:"POST",token,body:{operation_id:op.id,type:"note",content:"📞 Entrega coordinada a mano desde la operación."}}).catch(()=>{});
-    toast("✓ Entrega coordinada","success");
+    // El cliente recibe la misma confirmación que cuando coordina por el link (17/12/2026).
+    let aviso="";
+    try{
+      const r=await fetch("/api/admin/bot",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({action:"coordinada",op_id:op.id})});
+      const j=await r.json().catch(()=>({}));
+      const quien=String(opClient?.first_name||"").trim().split(" ")[0]||"el cliente";
+      aviso=j.ok?` · le avisamos a ${quien} por WhatsApp`:j.motivo==="silenciada"?" · sin aviso: la operación está silenciada":j.motivo==="sin WhatsApp"?" · sin aviso: el cliente no tiene WhatsApp cargado":` · no se le pudo avisar por WhatsApp${j.error?`: ${j.error}`:""}`;
+      if(!j.ok&&!j.motivo){toast("✓ Entrega coordinada"+aviso,"error");return;}
+    }catch(e){toast("✓ Entrega coordinada · no se le pudo avisar por WhatsApp","error");return;}
+    toast("✓ Entrega coordinada"+aviso,"success");
   };
   const deshacerEntregada=async()=>{
     if(!await confirmDialog("¿Volver a dejarla como pendiente de entrega?"))return;

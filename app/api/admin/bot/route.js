@@ -15,6 +15,7 @@ import { fetchDolar } from "../../../../lib/dolar";
 import { armarRecordatorioPago, lineasCuenta } from "../../../../lib/recordatorio-pago";
 import { igBotConfig, igTexts, igSaveTexts, igStats } from "../../../../lib/ig";
 import { payloadVerificado } from "../../../../lib/auth-server";
+import { avisarCoordinada } from "../../../../lib/aviso-coordinada";
 
 export const maxDuration = 60;
 export const runtime = "nodejs";
@@ -182,6 +183,11 @@ export async function POST(req) {
     if (peek?.action === "instagram_settings") {
       try { await igSaveTexts({ dm_text: peek.dm_text, comment_text: peek.comment_text }); } catch (e) { return Response.json({ error: e.message }, { status: 400 }); }
       return Response.json({ ok: true, ...(await igTexts()) });
+    }
+    // Entrega coordinada a mano desde la operación: sale la misma confirmación que por el link.
+    if (peek?.action === "coordinada") {
+      const r = await avisarCoordinada(String(peek.op_id || ""), { simular: !!peek.simular }).catch((e) => ({ ok: false, error: e.message }));
+      return Response.json(r, { status: r.ok || r.motivo ? 200 : 400 });
     }
   }
 
