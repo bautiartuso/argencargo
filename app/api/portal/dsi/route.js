@@ -109,8 +109,10 @@ export async function GET(req) {
   const d = armarDsiArgencargo({ dsi: datos, flight, op, items, bultos, condicion: condicionDgi(datos.cab?.destinatarioCondIva), unica: opsEnGuia === 1, fleteDeclarado, cliente });
   // Monotributo y consumidor final: la liquidación de la operación (no la destinación).
   const esLiquidacion = !!cliente && lista(itemsOpR).length > 0;
+  // La constancia sale solo si se pudieron leer los números del registro: sin ellos sería una hoja vacía.
+  const conRegistro = !!(datos.cab?.idManifiesto || datos.cab?.idParticular || datos.cab?.idLiquidacion);
   const html = esLiquidacion
-    ? liquidacionOpHtml(armarLiquidacionOp({ cabecera: { guia: d.guia, solicitud: d.solicitud, remitente: d.remitente, pfDgi: d.pfDgi, contenido: d.contenido, tipoEnvio: d.tipoEnvio, contacto: d.contacto, destinatario: d.destinatario, domicilio: d.domicilio, fechaLlegada: d.fechaLlegada, piezas: d.piezas, importador: d.importador, cuit: d.cuit }, items: lista(itemsOpR), td: op.budget_tax_detail, impuestos: op.budget_taxes }), armarConstancia(d, datos.cab || {}, opsEnGuia === 1))
+    ? liquidacionOpHtml(armarLiquidacionOp({ cabecera: { guia: d.guia, solicitud: d.solicitud, remitente: d.remitente, pfDgi: d.pfDgi, contenido: d.contenido, tipoEnvio: d.tipoEnvio, contacto: d.contacto, destinatario: d.destinatario, domicilio: d.domicilio, fechaLlegada: d.fechaLlegada, piezas: d.piezas, importador: d.importador, cuit: d.cuit }, items: lista(itemsOpR), td: op.budget_tax_detail, impuestos: op.budget_taxes }), conRegistro ? armarConstancia(d, datos.cab || {}, opsEnGuia === 1) : null)
     : dsiArgencargoHtml(d);
   if (q.get("formato") === "html") return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
