@@ -34,6 +34,10 @@ const nextConfig = {
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
       ],
     }, {
+      // Reparto dentro del admin de MyBox (17/12/2026): esta pantalla solo se puede incrustar ahí.
+      source: '/reparto-oficina',
+      headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self' https://www.mybox.ar https://mybox.ar http://localhost:3000" }],
+    }, {
       // Mapa propio del reparto: los archivos llevan la versión en el nombre (mapa-v1…), así que el
       // teléfono los guarda para siempre. Si se regenera el mapa, se sube con otro número de versión.
       source: '/reparto/mapa/:path*',

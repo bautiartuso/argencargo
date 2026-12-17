@@ -1,4 +1,5 @@
-// /api/reparto/admin — lado del dueño de la app de reparto (13/11/2026). Solo admin.
+// /api/reparto/admin — lado de la oficina de la app de reparto (13/11/2026). Entra el admin y, desde el
+// 17/12/2026, también el empleado y los usuarios del panel de MyBox (lib/auth-mybox).
 // GET  → repartidores, viajes de los últimos 60 días con sus paradas y lo que falta cargar en algún auto.
 // POST → { accion }: repartidor (alta/edición) · tarifa (solo el valor por km) · borrar_repartidor ·
 //        link (link nuevo) · km (corregir kilómetros) · pagado (viaje pagado sí/no) ·
@@ -9,6 +10,7 @@
 //        entregar / no_entregado (la oficina resuelve una parada por el repartidor) · mover (subir o bajar
 //        una parada en la ruta) · pasar (darle la parada a otro repartidor) · terminar (cerrar el viaje).
 import { usuarioConRol } from "../../../../lib/auth-server";
+import { esPaseMyBox, usuarioMyBox } from "../../../../lib/auth-mybox";
 import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje, claveEnvio, ubicar, origenOficina, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
 import { hoyAR } from "../../../../lib/fecha-ar";
@@ -98,13 +100,16 @@ async function deParada(id) {
   return p ? { rep, viaje, p } : {};
 }
 
+// Quién puede entrar: admin o empleado de Argencargo, o un usuario del panel de MyBox.
+const deLaOficina = (req) => (esPaseMyBox(req) ? usuarioMyBox(req) : usuarioConRol(req, ["admin", "empleado"]));
+
 export async function GET(req) {
-  if (!(await usuarioConRol(req, ["admin"]))) return json({ error: "No autorizado" }, 401);
+  if (!(await deLaOficina(req))) return json({ error: "No autorizado" }, 401);
   return json(await panel());
 }
 
 export async function POST(req) {
-  if (!(await usuarioConRol(req, ["admin"]))) return json({ error: "No autorizado" }, 401);
+  if (!(await deLaOficina(req))) return json({ error: "No autorizado" }, 401);
   const b = await req.json().catch(() => ({}));
   const error = (msg, st = 400) => json({ error: msg }, st);
   const ahora = new Date().toISOString();
