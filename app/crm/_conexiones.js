@@ -4,28 +4,11 @@
 //   · WhatsApp: el número comercial por Embedded Signup de Meta (coexistencia) + envío desde el sistema
 //   · Meta Ads: lectura de la cuenta publicitaria para Campañas (token + id de cuenta en Vercel)
 //   · Claude: la clave ya cargada para el bot sirve para los resúmenes de chats
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { C, MONO, Btn, Pill, Caja, Titulo, Cargando, hace } from "../gi/_base";
 import { api, hora } from "./_comun";
+import { useAltaWhatsapp } from "./_alta-wa";
 
-// El SDK de Meta se carga al abrir la pantalla (no al tocar el botón): si se carga recién en el clic,
-// Chrome pierde el "gesto del usuario" y bloquea la ventana emergente del alta. Si un bloqueador frena
-// connect.facebook.net, acá se avisa en vez de quedarse colgado.
-let sdkPromesa = null;
-function cargarFb(appId) {
-  if (window.FB) return Promise.resolve(window.FB);
-  if (sdkPromesa) return sdkPromesa;
-  sdkPromesa = new Promise((res, rej) => {
-    const timer = setTimeout(() => { sdkPromesa = null; rej(new Error("El script de Meta (connect.facebook.net) tardó demasiado en cargar. ¿Un bloqueador de anuncios o una extensión lo frena?")); }, 15000);
-    window.fbAsyncInit = () => { clearTimeout(timer); window.FB.init({ appId, autoLogAppEvents: false, xfbml: false, version: "v26.0" }); res(window.FB); };
-    const s = document.createElement("script"); s.src = "https://connect.facebook.net/es_LA/sdk.js"; s.async = true; s.defer = true; s.crossOrigin = "anonymous";
-    s.onerror = () => { clearTimeout(timer); sdkPromesa = null; rej(new Error("No se pudo cargar el script de Meta (connect.facebook.net). ¿Un bloqueador de anuncios o una extensión lo frena?")); };
-    document.body.appendChild(s);
-  });
-  return sdkPromesa;
-}
-const APP_ID = process.env.NEXT_PUBLIC_META_APP_ID || "";
-const CONFIG_ID = process.env.NEXT_PUBLIC_META_ES_CONFIG_ID || "";
 const ESTADO = { conectado: ["Conectado", "#22c55e"], desconectado: ["Desconectado", "#f87171"], reconectando: ["Reconectando", "#E8D098"] };
 
 const Dato = ({ k, v, mal }) => <div><p style={{ margin: 0, fontSize: 10.5, fontWeight: 800, color: C.mute, textTransform: "uppercase", letterSpacing: "0.08em" }}>{k}</p><p style={{ margin: "3px 0 0", fontSize: 13.5, fontWeight: 700, color: mal ? C.red : C.txt }}>{v}</p></div>;
@@ -70,65 +53,12 @@ export default function Conexiones() {
   // Si la búsqueda automática no encuentra la cuenta, se puede pasar su identificador a mano
   // (Configuración del negocio → Cuentas de mensajes).
   const [idCuenta, setIdCuenta] = useState(""); const [pedirId, setPedirId] = useState(false);
-  const datos = useRef({});
   const agregar = (t) => setLog((l) => [...l, `${hora(new Date())} · ${t}`]);
   const cargar = useCallback(async () => setSt(await api("/api/crm/conectar")), []);
   useEffect(() => { cargar(); }, [cargar]);
-  useEffect(() => { if (APP_ID) cargarFb(APP_ID).catch(() => {}); }, []);
-  // Los ids del número llegan por postMessage mientras el usuario está en la ventana de Meta.
-  useEffect(() => {
-    const onMsg = (e) => {
-      if (!String(e.origin || "").endsWith("facebook.com")) return;
-      let d; try { d = JSON.parse(e.data); } catch { return; }
-      if (d?.type !== "WA_EMBEDDED_SIGNUP") return;
-      agregar(`Meta: ${d.event || "?"}${d.data?.current_step ? ` · paso ${d.data.current_step}` : ""}${d.data?.error_message ? ` · ${d.data.error_message}` : ""}${d.data?.error_id ? ` (${d.data.error_id})` : ""}`);
-      // En coexistencia el FINISH puede traer solo waba_id (el servidor busca el número después).
-      // En v5 la cuenta viene como messaging_account_ids en vez de waba_id.
-      const dd = d.data || {};
-      if (dd.phone_number_id || dd.waba_id || dd.messaging_account_ids?.length) datos.current = { ...datos.current, phone_number_id: dd.phone_number_id || datos.current.phone_number_id, waba_id: dd.waba_id || dd.messaging_account_ids?.[0] || datos.current.waba_id, business_id: dd.business_id || datos.current.business_id };
-    };
-    window.addEventListener("message", onMsg); return () => window.removeEventListener("message", onMsg);
-  }, []);
+  const alta = useAltaWhatsapp({ agregar, alListo: cargar });
   const mostrar = (r) => { for (const p of r.pasos || []) agregar(`${p.ok ? "✓" : "✗"} ${p.t}`); if (r.error) agregar(`✗ ${r.error}`); };
 
-  const conectar = async () => {
-    if (!APP_ID || !CONFIG_ID) { agregar("Faltan en Vercel NEXT_PUBLIC_META_APP_ID y/o NEXT_PUBLIC_META_ES_CONFIG_ID."); return; }
-    setBusy(true); datos.current = {};
-    let FB;
-    try { FB = await cargarFb(APP_ID); } catch (e) { agregar(`✗ ${e.message}`); setBusy(false); return; }
-    agregar("Abriendo la ventana de Meta…");
-    // Diagnóstico (03/11/2026, la ventana no aparecía): se mira si el script de Meta intentó abrir la
-    // ventana y si Chrome la dejó, y cualquier error de consola de esos segundos va al Registro.
-    const origOpen = window.open, origErr = console.error, errores = [];
-    let ventana = null, contesto = false;
-    window.open = function (...a) { const w = origOpen.apply(window, a); ventana = w ? "ok" : "bloqueada"; if (w) agregar("Ventana de Meta abierta. Seguí ahí y en el celu."); return w; };
-    console.error = (...a) => { errores.push(a.map((x) => x?.message || String(x)).join(" ").slice(0, 300)); origErr(...a); };
-    const onErr = (e) => errores.push(String(e?.message || e?.error || e).slice(0, 300));
-    window.addEventListener("error", onErr);
-    const restaurar = () => { window.open = origOpen; console.error = origErr; window.removeEventListener("error", onErr); };
-    setTimeout(() => {
-      restaurar();
-      if (contesto || ventana === "ok") return;
-      if (ventana === "bloqueada") agregar("✗ Chrome bloqueó la ventana emergente. Permití las ventanas emergentes de argencargo.com.ar (ícono a la derecha de la barra de dirección, o Configuración → Privacidad → Ventanas emergentes) y volvé a tocar.");
-      else agregar(`✗ El script de Meta no abrió ninguna ventana.${errores.length ? ` Errores: ${errores.join(" · ")}` : " Sin errores en consola."} Versión del SDK: ${window.FB?.version || "?"}.`);
-      setBusy(false);
-    }, 6000);
-    // El SDK de Meta exige una función común como callback (rechaza las async: "Expression is of
-    // type asyncfunction, not function"), por eso el trabajo real va en alTerminar.
-    const alTerminar = async (resp) => {
-      contesto = true; restaurar();
-      const code = resp?.authResponse?.code;
-      if (!code) { agregar(`Alta cancelada o sin permiso: Meta no devolvió el código${resp?.status ? ` (estado: ${resp.status})` : ""}.`); setBusy(false); return; }
-      for (let i = 0; i < 25 && !datos.current.phone_number_id && !datos.current.waba_id; i++) await new Promise((r) => setTimeout(r, 200));
-      if (!datos.current.phone_number_id && !datos.current.waba_id) { agregar("Meta devolvió el código pero no el id del número ni de la cuenta. ¿Se completó el alta hasta Finalizar?"); setBusy(false); return; }
-      agregar("Terminando la conexión…");
-      mostrar(await api("/api/crm/conectar", { code, ...datos.current }));
-      setBusy(false); cargar();
-    };
-    try {
-      FB.login(function (resp) { alTerminar(resp); }, { config_id: CONFIG_ID, response_type: "code", override_default_response_type: true, extras: { setup: {}, featureType: "whatsapp_business_app_onboarding", sessionInfoVersion: "3" } });
-    } catch (e) { restaurar(); agregar(`✗ El script de Meta falló al abrir la ventana: ${e?.message || e}`); setBusy(false); }
-  };
   const accion = async (body, antes) => { setBusy(true); if (antes) agregar(antes); mostrar(await api("/api/crm/conectar", body)); setBusy(false); cargar(); };
   const buscarConectado = async () => {
     setBusy(true); agregar("Buscando el número ya conectado en la cuenta de Meta…");
@@ -150,8 +80,8 @@ export default function Conexiones() {
         {/* El número se conectó en el celu pero Meta no cerró el alta porque la cuenta está en el mismo
             portfolio que la app (23/11/2026): el servidor lo busca con el token permanente. */}
         {pedirId && <input value={idCuenta} onChange={(e) => setIdCuenta(e.target.value)} placeholder="Identificador de la cuenta" inputMode="numeric" style={{ width: 190, height: 32, padding: "0 10px", borderRadius: 8, border: `1px solid ${C.line}`, background: "rgba(0,0,0,0.25)", color: C.txt, fontFamily: MONO, fontSize: 12.5, outline: "none" }} />}
-        <Btn small onClick={buscarConectado} disabled={busy}>Buscar número conectado</Btn>
-        <Btn v="gold" small onClick={conectar} disabled={busy}>{nums.length ? "Conectar otro número" : "Conectar WhatsApp"}</Btn>
+        <Btn small onClick={buscarConectado} disabled={busy || alta.busy}>Buscar número conectado</Btn>
+        <Btn v="gold" small onClick={alta.conectar} disabled={busy || alta.busy}>{nums.length ? "Conectar otro número" : "Conectar WhatsApp"}</Btn>
       </div>}>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))", gap: 10, marginBottom: nums.length ? 6 : 0 }}>
           <Dato k="App de Meta" v={st.env?.app_id ? "cargada" : "falta NEXT_PUBLIC_META_APP_ID"} mal={!st.env?.app_id} />

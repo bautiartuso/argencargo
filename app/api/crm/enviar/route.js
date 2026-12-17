@@ -19,11 +19,11 @@ export async function POST(req) {
 
   const con = await sb(`/crm_contacts?id=eq.${encodeURIComponent(b.contact_id)}&select=id,phone,last_in_at,stage,stage_manual,phone_number_id,vendedor_id,clients(vendedor_id)`).then((r) => r.json()).then((r) => r?.[0] || null);
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
-  // Un vendedor escribe solo a sus chats (16/12/2026): los del dueño y los de otro vendedor no son suyos.
-  if (u.esVendedor && (con.clients?.vendedor_id || con.vendedor_id) !== u.id) return Response.json({ error: "Ese chat no es tuyo" }, { status: 403 });
   // Sale por la línea del chat: el número con el que esa persona viene hablando.
   const num = await lineaCrm(con.phone_number_id);
   if (!num) return Response.json({ error: "El número de este chat no está conectado", motivo: "apagado" }, { status: 409 });
+  // Un vendedor manda solo por su número (16/12/2026): el chat que está en el WhatsApp de otro no es suyo.
+  if (u.esVendedor && num.vendedor_id !== u.id) return Response.json({ error: "Ese chat es del WhatsApp de otro vendedor" }, { status: 403 });
   if (!num.send_enabled) return Response.json({ error: "El envío desde el sistema está apagado", motivo: "apagado" }, { status: 409 });
   if (!con.last_in_at || Date.now() - new Date(con.last_in_at).getTime() > 24 * 3600e3) return Response.json({ error: "Pasaron más de 24 h del último mensaje del cliente", motivo: "ventana" }, { status: 409 });
   const mes = new Date().toISOString().slice(0, 7);

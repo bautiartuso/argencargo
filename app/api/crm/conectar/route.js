@@ -111,6 +111,13 @@ export async function POST(req) {
   const b = await req.json().catch(() => ({}));
   const pasos = [];
   const ahora = new Date().toISOString();
+  // Conectado desde la ficha de un vendedor: el número nace a su nombre.
+  let deVendedor = null;
+  if (/^[0-9a-f-]{36}$/i.test(String(b.vendedor || ""))) {
+    const v = await fetch(`${SB_URL}/rest/v1/profiles?id=eq.${b.vendedor}&select=id,role,is_vendedor`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).catch(() => []);
+    if (Array.isArray(v) && v[0] && (v[0].role === "admin" || v[0].is_vendedor)) deVendedor = v[0].id;
+  }
+  const aNombre = deVendedor ? { vendedor_id: deVendedor } : {};
 
   // Encender / apagar el envío desde el sistema (tope mensual en crm_numbers.send_cap).
   if (b.accion === "envio") {
@@ -142,13 +149,17 @@ export async function POST(req) {
       catch (e) { pasos.push({ k: "cuenta", ok: true, t: `Cuenta ${w}: no se pudo leer (${e.message})` }); }
     }
     pasos.push({ k: "cuentas", ok: cuentas.length > 0, t: cuentas.length ? `Cuentas de WhatsApp a la vista: ${cuentas.length} · números además del bot: ${candidatos.map((n) => `${n.display_phone_number || n.id}${n.is_on_biz_app ? " (en la app del celu)" : ""}`).join(", ") || "ninguno"}` : "El token permanente no ve ninguna cuenta de WhatsApp" });
+    // Con más de un número en la cuenta se toma el que todavía no está guardado: es el que se acaba de conectar.
+    const ya = await fetch(`${SB_URL}/rest/v1/crm_numbers?select=phone_number_id`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).catch(() => []);
+    const guardados = new Set((Array.isArray(ya) ? ya : []).map((x) => String(x.phone_number_id)));
+    const nuevos = candidatos.filter((x) => !guardados.has(String(x.id)));
     const enApp = candidatos.filter((x) => x.is_on_biz_app);
-    const n = (b.phone_number_id && candidatos.find((x) => String(x.id) === String(b.phone_number_id))) || (enApp.length === 1 ? enApp[0] : null) || (candidatos.length === 1 ? candidatos[0] : null);
+    const n = (b.phone_number_id && candidatos.find((x) => String(x.id) === String(b.phone_number_id))) || (nuevos.length === 1 ? nuevos[0] : null) || (enApp.length === 1 ? enApp[0] : null) || (candidatos.length === 1 ? candidatos[0] : null);
     if (!n) { pasos.push({ k: "numero_id", ok: false, t: candidatos.length ? "Hay más de un número posible: no elijo a ciegas" : "No aparece el número conectado. Si recién lo conectaste, puede faltar asignarle la cuenta de WhatsApp al usuario del sistema" }); return Response.json({ ok: false, pasos }); }
     const info = await pasosComunes(token, secret, n.waba_id, n.id, pasos);
     const previo = await numeroGuardado(n.id);
     const sync = await pedirSync(token, n.id, pasos, { smb_app_state_sync: previo?.sync_contacts_at, history: previo?.sync_history_at });
-    const fila = { phone_number_id: n.id, waba_id: n.waba_id, display_phone: info?.display_phone_number || n.display_phone_number || null, status: "conectado", is_on_biz_app: info?.is_on_biz_app ?? n.is_on_biz_app ?? null, updated_at: ahora, ...(previo ? {} : { connected_at: ahora }), ...(sync.smb_app_state_sync ? { sync_contacts_at: sync.smb_app_state_sync } : {}), ...(sync.history ? { sync_history_at: sync.history } : {}) };
+    const fila = { phone_number_id: n.id, waba_id: n.waba_id, display_phone: info?.display_phone_number || n.display_phone_number || null, status: "conectado", is_on_biz_app: info?.is_on_biz_app ?? n.is_on_biz_app ?? null, updated_at: ahora, ...aNombre, ...(previo ? {} : { connected_at: ahora }), ...(sync.smb_app_state_sync ? { sync_contacts_at: sync.smb_app_state_sync } : {}), ...(sync.history ? { sync_history_at: sync.history } : {}) };
     const g = await fetch(`${SB_URL}/rest/v1/crm_numbers?on_conflict=phone_number_id`, { method: "POST", headers: { ...sbh(), Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
     pasos.push({ k: "guardado", ok: g.ok, t: g.ok ? "Número guardado en el CRM" : `No se pudo guardar el número (${g.status})` });
     return Response.json({ ok: pasos.every((p) => p.ok), pasos });
@@ -180,7 +191,7 @@ export async function POST(req) {
   // 4. Sincronizaciones (una sola vez cada una). Se piden ahora; Meta las manda por el webhook en pedazos.
   const sync = await pedirSync(token, phone_number_id, pasos);
 
-  const fila = { phone_number_id, waba_id, business_id: business_id || null, display_phone: info?.display_phone_number || null, token, status: "conectado", connected_at: ahora, sync_contacts_at: sync.smb_app_state_sync || null, sync_history_at: sync.history || null, is_on_biz_app: info?.is_on_biz_app ?? null, updated_at: ahora };
+  const fila = { phone_number_id, waba_id, business_id: business_id || null, display_phone: info?.display_phone_number || null, token, status: "conectado", connected_at: ahora, sync_contacts_at: sync.smb_app_state_sync || null, sync_history_at: sync.history || null, is_on_biz_app: info?.is_on_biz_app ?? null, updated_at: ahora, ...aNombre };
   const g = await fetch(`${SB_URL}/rest/v1/crm_numbers?on_conflict=phone_number_id`, { method: "POST", headers: { ...sbh(), Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
   pasos.push({ k: "guardado", ok: g.ok, t: g.ok ? "Número guardado en el CRM" : `No se pudo guardar el número (${g.status})` });
   return Response.json({ ok: pasos.every((p) => p.ok), pasos });
@@ -195,8 +206,13 @@ async function contar(tabla) {
 export async function GET(req) {
   const u = await usuarioConRol(req, ["admin", "empleado"]);
   if (!u) return Response.json({ error: "No autorizado" }, { status: 401 });
+  // El vendedor ve solo su número, y sin los datos de la cuenta de Meta.
+  if (u.esVendedor) {
+    const mias = await fetch(`${SB_URL}/rest/v1/crm_numbers?select=phone_number_id,display_phone,status,send_enabled,send_month,send_count,send_cap,vendedor_id&vendedor_id=eq.${u.id}&order=connected_at.asc`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).catch(() => []);
+    return Response.json({ numeros: Array.isArray(mias) ? mias : [] });
+  }
   const [numeros, contactos, mensajes] = await Promise.all([
-    fetch(`${SB_URL}/rest/v1/crm_numbers?select=phone_number_id,waba_id,business_id,display_phone,status,disconnect_reason,connected_at,disconnected_at,sync_contacts_at,sync_history_at,history_progress,is_on_biz_app,send_enabled,send_month,send_count,send_cap,updated_at&order=connected_at.desc`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).catch(() => []),
+    fetch(`${SB_URL}/rest/v1/crm_numbers?select=phone_number_id,waba_id,business_id,display_phone,status,disconnect_reason,connected_at,disconnected_at,sync_contacts_at,sync_history_at,history_progress,is_on_biz_app,send_enabled,send_month,send_count,send_cap,vendedor_id,updated_at&order=connected_at.asc`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).catch(() => []),
     contar("crm_contacts"), contar("crm_messages"),
   ]);
   // Por número: ¿el token permanente del usuario del sistema ya le sirve? (si no, cuando venza el del alta se corta la API)

@@ -13,7 +13,7 @@ import Ficha from "./_ficha";
 import Plantillas from "./_plantillas";
 
 const MIN_SIN_LEER = 10;
-const SEL_CONTACTO = "id,phone,name,wa_name,client_id,stage,stage_manual,stage_at,source,ad_headline,ad_name,ad_at,campaign_name,first_in_at,last_msg_at,last_in_at,last_preview,last_direction,unread,summary,summary_at,pending,next_contact_at,notes,lost_reason,created_at";
+const SEL_CONTACTO = "id,phone,name,wa_name,client_id,stage,stage_manual,stage_at,source,ad_headline,ad_name,ad_at,campaign_name,first_in_at,last_msg_at,last_in_at,last_preview,last_direction,unread,summary,summary_at,pending,next_contact_at,notes,lost_reason,created_at,phone_number_id";
 const FILTROS = [["todos", "Todos"], ["sinleer", "No leídos"], ["leads", "Leads"], ["clientes", "Clientes"]];
 const ANCHO_LISTA = 264, ANCHO_FICHA = 330;
 
@@ -37,11 +37,20 @@ export default function Chats({ ctx, inicial, borrador }) {
   const [fichaAbierta, setFichaAbierta] = useState(() => { try { return localStorage.getItem("crm_ficha") !== "0"; } catch { return true; } });
   const [fichaMovil, setFichaMovil] = useState(false);
   const [envio, setEnvio] = useState(null); // {enabled, usados, cap}
+  // Los chats son del número (16/12/2026): el vendedor ve los de su WhatsApp. El dueño ve todos y,
+  // cuando hay más de un número conectado, puede mirar de a uno.
+  const soloMias = ctx.perfil?.role === "empleado" && !!ctx.perfil?.is_vendedor;
+  const [lineas, setLineas] = useState(null);
+  const [linea, setLinea] = useState("todas");
+  const lineasRef = useRef(null);
+  const deLinea = () => (soloMias ? `&phone_number_id=in.(${(lineasRef.current || []).map((n) => n.phone_number_id).join(",") || "0"})` : "");
   const selRef = useRef(null); selRef.current = sel;
   const alternarFicha = () => setFichaAbierta((v) => { try { localStorage.setItem("crm_ficha", v ? "0" : "1"); } catch {} return !v; });
 
   const cargarLista = useCallback(async () => {
-    const r = await dq("crm_contacts", { token, filters: `?select=${SEL_CONTACTO}&last_msg_at=not.is.null&order=last_msg_at.desc&limit=400` });
+    if (soloMias && lineasRef.current === null) return;
+    if (soloMias && !lineasRef.current.length) { setLista([]); ctx.setSinLeer?.(0); return; }
+    const r = await dq("crm_contacts", { token, filters: `?select=${SEL_CONTACTO}&last_msg_at=not.is.null${deLinea()}&order=last_msg_at.desc&limit=400` });
     const l = arr(r);
     // Sin leer que se vence solo (25/11/2026): pasados 10 minutos del último mensaje del cliente se da por visto en
     // el celu (Meta no avisa cuando se lee ahí). Acá se saca de la vista sin tocar la base; la base la
@@ -58,7 +67,15 @@ export default function Chats({ ctx, inicial, borrador }) {
     const r = await dq("crm_messages", { token, filters: `?select=id,wamid,direction,via,type,text,media_id,media_mime,media_filename,status,deleted,ts,referral,reply_to&contact_id=eq.${c.id}&order=ts.asc&limit=600` });
     if (selRef.current?.id === c.id) setMsgs(arr(r));
   }, [token]);
-  useEffect(() => { cargarLista(); api("/api/crm/conectar").then((s) => { const n = s?.numeros?.[0]; if (n) { const mes = new Date().toISOString().slice(0, 7); setEnvio({ enabled: !!n.send_enabled, usados: n.send_month === mes ? n.send_count : 0, cap: n.send_cap }); } }); }, [cargarLista]);
+  useEffect(() => { if (!soloMias) cargarLista(); api("/api/crm/conectar").then((s) => { const ns = Array.isArray(s?.numeros) ? s.numeros : []; lineasRef.current = ns; setLineas(ns); if (soloMias) cargarLista(); }); }, [cargarLista]); // eslint-disable-line react-hooks/exhaustive-deps
+  // El envío desde el sistema es de cada número: se mira el del chat abierto (sin chat, el principal).
+  useEffect(() => {
+    if (!lineas) return;
+    const n = sel?.phone_number_id ? lineas.find((x) => String(x.phone_number_id) === String(sel.phone_number_id)) : lineas[0];
+    if (!n) { setEnvio(null); return; }
+    const mes = new Date().toISOString().slice(0, 7);
+    setEnvio({ enabled: !!n.send_enabled, usados: n.send_month === mes ? n.send_count : 0, cap: n.send_cap });
+  }, [sel?.id, sel?.phone_number_id, lineas]);
   // Casi en vivo (23/11/2026: había que recargar la pestaña para ver lo nuevo, el repaso era cada 15 s).
   // Cada 3 s se mira solo cuál fue el último movimiento (una fila, casi sin tráfico) y la lista y el hilo
   // se vuelven a traer únicamente si cambió. Cada 45 s va un repaso completo (tildes, reacciones) y al
@@ -69,7 +86,8 @@ export default function Chats({ ctx, inicial, borrador }) {
     const refrescar = async () => { await cargarLista(); if (selRef.current) cargarMsgs(selRef.current); };
     const mirar = async () => {
       if (document.visibilityState !== "visible") return;
-      const r = await dq("crm_contacts", { token, filters: "?select=last_msg_at&last_msg_at=not.is.null&order=last_msg_at.desc&limit=1" });
+      if (soloMias && !(lineasRef.current || []).length) return;
+      const r = await dq("crm_contacts", { token, filters: `?select=last_msg_at&last_msg_at=not.is.null${deLinea()}&order=last_msg_at.desc&limit=1` });
       const m = arr(r)[0]?.last_msg_at || "";
       if (!vivo || m === marca.current) return;
       const primera = marca.current === null; marca.current = m;
@@ -91,7 +109,7 @@ export default function Chats({ ctx, inicial, borrador }) {
   // En coexistencia Meta no avisa cuando el chat se lee en el celu: lo que se abrió allá y no se contestó
   // queda sin leer acá. Este botón los da a todos por leídos de una.
   const marcarLeidos = async () => {
-    const r = await dq("crm_contacts", { token, method: "PATCH", filters: "?unread=gt.0", body: { unread: 0, seen_at: new Date().toISOString() } });
+    const r = await dq("crm_contacts", { token, method: "PATCH", filters: `?unread=gt.0${deLinea()}`, body: { unread: 0, seen_at: new Date().toISOString() } });
     if (!Array.isArray(r)) { toast("No se pudieron marcar", "error"); return; }
     setLista((l) => (l || []).map((c) => (c.unread > 0 ? { ...c, unread: 0 } : c))); ctx.setSinLeer?.(0);
     if (filtro === "sinleer") setFiltro("todos");
@@ -103,6 +121,7 @@ export default function Chats({ ctx, inicial, borrador }) {
     if (filtro === "sinleer" && !(c.unread > 0)) return false;
     if (filtro === "leads" && c.client_id) return false;
     if (filtro === "clientes" && !c.client_id) return false;
+    if (linea !== "todas" && String(c.phone_number_id || "") !== linea) return false;
     if (q && !`${c.name || ""} ${c.wa_name || ""} ${c.phone} ${c.last_preview || ""}`.toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   });
@@ -121,9 +140,12 @@ export default function Chats({ ctx, inicial, borrador }) {
       <div className="crm-scroll" style={{ display: "flex", gap: 6, marginTop: 10, overflowX: "auto" }}>
         {FILTROS.map(([k, l]) => { const on = filtro === k; return <button key={k} onClick={() => setFiltro(k)} style={{ padding: "6px 12px", borderRadius: 999, border: `1px solid ${on ? "transparent" : W.line}`, background: on ? W.chip : "transparent", color: on ? W.chipTxt : W.sub, fontSize: 13, fontWeight: 500, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>{l}{k === "sinleer" && sinLeer > 0 ? ` ${sinLeer}` : ""}</button>; })}
       </div>
+      {!soloMias && (lineas || []).length > 1 && <div className="crm-scroll" style={{ display: "flex", gap: 6, marginTop: 8, overflowX: "auto" }}>
+        {[["todas", "Todos los números"], ...lineas.map((n) => [String(n.phone_number_id), `…${String(n.display_phone || n.phone_number_id).replace(/\D/g, "").slice(-4)}`])].map(([k, l]) => { const on = linea === k; return <button key={k} onClick={() => setLinea(k)} style={{ padding: "5px 11px", borderRadius: 999, border: `1px solid ${on ? W.acento : W.line}`, background: "transparent", color: on ? W.acento : W.sub, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" }}>{l}</button>; })}
+      </div>}
     </div>
     <div className="crm-scroll" style={{ flex: 1, overflowY: "auto", padding: "0 6px 8px" }}>
-      {lista === null ? <p style={{ color: W.mute, fontSize: 13, textAlign: "center", padding: 24 }}>Cargando…</p> : !filtrada.length ? <p style={{ color: W.mute, fontSize: 13, textAlign: "center", padding: 24 }}>{lista.length ? "Nada con ese filtro." : "Todavía no entró ningún chat."}</p> :
+      {lista === null ? <p style={{ color: W.mute, fontSize: 13, textAlign: "center", padding: 24 }}>Cargando…</p> : !filtrada.length ? <p style={{ color: W.mute, fontSize: 13, textAlign: "center", padding: 24 }}>{lista.length ? "Nada con ese filtro." : soloMias && lineas && !lineas.length ? "Todavía no tenés un WhatsApp conectado." : "Todavía no entró ningún chat."}</p> :
         filtrada.map((c) => { const on = sel?.id === c.id; return <button key={c.id} onClick={() => abrir(c)} className="wa-fila" style={{ width: "100%", display: "flex", gap: 12, alignItems: "center", padding: "10px 12px", borderRadius: 10, border: "none", marginBottom: 2, background: on ? W.sel : "transparent", cursor: "pointer", textAlign: "left", fontFamily: "inherit", color: W.txt }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "baseline" }}>

@@ -9,7 +9,7 @@
 import * as XLSX from "xlsx";
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText } from "../../../../lib/anthropic";
-import { GRAPH_CRM, tokenVigente, lineaCrm } from "../../../../lib/crm-wa";
+import { GRAPH_CRM, tokenVigente, lineaCrm, lineasDe } from "../../../../lib/crm-wa";
 
 export const maxDuration = 120;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
@@ -108,10 +108,12 @@ export async function POST(req) {
   if (!/^[0-9a-f-]{36}$/i.test(String(b.contact_id || ""))) return Response.json({ error: "Falta el contacto" }, { status: 400 });
   const con = (await leer(`/crm_contacts?id=eq.${b.contact_id}&select=id,client_id,name,wa_name,phone_number_id`))[0];
   if (!con) return Response.json({ error: "Contacto inexistente" }, { status: 404 });
+  const mias = u.esVendedor ? await lineasDe(u.id) : null;
+  const deLinea = mias ? `&phone_number_id=in.(${mias.join(",") || "0"})` : "";
   const desde = new Date(Date.now() - 30 * 864e5).toISOString();
   const [cl, msgs, numeros] = await Promise.all([
     con.client_id ? leer(`/clients?id=eq.${con.client_id}&select=id,client_code,first_name,last_name,tax_condition`) : [],
-    leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,media_id,media_mime,media_filename,ts&order=ts.desc&limit=90`),
+    leer(`/crm_messages?contact_id=eq.${con.id}&deleted=is.false&type=neq.reaction&ts=gte.${encodeURIComponent(desde)}&select=direction,type,text,media_id,media_mime,media_filename,ts&order=ts.desc&limit=90${deLinea}`),
     lineaCrm(con.phone_number_id).then((n) => (n ? [n] : [])),
   ]);
   const c = cl[0] || null;

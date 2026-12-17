@@ -13,6 +13,7 @@ import DatePicker from "../../components/DatePicker";
 const OperacionesCrm = dynamic(() => import("../../crm/_operaciones"), { ssr: false });
 // Las direcciones de depósito que ven los vendedores en el CRM: acá las carga el dueño.
 const Direcciones = dynamic(() => import("../../crm/_direcciones"), { ssr: false });
+const ConectarWhatsapp = dynamic(() => import("../../crm/_alta-wa").then((m) => m.ConectarWhatsapp), { ssr: false });
 
 
 const GOLD = "#E8D098", SKY = "#8CC8F5", VERDE = "#6ee7b7", ROJO = "#fca5a5", AMBAR = "#fbbf24", NAVY = "#0A1628";
@@ -355,7 +356,7 @@ function Ficha({ v, d, api, cargar, volver }) {
       <OperacionesCrm ctx={{}} soloVendedor={v.id} />
 
       <div className="vd-sep">WhatsApp</div>
-      {v.numeros.length === 0 && libres.length === 0 ? <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", fontSize: 14, color: TENUE }}>Sin número conectado.<a href="/crm?p=conexiones" target="_blank" rel="noreferrer" style={{ ...link(), textDecoration: "none" }}>Conectar un número en el CRM →</a></div> : null}
+      {v.numeros.length === 0 ? <div style={{ marginBottom: libres.length ? 14 : 0 }}><ConectarWhatsapp vendedor={v.id} nombre={pila(v.nombre)} alListo={() => { toast(`WhatsApp de ${pila(v.nombre)} conectado`); cargar(); }} /></div> : null}
       {v.numeros.map((n) => <div key={n.numero} className="vd-op" style={{ fontSize: 14, borderTop: "none" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero}</span><span style={{ color: n.estado === "conectado" ? VERDE : AMBAR }}>{n.estado}</span></div>)}
       {libres.map((n) => <div key={n.id} className="vd-op" style={{ fontSize: 14, alignItems: "center" }}><span style={{ fontWeight: 700, color: "#fff" }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span><button disabled={ocupado} onClick={() => hacer({ accion: "numero", phone_number_id: n.id, vendedor: v.id }, `Número de ${v.nombre}`)} style={chip(false)}>Es de {pila(v.nombre)}</button></div>)}
     </div>

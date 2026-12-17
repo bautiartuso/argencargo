@@ -1,7 +1,7 @@
 "use client";
 // Operaciones — vista de control del vendedor (16/12/2026). Solo lectura: dónde está cada carga de
-// SUS clientes, para contestar «¿qué onda mi carga?» sin entrar al panel. Agrupada por etapa, con
-// buscador; al abrir una se ve el seguimiento que ve el cliente, los bultos y la guía. El dueño ve
+// SUS clientes, para contestar «¿qué onda mi carga?» sin entrar al panel. Una tira con las etapas y
+// el recorrido de cada carga, con buscador; al abrir una se ve el seguimiento que ve el cliente, los bultos y la guía. El dueño ve
 // todas y puede filtrar por vendedor. Los datos llegan armados de /api/crm/operaciones (sin costos).
 import { useState, useEffect, useMemo } from "react";
 import { api } from "./_comun";
@@ -28,15 +28,10 @@ const num = (v) => Math.round(Number(v || 0)).toLocaleString("es-AR");
 const desdeEtapa = (o) => ({ en_deposito_origen: o.enOrigen, en_preparacion: o.enOrigen, en_transito: o.despachada, arribo_argentina: o.enArgentina, en_aduana: o.enArgentina, entregada: o.lista, operacion_cerrada: o.cerrada }[o.estado] || o.creada);
 
 const CSS = `
-.op-fila{display:grid;grid-template-columns:92px minmax(0,1.5fr) minmax(0,1fr) 96px 104px;gap:14px;align-items:center;width:100%;padding:13px 4px;background:transparent;border:none;border-top:1px solid ${C.line};color:${C.txt};font-family:inherit;text-align:left;cursor:pointer}
-.op-fila:hover{background:rgba(255,255,255,0.025)}
 .op-cod{font-family:${MONO};font-size:13px;font-weight:700;color:${C.goldHi}}
 .op-cli{min-width:0}.op-cli b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.op-cli span,.op-can{display:block;font-size:12px;color:${C.mute};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.op-can b{display:block;font-size:12.5px;font-weight:600;color:${C.sub}}
+.op-cli span{display:block;font-size:12px;color:${C.mute};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .op-num{font-size:12.5px;color:${C.sub};text-align:right;white-space:nowrap}.op-num b{display:block;font-family:${MONO};font-size:13px;color:${C.txt};font-weight:700}
-.op-sep{display:flex;align-items:center;gap:10px;margin:30px 0 4px;font-size:10.5px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}
-.op-sep i{width:7px;height:7px;border-radius:50%}.op-sep em{font-style:normal;color:${C.mute}}
 .op-det{padding:6px 4px 22px 110px;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:34px}
 .op-lb{display:block;margin:0 0 9px;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:${C.mute}}
 .op-ev{display:grid;grid-template-columns:92px minmax(0,1fr);gap:12px;padding:7px 0;font-size:13px;line-height:1.4}
@@ -58,20 +53,10 @@ const CSS = `
 .op-pasos i.h{background:var(--c)}.op-pasos i.a{background:linear-gradient(90deg,var(--c),rgba(255,255,255,.09))}
 .op-pasos em{display:block;margin-top:7px;font-style:normal;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:${C.mute};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .op-pasos em.a{color:var(--c)}
-.op-tab{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(212px,1fr);gap:0;overflow-x:auto;border-top:1px solid ${C.lineHi};padding-bottom:10px}
-.op-col{border-left:1px solid ${C.line};padding:0 12px 6px;min-width:0}.op-col:first-child{border-left:none;padding-left:2px}
-.op-col h4{display:flex;align-items:baseline;gap:8px;margin:14px 0 10px;font-size:10.5px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
-.op-col h4 b{font-size:20px;letter-spacing:-.02em;color:${C.txt};font-variant-numeric:tabular-nums}
-.op-tj{display:block;width:100%;padding:10px 0 11px;background:none;border:none;border-top:1px solid ${C.line};text-align:left;font-family:inherit;color:${C.txt};cursor:pointer}
-.op-tj:hover b{color:${C.goldHi}}.op-tj.on{box-shadow:inset 2px 0 0 ${C.goldHi};padding-left:9px}
-.op-tj code{font-family:${MONO};font-size:11.5px;font-weight:700;color:${C.goldHi}}.op-tj small{float:right;font-size:11px;color:${C.mute};font-variant-numeric:tabular-nums}
-.op-tj b{display:block;margin-top:4px;font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.op-tj span{display:block;margin-top:2px;font-size:11.5px;color:${C.mute};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (max-width:820px){
  .op-tira{grid-template-columns:repeat(3,minmax(0,1fr))}.op-tira button:nth-child(4){border-left:none}.op-tira button:nth-child(n+4){border-top:1px solid ${C.line}}.op-tira b{font-size:26px}
  .op-ruta{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px}.op-ruta .op-pasos{grid-column:1 / -1;grid-row:3}.op-ruta .op-pasos em{display:none}.op-ruta .op-num.b{display:none}
- .op-fila{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;padding:13px 2px}
- .op-cod{grid-column:1;grid-row:1}.op-cli{grid-column:1;grid-row:2}.op-can{grid-column:1;grid-row:3}
+ .op-cod{grid-column:1;grid-row:1}.op-cli{grid-column:1;grid-row:2}
  .op-num{grid-column:2}.op-num.a{grid-row:1}.op-num.b{grid-row:2 / span 2;align-self:start}
  .op-det{padding:4px 2px 20px;grid-template-columns:minmax(0,1fr);gap:22px}
 }`;
@@ -111,97 +96,40 @@ const TRAMOS = ["Origen", "En viaje", "Argentina", "Aduana", "Para retirar"];
 const TRAMO = { pendiente: 0, en_deposito_origen: 0, en_preparacion: 0, en_transito: 1, arribo_argentina: 2, en_aduana: 3, entregada: 4, operacion_cerrada: 5 };
 const GRUPOS = [{ k: "origen", l: "En origen", t: 0 }, { k: "viaje", l: "En viaje", t: 1 }, { k: "argentina", l: "En Argentina", t: 2 }, { k: "aduana", l: "En aduana", t: 3 }, { k: "retirar", l: "Para retirar", t: 4 }, { k: "cerradas", l: "Cerradas · 60 días", t: 5 }];
 
-// soloVendedor: la ficha del vendedor en el admin muestra solo las de ese vendedor. diseno: "b" | "c"
-// son los diseños alternativos en prueba (?op=b / ?op=c en la dirección).
-export default function Operaciones({ ctx, soloVendedor = null, diseno: disenoFijo = null }) {
+// soloVendedor: la ficha del vendedor en el admin muestra solo las de ese vendedor.
+// La tira de etapas con el número grande filtra al tocar, y cada carga muestra su recorrido.
+export default function Operaciones({ ctx, soloVendedor = null }) {
   const [data, setData] = useState(null);
-  const [diseno] = useState(() => { if (disenoFijo) return disenoFijo; try { const x = new URLSearchParams(window.location.search).get("op"); return x === "b" || x === "c" ? x : "a"; } catch { return "a"; } });
-  const [q, setQ] = useState(""); const [ver, setVer] = useState("curso"); const [vend, setVend] = useState(soloVendedor || "todos"); const [abierta, setAbierta] = useState(null);
+  const [q, setQ] = useState(""); const [vend, setVend] = useState(soloVendedor || "todos"); const [abierta, setAbierta] = useState(null);
   const [grupo, setGrupo] = useState(null);
   useEffect(() => { api("/api/crm/operaciones").then((r) => setData(r?.error ? { error: r.error, ops: [] } : r)); }, []);
   const ops = data?.ops || []; const vendedores = soloVendedor ? [] : data?.vendedores || [];
   const nombreV = useMemo(() => Object.fromEntries(vendedores.map((v) => [v.id, v.nombre])), [vendedores]);
-  const filtradas = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return ops.filter((o) => (vend === "todos" || o.vendedor === vend) && (t ? `${o.codigo} ${o.cliente} ${o.clienteCodigo} ${o.empresa} ${o.descripcion} ${o.guia}`.toLowerCase().includes(t) : ver === "cerradas" ? o.estado === "operacion_cerrada" : ver === "retirar" ? o.estado === "entregada" : o.estado !== "operacion_cerrada"));
-  }, [ops, q, ver, vend]);
-  const deVend = ops.filter((o) => vend === "todos" || o.vendedor === vend);
-  const cuenta = { curso: deVend.filter((o) => o.estado !== "operacion_cerrada").length, retirar: deVend.filter((o) => o.estado === "entregada").length, cerradas: deVend.filter((o) => o.estado === "operacion_cerrada").length };
   if (!data) return <div style={{ padding: 40, color: C.mute, fontSize: 14 }}>Cargando…</div>;
-  const buscador = <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por cliente, operación o guía" style={{ ...inp, marginBottom: 14 }} data-enter-libre="1" />;
-  const porVend = vendedores.length > 1 ? <Chips value={vend} onChange={setVend} items={[{ k: "todos", l: "De todos" }, ...vendedores.map((v) => ({ k: v.id, l: v.nombre.split(" ")[0], n: ops.filter((o) => o.vendedor === v.id && o.estado !== "operacion_cerrada").length }))]} /> : null;
-  const vacio = <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{deVend.length === 0 ? (soloVendedor ? "Todavía no tiene operaciones de sus clientes." : "Todavía no hay operaciones de tus clientes.") : "Nada con ese filtro."}</p>;
+  const deVend = ops.filter((o) => vend === "todos" || o.vendedor === vend);
   const t = q.trim().toLowerCase();
   const busca = (o) => !t || `${o.codigo} ${o.cliente} ${o.clienteCodigo} ${o.empresa} ${o.descripcion} ${o.guia}`.toLowerCase().includes(t);
   const sub = (o) => [o.clienteCodigo, vend === "todos" && vendedores.length > 1 ? (nombreV[o.vendedor] || "").split(" ")[0] : "", o.descripcion].filter(Boolean).join(" · ");
   const dias = (o) => { const dd = diasDesde(desdeEtapa(o)); return dd === null ? "—" : dd === 0 ? "hoy" : `${dd} d`; };
-  const avisos = (o) => <>{o.retenida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Retenida</i>}{o.perdida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Decomisada</i>}</>;
-
-  // Diseño C: la tira de etapas con el número grande (filtra al tocar) y cada carga con su recorrido.
-  if (diseno === "c") {
-    const cuentaG = (g) => deVend.filter((o) => (TRAMO[o.estado] ?? 0) === g.t).length;
-    const lista = deVend.filter((o) => busca(o) && (t ? true : grupo ? (TRAMO[o.estado] ?? 0) === GRUPOS.find((g) => g.k === grupo).t : o.estado !== "operacion_cerrada")).sort((a, b) => (TRAMO[b.estado] ?? 0) - (TRAMO[a.estado] ?? 0) || String(a.eta || "9").localeCompare(String(b.eta || "9")));
-    return <div>
-      <style>{CSS}</style>
-      <div className="op-tira">{GRUPOS.map((g) => <button key={g.k} type="button" className={grupo === g.k ? "on" : ""} onClick={() => setGrupo(grupo === g.k ? null : g.k)}><b style={{ color: g.t === 4 && cuentaG(g) > 0 ? "#86efac" : undefined }}>{cuentaG(g)}</b><span>{g.l}</span></button>)}</div>
-      {buscador}{porVend}
-      {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
-      {!data.error && lista.length === 0 && vacio}
-      {lista.map((o) => { const tr = TRAMO[o.estado] ?? 0; const e = etapa(o.estado); const on = abierta === o.id;
-        return <div key={o.id}>
-          <button type="button" className="op-ruta" onClick={() => setAbierta(on ? null : o.id)}>
-            <span className="op-cod">{o.codigo}</span>
-            <span className="op-cli"><b>{o.cliente}{avisos(o)}</b><span>{[CANAL[o.canal] || o.canal, sub(o)].filter(Boolean).join(" · ")}</span></span>
-            <span className="op-pasos" style={{ "--c": e.c }}>{TRAMOS.map((n, i) => <span key={n}><i className={i < tr ? "h" : i === tr ? "a" : ""} /><em className={i === tr ? "a" : ""}>{i === tr && tr === 0 ? e.l : n}</em></span>)}</span>
-            <span className="op-num a"><b>{dias(o)}</b>en la etapa</span>
-            <span className="op-num b"><b>{o.eta ? dia(o.eta) : "—"}</b>llegada est.</span>
-          </button>
-          {on && <Detalle o={o} ir={ctx.ir} />}
-        </div>; })}
-    </div>;
-  }
-
-  // Diseño B: tablero, una columna por etapa.
-  if (diseno === "b") {
-    const cols = ETAPAS.filter((e) => e.k !== "operacion_cerrada").map((e) => ({ ...e, ops: deVend.filter((o) => o.estado === e.k && busca(o)) }));
-    const sel = abierta ? ops.find((o) => o.id === abierta) : null;
-    return <div>
-      <style>{CSS}</style>
-      {buscador}{porVend}
-      {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
-      {!data.error && ops.length === 0 ? vacio : <div className="op-tab">{cols.map((c) => <div key={c.k} className="op-col">
-        <h4 style={{ color: c.c }}><b>{c.ops.length}</b>{c.l}</h4>
-        {c.ops.map((o) => <button key={o.id} type="button" className={`op-tj${abierta === o.id ? " on" : ""}`} onClick={() => setAbierta(abierta === o.id ? null : o.id)}>
-          <code>{o.codigo}</code><small>{dias(o)}</small>
-          <b>{o.cliente}{avisos(o)}</b>
-          <span>{[CANAL[o.canal] || o.canal, o.eta ? `llega ${dia(o.eta)}` : ""].filter(Boolean).join(" · ")}</span>
-        </button>)}
-      </div>)}</div>}
-      {sel && <div style={{ marginTop: 18, borderTop: `1px solid ${C.lineHi}`, paddingTop: 14 }}><div style={{ display: "flex", gap: 12, alignItems: "baseline", padding: "0 4px 8px" }}><span className="op-cod">{sel.codigo}</span><b style={{ fontSize: 15 }}>{sel.cliente}</b><span style={{ fontSize: 12.5, color: C.mute }}>{sub(sel)}</span></div><Detalle o={sel} ir={ctx.ir} /></div>}
-    </div>;
-  }
-
+  const cuentaG = (g) => deVend.filter((o) => (TRAMO[o.estado] ?? 0) === g.t).length;
+  const lista = deVend.filter((o) => busca(o) && (t ? true : grupo ? (TRAMO[o.estado] ?? 0) === GRUPOS.find((g) => g.k === grupo).t : o.estado !== "operacion_cerrada")).sort((a, b) => (TRAMO[b.estado] ?? 0) - (TRAMO[a.estado] ?? 0) || String(a.eta || "9").localeCompare(String(b.eta || "9")));
   return <div>
     <style>{CSS}</style>
-    {buscador}
-    <Chips value={ver} onChange={setVer} items={[{ k: "curso", l: "En curso", n: cuenta.curso }, { k: "retirar", l: "Para retirar", n: cuenta.retirar }, { k: "cerradas", l: "Cerradas (60 días)", n: cuenta.cerradas }]} />
-    {porVend}
+    <div className="op-tira">{GRUPOS.map((g) => <button key={g.k} type="button" className={grupo === g.k ? "on" : ""} onClick={() => setGrupo(grupo === g.k ? null : g.k)}><b style={{ color: g.t === 4 && cuentaG(g) > 0 ? "#86efac" : undefined }}>{cuentaG(g)}</b><span>{g.l}</span></button>)}</div>
+    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por cliente, operación o guía" style={{ ...inp, marginBottom: 14 }} data-enter-libre="1" />
+    {vendedores.length > 1 && <Chips value={vend} onChange={setVend} items={[{ k: "todos", l: "De todos" }, ...vendedores.map((v) => ({ k: v.id, l: v.nombre.split(" ")[0], n: ops.filter((o) => o.vendedor === v.id && o.estado !== "operacion_cerrada").length }))]} />}
     {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
-    {!data.error && filtradas.length === 0 && vacio}
-    {ETAPAS.map((e) => { const g = filtradas.filter((o) => o.estado === e.k); if (!g.length) return null;
-      return <div key={e.k}>
-        <div className="op-sep" style={{ color: e.c }}><i style={{ background: e.c }} />{e.l}<em>{g.length}</em></div>
-        {g.map((o) => { const dd = diasDesde(desdeEtapa(o)); const on = abierta === o.id;
-          return <div key={o.id}>
-            <button type="button" className="op-fila" onClick={() => setAbierta(on ? null : o.id)}>
-              <span className="op-cod">{o.codigo}</span>
-              <span className="op-cli"><b>{o.cliente}{o.retenida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Retenida</i>}{o.perdida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Decomisada</i>}</b><span>{[o.clienteCodigo, vend === "todos" && vendedores.length > 1 ? (nombreV[o.vendedor] || "").split(" ")[0] : "", o.descripcion].filter(Boolean).join(" · ")}</span></span>
-              <span className="op-can"><b>{CANAL[o.canal] || o.canal}</b>{[o.vuelo, o.guia].filter(Boolean).join(" · ")}</span>
-              <span className="op-num a"><b>{dd === null ? "—" : dd === 0 ? "hoy" : `${dd} d`}</b>en la etapa</span>
-              <span className="op-num b"><b>{o.eta ? dia(o.eta) : "—"}</b>llegada est.</span>
-            </button>
-            {on && <Detalle o={o} ir={ctx.ir} />}
-          </div>; })}
+    {!data.error && lista.length === 0 && <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{deVend.length === 0 ? (soloVendedor ? "Todavía no tiene operaciones de sus clientes." : "Todavía no hay operaciones de tus clientes.") : "Nada con ese filtro."}</p>}
+    {lista.map((o) => { const tr = TRAMO[o.estado] ?? 0; const e = etapa(o.estado); const on = abierta === o.id;
+      return <div key={o.id}>
+        <button type="button" className="op-ruta" onClick={() => setAbierta(on ? null : o.id)}>
+          <span className="op-cod">{o.codigo}</span>
+          <span className="op-cli"><b>{o.cliente}{o.retenida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Retenida</i>}{o.perdida && <i className="op-aviso" style={{ fontStyle: "normal" }}>Decomisada</i>}</b><span>{[CANAL[o.canal] || o.canal, sub(o)].filter(Boolean).join(" · ")}</span></span>
+          <span className="op-pasos" style={{ "--c": e.c }}>{TRAMOS.map((n, i) => <span key={n}><i className={i < tr ? "h" : i === tr ? "a" : ""} /><em className={i === tr ? "a" : ""}>{i === tr && tr === 0 ? e.l : n}</em></span>)}</span>
+          <span className="op-num a"><b>{dias(o)}</b>en la etapa</span>
+          <span className="op-num b"><b>{o.eta ? dia(o.eta) : "—"}</b>llegada est.</span>
+        </button>
+        {on && <Detalle o={o} ir={ctx.ir} />}
       </div>; })}
   </div>;
 }

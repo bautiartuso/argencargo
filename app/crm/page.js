@@ -115,6 +115,7 @@ const ICON = {
   cuenta: ["M3 6h18v12H3z", "M3 10h18", "M7 15h4"],
   pagos: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20", "M12 2a15 15 0 0 0 0 20"],
   fuera: ["M7 17L17 7", "M9 7h8v8"],
+  salir: ["M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4", "M16 17l5-5-5-5", "M21 12H9"],
 };
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
@@ -152,6 +153,12 @@ function Shell({ sesion, perfil, onLogout }) {
   });
   const [menu, setMenu] = useState(false);
   const [sinLeer, setSinLeer] = useState(0);
+  const [verPerfil, setVerPerfil] = useState(false);
+  const [misLineas, setMisLineas] = useState(null);
+  useEffect(() => {
+    if (!verPerfil || misLineas !== null) return;
+    fetch("/api/crm/conectar", { cache: "no-store" }).then((r) => r.json()).then((r) => setMisLineas((Array.isArray(r?.numeros) ? r.numeros : []).filter((n) => perfil.role !== "admin" || !n.vendedor_id || n.vendedor_id === perfil.id))).catch(() => setMisLineas([]));
+  }, [verPerfil, misLineas, perfil.role, perfil.id]);
   // Preguntas del vendedor que esperan respuesta (globo rojo en Chatbot, solo para el admin).
   const [sinResponder, setSinResponder] = useState(0);
   useEffect(() => { if (perfil.role !== "admin") return; dq("crm_respuestas", { token, filters: "?select=id&estado=eq.pendiente" }).then((r) => setSinResponder(Array.isArray(r) ? r.length : 0)); }, [token, perfil.role]);
@@ -197,6 +204,27 @@ function Shell({ sesion, perfil, onLogout }) {
   else cuerpo = <Chats ctx={ctx} inicial={nav.id || null} borrador={nav.borrador || ""} />;
 
   const iniciales = (perfil.email || "AC").slice(0, 2).toUpperCase();
+  const rolNombre = perfil.role === "admin" ? "Administrador" : perfil.is_vendedor ? "Vendedor" : "Empleado";
+  const nombrePila = (perfil.nombre || "").trim().split(" ")[0] || rolNombre;
+  // Perfil: se abre tocando el nombre. Trae el número de WhatsApp de la persona recién al abrirlo.
+  const filaPerfil = { display: "flex", justifyContent: "space-between", gap: 14, padding: "9px 0", borderTop: "1px solid rgba(255,255,255,0.07)", fontSize: 13 };
+  const botonPerfil = { display: "block", width: "100%", boxSizing: "border-box", textAlign: "center", padding: "9px 10px", marginTop: 8, fontSize: 12.5, fontWeight: 650, background: "transparent", border: "1px solid rgba(255,255,255,0.12)", borderRadius: 9, color: "rgba(255,255,255,0.8)", cursor: "pointer", fontFamily: "inherit", textDecoration: "none" };
+  const tarjetaPerfil = verPerfil && <>
+    <div onClick={() => setVerPerfil(false)} style={{ position: "fixed", inset: 0, zIndex: 60 }} />
+    <div style={{ position: "fixed", left: 10, bottom: 60, width: 268, maxWidth: "calc(100vw - 20px)", boxSizing: "border-box", zIndex: 61, padding: "18px 18px 16px", borderRadius: 14, background: "#0F1E36", border: "1px solid rgba(255,255,255,0.12)", boxShadow: "0 22px 60px rgba(0,0,0,0.55)", color: "#fff" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14 }}>
+        <span style={{ width: 44, height: 44, flexShrink: 0, borderRadius: "50%", background: "linear-gradient(135deg, rgba(184,149,106,0.28), rgba(184,149,106,0.08))", border: "1px solid rgba(184,149,106,0.3)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800, fontSize: 15, color: C.goldHi }}>{iniciales}</span>
+        <div style={{ minWidth: 0 }}>
+          <p style={{ margin: 0, fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>{perfil.nombre || rolNombre}</p>
+          <p style={{ margin: "3px 0 0", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.12em", textTransform: "uppercase", color: C.goldHi }}>{rolNombre}</p>
+        </div>
+      </div>
+      <div style={filaPerfil}><span style={{ color: "rgba(255,255,255,0.5)" }}>Mail</span><b style={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere", textAlign: "right" }}>{perfil.email}</b></div>
+      <div style={filaPerfil}><span style={{ color: "rgba(255,255,255,0.5)" }}>WhatsApp</span><b style={{ fontWeight: 600, textAlign: "right" }}>{misLineas === null ? "…" : misLineas.length ? misLineas.map((n) => <span key={n.phone_number_id} style={{ display: "block" }}>{n.display_phone || n.phone_number_id}{n.status && n.status !== "conectado" ? ` · ${n.status}` : ""}</span>) : "Sin número conectado"}</b></div>
+      {perfil.role === "admin" && <button type="button" onClick={() => { setVerPerfil(false); verComo(!comoVendedor); }} style={{ ...botonPerfil, marginTop: 14, ...(comoVendedor ? { borderColor: "rgba(184,149,106,0.45)", color: C.goldHi } : {}) }}>{comoVendedor ? "Volver a mi vista" : "Ver como vendedor"}</button>}
+      {!vendedor && <a href="/admin" style={{ ...botonPerfil, ...(perfil.role === "admin" ? {} : { marginTop: 14 }) }}>Ir al admin</a>}
+    </div>
+  </>;
   const barra = <>
     <div style={{ padding: "18px 16px 14px", borderBottom: "1px solid rgba(255,255,255,0.06)", display: "flex", flexDirection: "column", alignItems: "center", gap: 10, position: "relative" }}>
       <img src={LOGO} alt="Argencargo" style={{ width: "100%", height: "auto", maxHeight: 40, objectFit: "contain" }} />
@@ -215,17 +243,12 @@ function Shell({ sesion, perfil, onLogout }) {
         </button>; })}
       </div>)}
     </nav>
-    <div style={{ padding: "12px 12px", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-        <div style={{ width: 34, height: 34, flexShrink: 0, borderRadius: "50%", background: "linear-gradient(135deg, rgba(184,149,106,0.22), rgba(184,149,106,0.08))", border: "1px solid rgba(184,149,106,0.25)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 12, color: C.goldHi }}>{iniciales}</div>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontSize: 12.5, fontWeight: 600, color: "#fff", margin: 0 }}>{perfil.nombre || (admin ? "Admin" : vendedor ? "Vendedor" : "Empleado")}</p>
-          <p style={{ fontSize: 10.5, color: "rgba(255,255,255,0.4)", margin: "1px 0 0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{perfil.email}</p>
-        </div>
-      </div>
-      {perfil.role === "admin" && <button onClick={() => verComo(!comoVendedor)} style={{ width: "100%", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, background: comoVendedor ? "rgba(184,149,106,0.12)" : "transparent", border: `1px solid ${comoVendedor ? "rgba(184,149,106,0.4)" : "rgba(255,255,255,0.08)"}`, borderRadius: 8, color: comoVendedor ? C.goldHi : "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, fontFamily: "inherit" }}>{comoVendedor ? "Volver a mi vista" : "Ver como vendedor"}</button>}
-      {!vendedor && <a href="/admin" style={{ display: "block", textAlign: "center", padding: "8px 10px", marginBottom: 6, fontSize: 11.5, border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", textDecoration: "none", fontWeight: 600 }}>Ir al admin</a>}
-      <button onClick={onLogout} style={{ width: "100%", padding: "8px 10px", fontSize: 11.5, background: "transparent", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, color: "rgba(255,255,255,0.55)", cursor: "pointer", fontWeight: 600, letterSpacing: "0.04em", fontFamily: "inherit" }}>Cerrar sesión</button>
+    <div style={{ padding: "9px 8px", borderTop: "1px solid rgba(255,255,255,0.06)", display: "flex", alignItems: "center", gap: 4 }}>
+      <button type="button" onClick={() => setVerPerfil((x) => !x)} aria-label="Mi perfil" style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 9, padding: "5px 6px", background: verPerfil ? "rgba(255,255,255,0.06)" : "transparent", border: "none", borderRadius: 9, cursor: "pointer", fontFamily: "inherit", textAlign: "left" }}>
+        <span style={{ width: 30, height: 30, flexShrink: 0, borderRadius: "50%", background: "linear-gradient(135deg, rgba(184,149,106,0.22), rgba(184,149,106,0.08))", border: "1px solid rgba(184,149,106,0.25)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 11, color: C.goldHi }}>{iniciales}</span>
+        <span style={{ fontSize: 13, fontWeight: 650, color: "#fff", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{nombrePila}</span>
+      </button>
+      <button type="button" onClick={onLogout} aria-label="Cerrar sesión" title="Cerrar sesión" style={{ width: 34, height: 34, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "transparent", border: "none", borderRadius: 9, cursor: "pointer" }}><Ico k="salir" c="rgba(255,255,255,0.5)" s={17} /></button>
     </div>
   </>;
 
@@ -246,6 +269,7 @@ function Shell({ sesion, perfil, onLogout }) {
       <div onClick={() => setMenu(false)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 40 }} />
       <aside style={{ position: "fixed", left: 0, top: 0, bottom: 0, width: 270, background: "#0b1729", borderRight: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", zIndex: 41 }}>{barra}</aside>
     </>}
+    {tarjetaPerfil}
     <main style={{ marginLeft: movil ? 0 : ANCHO_MENU, padding: ancho ? 0 : movil ? "16px 14px 40px" : "26px 30px 48px" }}>
       <div style={{ maxWidth: ancho ? "none" : 1240, margin: "0 auto" }}>{cuerpo}</div>
     </main>
