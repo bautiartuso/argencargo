@@ -159,6 +159,7 @@ export const ok = (r) => Array.isArray(r) ? r.length > 0 : !!(r && !r.code && !r
 export const uploadProductPhoto = async (file, token) => {
   if (!file) return null;
   file = await comprimirImagen(file);
+  if (!file || !file.size) return null;
   const ext = (file.name?.split(".").pop() || "jpg").toLowerCase();
   const path = `gi-prod/${Date.now()}_${Math.random().toString(36).slice(2, 9)}.${ext}`;
   const fresh = await ensureFresh(token);

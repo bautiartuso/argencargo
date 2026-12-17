@@ -115,7 +115,7 @@ function usePegarFoto(activo,onFile){
   const ref=useRef(onFile);ref.current=onFile;
   useEffect(()=>{
     if(!activo)return;
-    const h=(e)=>{if(e.defaultPrevented)return;const cd=e.clipboardData;let f=[...(cd?.files||[])].find(x=>x.type?.startsWith("image/"));if(!f){const it=[...(cd?.items||[])].find(x=>x.kind==="file"&&x.type?.startsWith("image/"));f=it?it.getAsFile():null;}if(!f)return;if(!f.name||f.name==="image.png"){try{f=new File([f],`foto_${Date.now()}.${(f.type.split("/")[1]||"png").replace("jpeg","jpg")}`,{type:f.type});}catch(_){}}e.preventDefault();ref.current&&ref.current(f);};
+    const h=(e)=>{if(e.defaultPrevented)return;const cd=e.clipboardData;const imgs=[...(cd?.files||[])].filter(x=>x.type?.startsWith("image/"));for(const it of [...(cd?.items||[])])if(it.kind==="file"&&it.type?.startsWith("image/")){const g=it.getAsFile();if(g)imgs.push(g);}let f=imgs.find(x=>x.size>0)||imgs[0];if(!f)return;if(!f.name||f.name==="image.png"){try{f=new File([f],`foto_${Date.now()}.${(f.type.split("/")[1]||"png").replace("jpeg","jpg")}`,{type:f.type});}catch(_){}}e.preventDefault();ref.current&&ref.current(f);};
     window.addEventListener("paste",h);return()=>window.removeEventListener("paste",h);
   },[activo]);
 }
@@ -127,7 +127,11 @@ const uploadPackagePhoto=async(file,token)=>{
   if(!file)return null;
   // Se comprime antes de subir: las fotos salen del celular en 4032px y 2 MB, y para verificar
   // un bulto alcanza con 1600px. Si la compresion falla se sube el original.
+  // Una imagen copiada desde algunas apps llega vacía (0 bytes): no se sube, así el aviso de error
+  // aparece en el momento y no queda un bulto con una foto que no abre (17/12/2026).
+  if(!file.size)return null;
   file=await comprimirImagen(file);
+  if(!file||!file.size)return null;
   const ext=(file.name?.split(".").pop()||"jpg").toLowerCase();
   const path=`${Date.now()}_${Math.random().toString(36).slice(2,9)}.${ext}`;
   const fresh=await ensureFreshToken(token);
@@ -504,6 +508,7 @@ const I18N={
     mark_all_read:"Marcar todas leídas",
     no_notifs:"Sin notificaciones",
     upload_failed:"Error al subir foto. Intentá de nuevo.",
+    photo_empty:"La foto llegó vacía. Adjuntala de nuevo desde el archivo.",
     photo_uploaded:"Foto subida ✓",
     // Stats / saludo
     greet_morning:"Buenos días",
@@ -924,6 +929,7 @@ const I18N={
     mark_all_read:"全部标记为已读",
     no_notifs:"无通知",
     upload_failed:"上传失败，请重试。",
+    photo_empty:"照片是空的，请重新从文件上传。",
     photo_uploaded:"照片已上传 ✓",
     // Stats / saludo
     greet_morning:"早上好",
@@ -3001,7 +3007,7 @@ function NewPackageForm({token,lang,t,agentId,origin:originAgente="China",claim=
   const [bultoFoco,setBultoFoco]=useState(null);
   usePegarFoto(true,(f)=>{const i=bultoFoco!=null&&bultos[bultoFoco]?bultoFoco:Math.max(0,bultos.findIndex(b=>!b.photos.length));addFotos(i,[f]);});
   // Varias fotos por bulto (03/11/2026): cada una con su vista previa; se suben todas al guardar.
-  const addFotos=(i,files)=>{[...files].filter(f=>f&&(!f.type||f.type.startsWith("image/"))).forEach(file=>{const reader=new FileReader();reader.onload=ev=>setBultos(p=>p.map((b,j)=>j===i?{...b,photos:[...b.photos,{file,preview:ev.target.result}]}:b));reader.readAsDataURL(file);});};
+  const addFotos=(i,files)=>{const todas=[...files].filter(f=>f&&(!f.type||f.type.startsWith("image/")));if(todas.some(f=>!f.size))toast(t.photo_empty,"error");todas.filter(f=>f.size>0).forEach(file=>{const reader=new FileReader();reader.onload=ev=>setBultos(p=>p.map((b,j)=>j===i?{...b,photos:[...b.photos,{file,preview:ev.target.result}]}:b));reader.readAsDataURL(file);});};
   const rmFoto=(i,k)=>setBultos(p=>p.map((b,j)=>j===i?{...b,photos:b.photos.filter((_,x)=>x!==k)}:b));
   // Una foto que falla no voltea el alta: el bulto entra con las que subieron y el agente reintenta después.
   const subirFotosBulto=async(b)=>{const urls=[];for(const x of b.photos){try{const u=await uploadPackagePhoto(x.file,token);if(u)urls.push(u);}catch(e){console.error("foto bulto",e);}}return urls;};
