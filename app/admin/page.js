@@ -18935,7 +18935,10 @@ function QuotesList({token,abrirId,onAbierta}){
     if(!selQuote)return;
     await saveQuoteEdit();
     const tok=selQuote.public_token||`${Date.now().toString(36)}${Math.random().toString(36).slice(2,12)}`;
-    const body={public_token:tok,sent_at:new Date().toISOString(),expires_at:new Date(Date.now()+7*864e5).toISOString()};
+    // Confirmada por LCL/FCL pero sin operación (se borró, o no llegó a crearse): regenerar el link
+    // la vuelve a abrir, así se confirma de nuevo y la operación nace otra vez (17/12/2026).
+    const reabrir=!!selQuote.accepted_at&&!selQuote.operation_id&&selQuote.client_selected_channel==="maritimo_a_china";
+    const body={public_token:tok,sent_at:new Date().toISOString(),expires_at:new Date(Date.now()+7*864e5).toISOString(),...(reabrir?{accepted_at:null,client_selected_channel:null,status:"pending"}:{})};
     await dq("quotes",{method:"PATCH",token,filters:`?id=eq.${selQuote.id}`,body});
     setSelQuote(p=>({...p,...body}));setQuotes(ps=>ps.map(x=>x.id===selQuote.id?{...x,...body}:x));
     const url=`https://argencargo.com.ar/presupuesto/${tok}`;
