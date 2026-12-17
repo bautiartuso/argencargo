@@ -71,7 +71,19 @@ function armarTira({ c, d, admin }) {
 const SIN_CLIENTE = "Todavía no es cliente";
 // Cliente de otro (17/12/2026): el vendedor no ve los clientes ajenos, pero tiene que saber que la
 // persona ya es cliente y de quién. Solo eso: sin operaciones ni plata (/api/crm/quien).
+// Desde el mismo día también sus cargas en curso (código, estado y fecha estimada), para contestarle.
 const textoAjeno = (a) => `Cliente de ${a.de}`;
+const VIA_OP = (ch) => (/^maritimo/.test(String(ch || "")) ? "Marítimo" : /^aereo/.test(String(ch || "")) ? "Aéreo" : "");
+function CargasAjenas({ ops }) {
+  if (!ops?.length) return null;
+  return <div>
+    <Rotulo>En curso</Rotulo>
+    {ops.map((o) => <div key={o.id} style={{ padding: "7px 10px", marginBottom: 4, borderRadius: 10, background: W.caja, fontSize: 12.5 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><b>{o.code}</b><span style={{ color: W.acento, fontWeight: 700 }}>{ESTADO_OP[o.status] || o.status}</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, color: W.sub, marginTop: 2 }}><span>{VIA_OP(o.channel)}</span><span>{o.eta && o.status !== "entregada" ? `llega ${fechaDM(o.eta)}` : ""}</span></div>
+    </div>)}
+  </div>;
+}
 const cuantasImp = (n) => (n ? `${n} ${n === 1 ? "importación" : "importaciones"}` : "sin importaciones");
 // En la tira va con nombre solo si hay una única cuenta con importaciones (con un apellido común hay varias).
 const tiraPuede = (lista) => { const con = (lista || []).filter((x) => x.importaciones > 0); return con.length === 1 ? { txt: `Puede ser ${con[0].nombre} · ${cuantasImp(con[0].importaciones)}` } : con.length > 1 ? { txt: `Puede ser cliente · ${con.length} cuentas parecidas` } : null; };
@@ -83,6 +95,14 @@ function PuedeSer({ lista, onElegir, ocupado }) {
       {x.nombre}<span style={{ display: "block", fontSize: 11.5, fontWeight: 400, color: W.sub, marginTop: 1 }}>{[x.client_code, x.motivo, cuantasImp(x.importaciones)].filter(Boolean).join(" · ")}</span>
     </button>)}
   </div>;
+}
+
+// Lo que se le manda a la extensión por un cliente de otro: sus cargas en la tira (sin plata) y las
+// respuestas rápidas de estado; a la derecha, de quién es.
+function avisoAjeno(a, c) {
+  const d = { ops: a.ops || [] };
+  const t = armarTira({ c: { client_id: 1 }, d, admin: false });
+  return { tira: t.items ? { ...t, der: textoAjeno(a) } : { txt: textoAjeno(a) }, rapidas: armarRapidas({ c: { ...c, name: a.nombre || c?.name }, d, admin: false }) };
 }
 
 const Linea = ({ children, c = W.sub }) => <p style={{ margin: "10px 0 0", fontSize: 13.5, color: c, lineHeight: 1.45 }}>{children}</p>;
@@ -242,7 +262,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
         if (vendedor) {
           const q = await api("/api/crm/quien", { tel: chat.tel }).catch(() => null);
           if (!sigue()) return;
-          if (q?.cliente) { setEst({ v: "ajeno", cl: q.cliente }); avisar({ tira: { txt: textoAjeno(q.cliente) }, rapidas: armarRapidas({ c: { name: q.cliente.nombre }, d: null, admin }) }, q.cliente.nombre || chat.nombre); return; }
+          if (q?.cliente) { setEst({ v: "ajeno", cl: q.cliente }); avisar(avisoAjeno(q.cliente, { name: chat.nombre }), q.cliente.nombre || chat.nombre); return; }
         }
         setEst({ v: "sinFicha" }); avisar({ tira: { txt: SIN_CLIENTE }, rapidas: armarRapidas({ c: { name: chat.nombre }, d: null, admin }) }, chat.nombre);
         return;
@@ -272,7 +292,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
       if (!sigue || !r?.cliente) return;
       setAjeno(r.cliente);
       const u = ultimo.current;
-      if (u?.datos) avisarRef.current({ ...u.datos, tira: { txt: textoAjeno(r.cliente) } }, u.nombre);
+      if (u?.datos) avisarRef.current({ ...u.datos, ...avisoAjeno(r.cliente, estRef.current?.c) }, r.cliente.nombre || u.nombre);
     }).catch(() => {});
     return () => { sigue = false; };
   }, [vendedor, fichaId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -324,7 +344,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
   const crearSuelta = async () => { setCreando(true); const f = await crearFicha({ tel: chat.tel, waNombre: chat.nombre }); setCreando(false); if (f) setEst({ v: "ficha", c: f }); };
   const noEs = () => { recordar(claveChat(chat), null); setEst({ v: "elegir" }); avisar({ tira: null, rapidas: [] }, chat.nombre); };
   const alCambiar = (p) => setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...p } } : e));
-  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; const t0 = armarTira({ c: est.c, d, admin }); avisar({ tira: ajenoRef.current ? { txt: textoAjeno(ajenoRef.current) } : (t0?.txt === SIN_CLIENTE && tiraPuede(candsRef.current)) || t0, rapidas: armarRapidas({ c: est.c, d, admin }), primero: [{ l: "¿Qué responder?", a: "responder" }], acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
+  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; const t0 = armarTira({ c: est.c, d, admin }); const aj = ajenoRef.current ? avisoAjeno(ajenoRef.current, est.c) : null; avisar({ tira: aj ? aj.tira : (t0?.txt === SIN_CLIENTE && tiraPuede(candsRef.current)) || t0, rapidas: aj ? aj.rapidas : armarRapidas({ c: est.c, d, admin }), primero: [{ l: "¿Qué responder?", a: "responder" }], acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
 
   // ¿Qué responder?: la extensión avisa que tocaron el botón; se arma el borrador y vuelve para que lo
   // escriba en la caja. Siempre se contesta (aunque sea con un aviso) para que el botón no quede esperando.
@@ -343,6 +363,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
   let cuerpo;
   if (est.v === "cargando") cuerpo = <Linea c={W.mute}>Cargando…</Linea>;
   else if (est.v === "ficha") cuerpo = <>
+    {ajeno?.ops?.length > 0 && <div style={{ marginBottom: 18 }}><CargasAjenas ops={ajeno.ops} /></div>}
     {!ajeno && !est.c.client_id && cands?.length > 0 && <div style={{ marginBottom: 18 }}><PuedeSer lista={cands} onElegir={usarCuenta} ocupado={creando} /></div>}
     <Ficha key={`${est.c.id}:${est.c.client_id || ""}`} ctx={ctx} c={est.c} onChange={alCambiar} onDatos={alDatos} onProducto={alProducto} wa sinTag clienteDe={ajeno ? [ajeno.nombre, ajeno.client_code].filter(Boolean).join(" · ") + ` · cliente de ${ajeno.de}` : ""} />
     {est.deshacer && <button type="button" onClick={noEsCuenta} style={{ marginTop: 16, display: "block", background: "transparent", border: "none", padding: 0, color: W.mute, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>No es esta cuenta</button>}
@@ -352,6 +373,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
     <p style={{ margin: 0, fontSize: 19, fontWeight: 600 }}>{est.cl.nombre || chat.nombre || fmtTel(chat.tel)}</p>
     <p style={{ margin: "2px 0 0", fontSize: 13.5, color: W.sub }}>{fmtTel(chat.tel)}</p>
     <Linea c={W.txt}>{textoAjeno(est.cl)}{est.cl.client_code ? ` · ${est.cl.client_code}` : ""}</Linea>
+    <CargasAjenas ops={est.cl.ops} />
   </>;
   else if (est.v === "sinFicha") cuerpo = <>
     <p style={{ margin: 0, fontSize: 19, fontWeight: 600 }}>{chat.nombre || fmtTel(chat.tel)}</p>
