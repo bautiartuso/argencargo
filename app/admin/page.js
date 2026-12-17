@@ -8599,11 +8599,13 @@ function EstadisticasPanel({token}){
   const pl=(n,s,p)=>`${n} ${n===1?s:p}`;
   const porOrigen=agrupar(aer,"o").map(x=>({k:x.k,v:x.v,c:EST_ORIGEN_COL[x.k],etiqueta:<>{punto(EST_ORIGEN_COL[x.k])}{x.k==="Pakistan"?"Pakistán":x.k}</>,extra:pl(x.via.size,"vuelo","vuelos")}));
   const porCourier=agrupar(aer,"k").map(x=>({k:x.k,v:x.v,etiqueta:["dhl","fedex","ups"].includes(String(x.k).toLowerCase())?<CarrierLogo k={String(x.k).toLowerCase()} alto={18}/>:x.k,extra:pl(x.via.size,"vuelo","vuelos")}));
-  const porCanal=agrupar(mar,"c").map(x=>({k:x.k,v:x.v,c:EST_CANAL[x.k]?.c,etiqueta:<>{punto(EST_CANAL[x.k]?.c)}{EST_CANAL[x.k]?.l||x.k}</>,extra:pl(x.ops.size,"envío","envíos")}));
-  const porOrigenM=agrupar(mar,"o").map(x=>({k:x.k,v:x.v,etiqueta:x.k==="Pakistan"?"Pakistán":x.k,extra:pl(x.ops.size,"envío","envíos")}));
+  // Los contenedores completos llegan con q = 0 (no se miden en m³): afuera de los desgloses por m³.
+  const marM3=mar.filter(f=>f.q>0);
+  const porCanal=agrupar(marM3,"c").map(x=>({k:x.k,v:x.v,c:EST_CANAL[x.k]?.c,etiqueta:<>{punto(EST_CANAL[x.k]?.c)}{EST_CANAL[x.k]?.l||x.k}</>,extra:pl(x.ops.size,"envío","envíos")}));
+  const porOrigenM=agrupar(marM3,"o").map(x=>({k:x.k,v:x.v,etiqueta:x.k==="Pakistan"?"Pakistán":x.k,extra:pl(x.ops.size,"envío","envíos")}));
   const cliente=(x)=><><span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:11.5,color:GOLD_LIGHT}}>{x.k}</span><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",fontWeight:600,color:"rgba(255,255,255,0.8)"}}>{x.nm||""}</span></>;
   const topA=agrupar(aer,"cl").slice(0,8).map(x=>({k:x.k,v:x.v,etiqueta:cliente(x),extra:pl(x.ops.size,"op","ops")}));
-  const topM=agrupar(mar,"cl").slice(0,8).map(x=>({k:x.k,v:x.v,etiqueta:cliente(x),extra:pl(x.ops.size,"envío","envíos")}));
+  const topM=agrupar(marM3,"cl").slice(0,8).map(x=>({k:x.k,v:x.v,etiqueta:cliente(x),extra:pl(x.ops.size,"envío","envíos")}));
   const seg=(v,l)=>{const on=vista===v;return <button key={v} type="button" onClick={()=>setVista(v)} style={{height:34,padding:"0 16px",borderRadius:8,border:"none",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",background:on?"rgba(184,149,106,0.22)":"transparent",color:on?GOLD_LIGHT:"rgba(255,255,255,0.55)"}}>{l}</button>;};
   const flecha=(l,on)=><button type="button" onClick={on} style={{width:34,height:34,borderRadius:9,border:"1px solid rgba(255,255,255,0.12)",background:"rgba(255,255,255,0.03)",color:"#fff",fontSize:16,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>;
   const th={padding:"9px 12px",fontSize:10,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.06em",textAlign:"right",whiteSpace:"nowrap"};
