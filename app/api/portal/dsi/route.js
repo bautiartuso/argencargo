@@ -3,13 +3,15 @@
 // formato de la de DHL con los datos reales de la DSI de ARCA y solo la mercadería del cliente.
 // 16/12/2026: a monotributistas y consumidores finales ya no les sale esa destinación sino la
 // "Liquidación de la operación" de Argencargo (lib/dsi-argencargo.js, armarLiquidacionOp): la
-// mercadería y los importes de la operación, con los datos de identificación de la guía. Para un
+// mercadería y los importes de la operación, con los datos de identificación de la guía. Desde el
+// 17/12/2026 el PDF trae antes una hoja aparte, la "Constancia de ingreso": los datos del registro
+// (guía, viaje, manifiesto, particular, liquidación, courier, importador), sin importes. Para un
 // responsable inscripto sigue saliendo el documento con los datos de la DSI.
 // Acceso: el cliente dueño de la op, admin/empleado, o un link firmado (?s=) que genera el equipo
 // con &firmar=1 para poder mandarlo o abrirlo sin sesión.
 import { quienLlama, firmaLink } from "../../../../lib/auth-server";
 import { leerDsiPdf } from "../../../../lib/dsi-server";
-import { armarDsiArgencargo, dsiArgencargoHtml, condicionDgi, armarLiquidacionOp, liquidacionOpHtml } from "../../../../lib/dsi-argencargo";
+import { armarDsiArgencargo, dsiArgencargoHtml, condicionDgi, armarLiquidacionOp, liquidacionOpHtml, armarConstancia } from "../../../../lib/dsi-argencargo";
 import { nombreArchivo, BASE_URL } from "../../../../lib/legajo-server";
 import { launchBrowser } from "../../../../lib/chromium";
 import { arcaReady, arcaConfig, consultarPadron } from "../../../../lib/arca";
@@ -64,7 +66,7 @@ export async function GET(req) {
 
   // Cabecera completa: si la DSI se cargó antes de que el lector la sacara, se lee del PDF y se guarda.
   let datos = doc.datos || {};
-  if (!datos.cab?.idLiquidacion) {
+  if (!datos.cab?.idLiquidacion || datos.cab.idViaje === undefined) { // idViaje: lo que se leyó antes del 17/12 no lo traía
     const r = await fetch(`${SB_URL}/storage/v1/object/legajos/${doc.storage_path}`, { headers: { apikey: SB, Authorization: `Bearer ${SB}` } });
     if (r.ok) {
       try {
@@ -108,7 +110,7 @@ export async function GET(req) {
   // Monotributo y consumidor final: la liquidación de la operación (no la destinación).
   const esLiquidacion = !!cliente && lista(itemsOpR).length > 0;
   const html = esLiquidacion
-    ? liquidacionOpHtml(armarLiquidacionOp({ cabecera: { guia: d.guia, solicitud: d.solicitud, remitente: d.remitente, pfDgi: d.pfDgi, contenido: d.contenido, tipoEnvio: d.tipoEnvio, contacto: d.contacto, destinatario: d.destinatario, domicilio: d.domicilio, fechaLlegada: d.fechaLlegada, piezas: d.piezas, importador: d.importador, cuit: d.cuit }, items: lista(itemsOpR), td: op.budget_tax_detail, impuestos: op.budget_taxes }))
+    ? liquidacionOpHtml(armarLiquidacionOp({ cabecera: { guia: d.guia, solicitud: d.solicitud, remitente: d.remitente, pfDgi: d.pfDgi, contenido: d.contenido, tipoEnvio: d.tipoEnvio, contacto: d.contacto, destinatario: d.destinatario, domicilio: d.domicilio, fechaLlegada: d.fechaLlegada, piezas: d.piezas, importador: d.importador, cuit: d.cuit }, items: lista(itemsOpR), td: op.budget_tax_detail, impuestos: op.budget_taxes }), armarConstancia(d, datos.cab || {}, opsEnGuia === 1))
     : dsiArgencargoHtml(d);
   if (q.get("formato") === "html") return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 
@@ -118,7 +120,7 @@ export async function GET(req) {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0", timeout: 30000 });
     const pdf = await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true });
-    const nombre = nombreArchivo(`${esLiquidacion ? "Liquidacion" : "Destinacion simplificada"} ${op.operation_code}.pdf`);
+    const nombre = nombreArchivo(`${esLiquidacion ? "Constancia y liquidacion" : "Destinacion simplificada"} ${op.operation_code}.pdf`);
     return new Response(pdf, { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${q.get("ver") === "1" ? "inline" : "attachment"}; filename="${nombre}"`, "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[portal/dsi] pdf", e?.message);
