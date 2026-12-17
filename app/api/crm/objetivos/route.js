@@ -57,7 +57,10 @@ export async function GET(req) {
     const ids = [...new Set(porCobrar.map((x) => x.clienteId).filter(Boolean))];
     const fichas = ids.length ? await sb(`/crm_contacts?client_id=in.(${ids.join(",")})&select=id,client_id`).then((r) => r.json()).catch(() => []) : [];
     const fichaDe = Object.fromEntries((Array.isArray(fichas) ? fichas : []).map((c) => [c.client_id, c.id]));
-    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses, esAdmin: u.role === "admin", porCobrar: porCobrar.map(({ clienteId, ...x }) => ({ ...x, ficha: fichaDe[clienteId] || null })) });
+    // Lo que ya se le liquidó y se le pagó (día y medio), lo más nuevo arriba.
+    const liqs = await sb(`/vendedor_liquidaciones?vendedor_id=eq.${quien}&select=mes,comision_usd,liquidada_at,pagada_at,medio&order=mes.desc&limit=36`).then((r) => r.json()).catch(() => []);
+    const pagos = (Array.isArray(liqs) ? liqs : []).map((l) => ({ mes: l.mes, comision: Number(l.comision_usd || 0), liquidada: l.liquidada_at, pagada: l.pagada_at, medio: l.medio || null }));
+    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses, pagos, esAdmin: u.role === "admin", porCobrar: porCobrar.map(({ clienteId, ...x }) => ({ ...x, ficha: fichaDe[clienteId] || null })) });
   } catch (e) {
     return Response.json({ error: "No se pudo armar la cuenta" }, { status: 500 });
   }

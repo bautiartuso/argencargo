@@ -55,7 +55,7 @@ import { comprimirImagen } from "../../lib/img";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
 // Calculadora y Cotizaciones embebidas en el CRM (/admin?embed=calc|quotes): la sesión es la del CRM
 // (ac_crm_s), no la del admin (08/12/2026: los dos paneles son independientes; cada uno con su usuario).
-const EMBED_CRM=typeof window!=="undefined"&&/[?&]embed=(calc|quotes)(&|#|$)/.test(window.location.search);
+const EMBED_CRM=typeof window!=="undefined"&&/[?&]embed=(calc|quotes|agp)(&|#|$)/.test(window.location.search);
 const SES_KEY=EMBED_CRM?"ac_crm_s":"ac_admin";
 if(EMBED_CRM)window.__acSesClaves=()=>["ac_crm_s"];
 instalarAuthFetch([SES_KEY],{refrescar:(t)=>ensureFreshToken(t)});
@@ -20723,6 +20723,7 @@ function AdminDashboard({session,onLogout}){
       {key:"quotes",label:"Cotizaciones",p:["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z","M14 2v6h6","M16 13H8","M16 17H8"]},
       {key:"clients",label:"Clientes",p:["M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2","M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z","M23 21v-2a4 4 0 0 0-3-3.87","M16 3.13a4 4 0 0 1 0 7.75"]},
       {key:"tariffs",label:"Tarifas",p:["M18 20V10","M12 20V4","M6 20v-6"]},
+      ...(isEmpleado?[]:[{key:"vendedores",label:"Vendedores",p:["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2","M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z","M19 8v6","M22 11h-6"]}]),
     ]},
     {section:"Marketing",items:[
       ...(isEmpleado?[]:[{key:"mkt_campanas",label:"Campañas",p:["M3 11l18-5v12L3 14v-3z","M11.6 16.8a3 3 0 1 1-5.8-1.6"]}]),
@@ -20735,7 +20736,6 @@ function AdminDashboard({session,onLogout}){
       {key:"finance",label:"Libro diario",p:["M4 19.5A2.5 2.5 0 0 1 6.5 17H20","M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"]},
       {key:"stats",label:"Estadísticas",p:["M3 3v18h18","M7 16l4-5 3 3 5-7"]},
       {key:"fijos",label:"Gastos fijos",p:["M8 2v4","M16 2v4","M3 10h18","M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z","M9 16l2 2 4-4"]},
-      {key:"vendedores",label:"Vendedores",p:["M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2","M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z","M19 8v6","M22 11h-6"]},
       {key:"facturas",label:"Facturación",p:["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z","M14 2v6h6","M9 13h6","M9 17h4"]},
       {key:"ccfin",label:"CC Financiera",p:["M3 10h18","M5 6h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z","M7 15h2","M11 15h2"]},
     ]},
@@ -25178,6 +25178,14 @@ function AvisoVersion(){
 
 // Una sola pantalla del panel, sin menú: la calculadora o las cotizaciones, para mostrarlas adentro
 // del CRM. Los dos componentes se bastan solos (cargan su propia configuración con el token).
+// Pagos internacionales dentro del CRM (16/12/2026): el vendedor los carga para SUS clientes (la base
+// le muestra solo esos y solo sus pagos).
+function AgpEmbed({token}){
+  const [cl,setCl]=useState(null);
+  useEffect(()=>{(async()=>{const todos=[];for(let desde=0;;desde+=1000){const pag=await dq("clients",{token,filters:"?select=id,first_name,last_name,client_code&order=first_name.asc",headers:{"Range-Unit":"items",Range:`${desde}-${desde+999}`}});if(!Array.isArray(pag)||pag.length===0)break;todos.push(...pag);if(pag.length<1000)break;}setCl(todos);})();},[token]);
+  if(!cl)return <p style={{color:"rgba(255,255,255,0.45)",fontSize:13}}>Cargando…</p>;
+  return <AgpPanel token={token} allClients={cl}/>;
+}
 function AdminEmbed({session,que}){
   const token=session.token;
   const [cotizarChat,setCotizarChat]=useState(()=>{try{const m=/[#&]cotizar=([0-9a-f-]{36})/i.exec(window.location.hash||"");return m?m[1]:null;}catch{return null;}});
@@ -25195,7 +25203,7 @@ function AdminEmbed({session,que}){
       }
     `}}/>
     <div className="ac-admin-main-inner ac-embed-inner" style={{maxWidth:1400,margin:"0 auto",padding:"26px 30px 48px"}}>
-      {que==="calc"?<AdminCalculator token={token} desdeChat={cotizarChat} onChatUsado={()=>setCotizarChat(null)}/>:<QuotesList token={token} abrirId={abrirCoti} onAbierta={()=>setAbrirCoti(null)}/>}
+      {que==="calc"?<AdminCalculator token={token} desdeChat={cotizarChat} onChatUsado={()=>setCotizarChat(null)}/>:que==="agp"?<AgpEmbed token={token}/>:<QuotesList token={token} abrirId={abrirCoti} onAbierta={()=>setAbrirCoti(null)}/>}
     </div>
   </div>;
 }
@@ -25211,7 +25219,7 @@ export default function AdminPage(){
   const [embed,setEmbed]=useState(null);
   useAdminPush(embed?null:session?.token);
   useEffect(()=>{
-    let emb=null;try{const e=new URLSearchParams(window.location.search).get("embed");emb=e==="calc"||e==="quotes"?e:null;}catch{}
+    let emb=null;try{const e=new URLSearchParams(window.location.search).get("embed");emb=e==="calc"||e==="quotes"||e==="agp"?e:null;}catch{}
     setEmbed(emb);
     const s=loadSession();if(s?.token&&["admin","empleado"].includes(s?.profile?.role)){
     if(!emb&&s.profile.role==="empleado"&&s.profile.is_vendedor){irAlCrm();return;}

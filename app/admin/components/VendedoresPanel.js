@@ -1,5 +1,5 @@
 "use client";
-// Vendedores (16/12/2026) — Admin → Finanzas → Vendedores. Ver app/api/admin/vendedores/route.js.
+// Vendedores (16/12/2026) — Admin → Comercial → Vendedores. Ver app/api/admin/vendedores/route.js.
 // Equipo: cada vendedor en una fila con lo que lleva en el mes; al abrirlo, su ficha: comisión y
 // escalón, los últimos meses (liquidar y pagar), su actividad en el CRM, el informe de la IA sobre
 // cómo vende, su número de WhatsApp y sus datos. Clientes: de quién es cada uno, para pasarlos de a
@@ -81,9 +81,9 @@ export default function VendedoresPanel({ token }) {
   useEffect(() => { cargar(); }, []);
   const v = d && abierto ? d.vendedores.find((x) => x.id === abierto) : null;
 
-  if (v) return <div style={{ maxWidth: 1080 }}><style>{CSS}</style><Ficha v={v} d={d} api={api} cargar={cargar} volver={() => setAbierto(null)} /></div>;
+  if (v) return <div><style>{CSS}</style><Ficha v={v} d={d} api={api} cargar={cargar} volver={() => setAbierto(null)} /></div>;
   return (
-    <div style={{ maxWidth: 1080 }}>
+    <div>
       <style>{CSS}</style>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 22, borderBottom: LINEA, marginBottom: 24 }}>
         {[["equipo", "Equipo"], ["clientes", "Clientes"]].map(([k, l]) => (
@@ -103,6 +103,7 @@ function Equipo({ d, abrir, api, cargar }) {
   const filas = d.vendedores.map((v) => ({ v, m: v.meses.find((x) => x.mes === d.mes) }));
   const total = filas.reduce((s, { m }) => s + (m.liquidacion ? m.liquidacion.comision : m.comision), 0);
   const limpio = filas.reduce((s, { m }) => s + m.limpio, 0);
+  const registros = async (v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "registros", vendedor: v.id }); toast(`Los registros nuevos quedan de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
   const asignar = async (n, v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "numero", phone_number_id: n.id, vendedor: v.id }); toast(`Número de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
   return (
     <div>
@@ -128,6 +129,10 @@ function Equipo({ d, abrir, api, cargar }) {
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={TENUE} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
           </button>
         ); })}
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "18px 4px", borderBottom: LINEA, fontSize: 13.5, color: "#fff" }}>
+        <span style={{ marginRight: 6 }}>Quien se registra solo en el portal queda de</span>
+        {d.vendedores.map((v) => <button key={v.id} disabled={ocupado} onClick={() => d.registros !== v.id && registros(v)} style={chip(d.registros === v.id)}>{pila(v.nombre)}</button>)}
+      </div>
       {d.sinVendedor.map((n) => (
         <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "14px 4px", borderBottom: LINEA, fontSize: 13, color: "#fff" }}>
           <span style={{ fontWeight: 700 }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span>
@@ -233,7 +238,7 @@ function Ficha({ v, d, api, cargar, volver }) {
           </button>; })}
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
-        {l?.pagada ? <span style={{ fontSize: 13, fontWeight: 700, color: VERDE }}>{mesLargo(mes)}: pagada el {dia(l.pagada)}</span>
+        {l?.pagada ? <span style={{ fontSize: 13, fontWeight: 700, color: VERDE }}>{mesLargo(mes)}: pagada el {dia(l.pagada)}{l.medio ? (l.medio === "efectivo" ? " en efectivo" : " por transferencia") : ""}</span>
           : l ? <>
             <span style={{ fontSize: 12.5, color: TENUE }}>{mesLargo(mes)}: liquidada el {dia(l.el)}</span>
             <button disabled={ocupado} onClick={() => hacer({ accion: "pagar", id: l.id, medio: "transferencia" }, "Pago registrado")} style={btn("oro")}>Pagué por transferencia</button>
@@ -255,6 +260,15 @@ function Ficha({ v, d, api, cargar, volver }) {
           </div>
         ))}
       </div> : null}
+
+      {(v.pagos || []).length ? <>
+        <div className="vd-sep">Pagos de comisión</div>
+        {v.pagos.map((p) => <div key={p.mes} className="vd-op" style={{ fontSize: 14 }}>
+          <span style={{ width: 96, flex: "none", color: "#fff", fontVariantNumeric: "tabular-nums" }}>{dia(p.el)}</span>
+          <span style={{ flex: 1, minWidth: 0, color: "rgba(255,255,255,0.8)" }}>Comisión de {mesLargo(p.mes)} {p.mes.slice(0, 4)}{p.medio ? ` · ${p.medio === "efectivo" ? "en efectivo" : "por transferencia"}` : ""}</span>
+          <span style={{ flex: "none", fontWeight: 800, color: "#fff", fontVariantNumeric: "tabular-nums" }}>USD {num(p.comision)}</span>
+        </div>)}
+      </> : null}
 
       <div className="vd-sep">Actividad en el CRM · 30 días</div>
       <div className="vd-kpis">

@@ -54,7 +54,7 @@ const CSS = `
 
 function Detalle({ o, ir }) {
   const [d, setD] = useState(null);
-  useEffect(() => { let vivo = true; api(`/api/crm/operaciones?id=${o.id}`).then((r) => { if (vivo) setD(r?.error ? { error: r.error } : r); }); return () => { vivo = false; }; }, [o.id]);
+  useEffect(() => { if (o.maritima) { setD({ eventos: [], bultos: [], items: [], vuelos: [], contenedores: [] }); return; } let vivo = true; api(`/api/crm/operaciones?id=${o.id}`).then((r) => { if (vivo) setD(r?.error ? { error: r.error } : r); }); return () => { vivo = false; }; }, [o.id]);
   if (!d) return <div className="op-det" style={{ color: C.mute, fontSize: 13 }}>Cargando…</div>;
   if (d.error) return <div className="op-det" style={{ color: C.mute, fontSize: 13 }}>{d.error}</div>;
   const bultos = d.bultos || []; const nb = bultos.reduce((s, b) => s + Number(b.quantity || 1), 0);
@@ -63,15 +63,15 @@ function Detalle({ o, ir }) {
   return <div className="op-det">
     <div>
       <span className="op-lb">Seguimiento que ve el cliente</span>
-      {(d.eventos || []).length === 0 ? <p style={{ margin: 0, fontSize: 13, color: C.mute }}>Todavía no hay novedades cargadas.</p> : d.eventos.map((e, i) => <div key={i} className="op-ev"><time>{diaHora(e.occurred_at)}</time><div>{e.title}{(e.location || e.description) && <span>{[e.location, e.description].filter(Boolean).join(" · ")}</span>}</div></div>)}
+      {o.maritima ? <p style={{ margin: 0, fontSize: 13, color: C.sub, lineHeight: 1.5 }}>{o.descripcion || "Carga marítima"}{o.buque ? ` · ${o.buque}` : ""}</p> : (d.eventos || []).length === 0 ? <p style={{ margin: 0, fontSize: 13, color: C.mute }}>Todavía no hay novedades cargadas.</p> : d.eventos.map((e, i) => <div key={i} className="op-ev"><time>{diaHora(e.occurred_at)}</time><div>{e.title}{(e.location || e.description) && <span>{[e.location, e.description].filter(Boolean).join(" · ")}</span>}</div></div>)}
       {(d.items || []).length > 0 && <><span className="op-lb" style={{ marginTop: 22 }}>Mercadería</span>{d.items.map((it, i) => <div key={i} style={{ fontSize: 13, padding: "3px 0", color: C.sub }}>{it.quantity ? `${num(it.quantity)} × ` : ""}{it.description}</div>)}</>}
     </div>
     <div>
       <span className="op-lb">Datos</span>
       {fechas.map(([l, f]) => <div key={l} className="op-dato"><span>{l}</span><b>{dia(f)}</b></div>)}
       {o.eta && <div className="op-dato"><span>Llegada estimada</span><b>{dia(o.eta)}</b></div>}
-      {(o.guia || vuelo?.international_tracking) && <div className="op-dato"><span>Guía {String(o.courier || vuelo?.international_carrier || "").toUpperCase()}</span><b style={{ fontFamily: MONO }}>{o.guia || vuelo?.international_tracking}</b></div>}
-      {o.vuelo && <div className="op-dato"><span>Vuelo</span><b style={{ fontFamily: MONO }}>{o.vuelo}</b></div>}
+      {(o.guia || vuelo?.international_tracking) && <div className="op-dato"><span>{o.maritima ? "Seguimiento en China" : "Guía"} {String(o.courier || vuelo?.international_carrier || "").toUpperCase()}</span><b style={{ fontFamily: MONO }}>{o.guia || vuelo?.international_tracking}</b></div>}
+      {o.vuelo && <div className="op-dato"><span>{o.maritima ? "Contenedor" : "Vuelo"}</span><b style={{ fontFamily: MONO }}>{o.vuelo}</b></div>}
       {cont && <div className="op-dato"><span>Contenedor</span><b>{[cont.container_number, cont.vessel, cont.shipping_line].filter(Boolean).join(" · ")}</b></div>}
       {cont?.tracking_last && <div className="op-dato"><span>Último dato del buque</span><b>{typeof cont.tracking_last === "string" ? cont.tracking_last : cont.tracking_last?.descripcion || cont.tracking_last?.title || ""}</b></div>}
       {nb > 0 && <div className="op-dato"><span>Bultos</span><b>{nb}{o.kg > 0 ? ` · ${num(o.kg)} kg` : ""}{o.cbm > 0 ? ` · ${o.cbm.toLocaleString("es-AR", { maximumFractionDigits: 2 })} m³` : ""}</b></div>}

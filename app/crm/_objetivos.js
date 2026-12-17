@@ -324,6 +324,14 @@ export function ObjetivosPanel({ ir }) {
       })}
     </div>
 
+    {(data.pagos || []).length > 0 && <>
+      <div className="ob-sep">Pagos de comisión</div>
+      {data.pagos.map((p) => <div key={p.mes} className="ob-r">
+        <span style={{ textTransform: "capitalize" }}>{nombreMes(p.mes)} {p.mes.slice(0, 4)}<small style={{ display: "block", textTransform: "none", marginTop: 2, fontSize: 12, color: p.pagada ? VERDE : C.mute }}>{p.pagada ? `Pagada el ${dm(String(p.pagada).slice(0, 10))}${p.medio ? ` · ${p.medio === "efectivo" ? "en efectivo" : "por transferencia"}` : ""}` : `Liquidada el ${dm(String(p.liquidada).slice(0, 10))} · falta pagar`}</small></span>
+        <span>USD {num(p.comision)}</span>
+      </div>)}
+    </>}
+
     <div className="ob-sep">De dónde sale · {nombreMes(m.mes)}</div>
     <div className="ob-dos">
       <div>

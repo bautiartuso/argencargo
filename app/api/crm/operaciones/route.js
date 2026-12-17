@@ -3,31 +3,12 @@
 // SUS clientes; el dueño, todas (con el vendedor de cada una). No viaja ningún costo: del dinero,
 // solo el presupuesto y si está cobrada. GET ?id=<operación> → el seguimiento y los bultos de una.
 import { usuarioConRol } from "../../../../lib/auth-server";
+import { leer, enLotes, duenios } from "../../../../lib/crm-vendedor";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
-const leer = async (p) => { const k = process.env.SUPABASE_SERVICE_ROLE; const r = await fetch(`${SB_URL}/rest/v1${p}`, { cache: "no-store", headers: { apikey: k, Authorization: `Bearer ${k}` } }); const j = await r.json().catch(() => []); return Array.isArray(j) ? j : []; };
-const trozos = (a, n = 80) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
-const enLotes = async (ids, armar) => (await Promise.all(trozos(ids).map((t) => leer(armar(t.join(",")))))).flat();
-
 const COLS = "id,operation_code,client_id,channel,status,description,origin,service_type,maritime_mode,created_at,eta,arrived_at_origin_at,dispatched_at,arrived_in_argentina_at,cleared_customs_at,delivery_ready_at,delivered_at,delivery_completed_at,closed_at,international_tracking,international_carrier,gross_weight_kg,cbm,budget_total,is_collected,collected_amount,delivery_choice,delivery_day,retenida_at,lost_in_customs_at,has_battery,mybox_op_id";
-
-// De quién es cada cliente: el vendedor de su ficha de cliente; si no, el de su chat; si no, del dueño.
-async function duenios(clientIds) {
-  const [cli, fichas, perfiles] = await Promise.all([
-    enLotes(clientIds, (l) => `/clients?select=id,client_code,first_name,last_name,company_name,vendedor_id&id=in.(${l})`),
-    enLotes(clientIds, (l) => `/crm_contacts?select=id,client_id,vendedor_id,last_msg_at&client_id=in.(${l})&order=last_msg_at.desc.nullslast`),
-    leer("/profiles?select=id,role,nombre,email,is_vendedor,created_at&role=in.(admin,empleado)&order=created_at.asc"),
-  ]);
-  const duenio = perfiles.find((p) => p.role === "admin")?.id || null;
-  const vendedores = perfiles.filter((p) => p.role === "admin" || p.is_vendedor).map((p) => ({ id: p.id, nombre: p.nombre || String(p.email || "").split("@")[0] }));
-  const activos = new Set(vendedores.map((v) => v.id));
-  const ficha = {}; fichas.forEach((f) => { if (!ficha[f.client_id]) ficha[f.client_id] = f; });
-  const porId = {}; cli.forEach((c) => { const v = c.vendedor_id || ficha[c.id]?.vendedor_id; porId[c.id] = { codigo: c.client_code || "", nombre: `${c.first_name || ""} ${c.last_name || ""}`.trim() || c.company_name || "—", empresa: c.company_name || "", chat: ficha[c.id]?.id || null, vendedor: v && activos.has(v) ? v : duenio }; });
-  return { porId, vendedores, duenio };
-}
 
 export async function GET(req) {
   const u = await usuarioConRol(req);
@@ -61,7 +42,20 @@ export async function GET(req) {
         guia: f?.international_tracking || o.international_tracking || "", courier: f?.international_carrier || o.international_carrier || "", vuelo: f?.flight_code || "",
         kg: Number(o.gross_weight_kg || 0), cbm: Number(o.cbm || 0), total: Number(o.budget_total || 0), cobrada: !!o.is_collected, entrega: o.delivery_choice || "", dia: o.delivery_day || null,
         retenida: !!o.retenida_at, perdida: !!o.lost_in_customs_at, baterias: !!o.has_battery, mybox: !!o.mybox_op_id };
-    }).filter((o) => !propio || o.vendedor === propio);
-    return Response.json({ ops: lista, vendedores: propio ? [] : d.vendedores });
+    });
+    // Las cargas del marítimo por etapas (maritime_shipments) que todavía no son una operación.
+    const hace60 = Date.now() - 60 * 864e5;
+    const mar = (await leer("/maritime_shipments?select=id,shipment_code,tracking_number,product_description,client_id,status,created_at,received_at,shipped_to_ar_at,maritime_containers(code,status,departed_at,eta,eta_naviera,arrived_at,port_arrived_at,shipping_line,tracking_vessel)&operation_id=is.null&client_id=not.is.null&order=created_at.desc&limit=1000"))
+      .filter((m) => { const c = m.maritime_containers; const llego = c?.status === "arribado" ? new Date(c.port_arrived_at || c.arrived_at || m.created_at).getTime() : null; return !llego || llego > hace60; });
+    const dm = await duenios([...new Set(mar.map((m) => m.client_id))]);
+    mar.forEach((m) => {
+      const c = dm.porId[m.client_id] || { codigo: "", nombre: "—", empresa: "", chat: null, vendedor: d.duenio }; const k = m.maritime_containers || null;
+      lista.push({ id: `m:${m.id}`, codigo: m.shipment_code || "Marítimo", cliente: c.nombre, clienteCodigo: c.codigo, empresa: c.empresa, chat: c.chat, vendedor: c.vendedor, canal: "maritimo_negro", modo: null,
+        estado: m.status === "proveedor" ? "pendiente" : m.status === "en_deposito" ? "en_deposito_origen" : k?.status === "arribado" ? "arribo_argentina" : "en_transito", descripcion: m.product_description || "", origen: "",
+        creada: m.created_at, eta: k?.eta_naviera || k?.eta || null, enOrigen: m.received_at, despachada: m.shipped_to_ar_at || k?.departed_at || null, enArgentina: k?.status === "arribado" ? k.port_arrived_at || k.arrived_at : null, liberada: null, lista: null, entregada: null, cerrada: null,
+        guia: m.tracking_number || "", courier: "", vuelo: k?.code || "", buque: [k?.tracking_vessel, k?.shipping_line].filter(Boolean).join(" · "), kg: 0, cbm: 0, total: 0, cobrada: false, entrega: "", dia: null, retenida: false, perdida: false, baterias: false, mybox: false, maritima: true });
+    });
+    const mias = lista.filter((o) => !propio || o.vendedor === propio);
+    return Response.json({ ops: mias, vendedores: propio ? [] : d.vendedores });
   } catch (e) { return Response.json({ error: "No se pudieron leer las operaciones" }, { status: 500 }); }
 }
