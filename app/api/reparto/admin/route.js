@@ -275,13 +275,16 @@ export async function POST(req) {
     const r = await resolverParada({ viaje, rep, p, entregado: b.accion === "entregar", b: { cobros, motivo: b.motivo, nota: b.nota, cajas: b.cajas, dejo: b.dejo }, oficina: true });
     if (r.error) return error(r.error, r.status || 400);
   } else if (b.accion === "mover") {
-    // Subir o bajar una parada entre las que faltan.
+    // Cambiar una parada de lugar entre las que faltan: un paso arriba o abajo, antes de otra, o al final.
     const { viaje, p } = await deParada(b.parada_id);
     if (!p) return error("Esa parada ya no está en un viaje abierto");
     const faltan = viaje.paradas.filter((x) => x.estado === "cargado");
-    const i = faltan.findIndex((x) => x.id === p.id), j = i + (b.hacia === "arriba" ? -1 : 1);
-    if (j >= 0 && j < faltan.length) {
-      [faltan[i], faltan[j]] = [faltan[j], faltan[i]];
+    const i = faltan.findIndex((x) => x.id === p.id);
+    let j = i + (b.hacia === "arriba" ? -1 : 1);
+    if (b.al_final) j = faltan.length - 1;
+    else if (esId(b.antes_de)) { const resto = faltan.filter((x) => x.id !== p.id), k = resto.findIndex((x) => x.id === b.antes_de); j = k < 0 ? i : k; }
+    if (j >= 0 && j < faltan.length && j !== i) {
+      faltan.splice(j, 0, faltan.splice(i, 1)[0]);
       viaje.paradas = [...viaje.paradas.filter((x) => x.estado !== "cargado"), ...faltan];
       faltan.forEach((x) => { x.orden = -1; }); // fuerza a renumerar
       await replanificar(viaje, { reordenar: false });

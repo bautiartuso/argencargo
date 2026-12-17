@@ -275,8 +275,7 @@ export default function RepartoPanel({ token }) {
   const [diaSel, setDiaSel] = useState(null); // día que se está mirando (null = el primero con algo)
   const [menu, setMenu] = useState(null); // menú abierto: "dar:<envío>" | "mas:<parada>"
   const [res, setRes] = useState(null); // parada que la oficina está resolviendo: { id, modo, usd, ars, cajas, dejo, motivo, nota }
-  const [sobre, setSobre] = useState(null); // tablero: columna sobre la que se está arrastrando
-  const [modo] = useState(() => { try { const m = new URLSearchParams(window.location.search).get("rp"); return m === "b" || m === "c" ? m : "a"; } catch { return "a"; } });
+  const [sobre, setSobre] = useState(null); // tablero: columna (o parada, "p:<id>") sobre la que se está arrastrando
   const reintento = useRef(false), arrastra = useRef(null);
   const cerrarMenu = useCallback(() => setMenu(null), []);
 
@@ -346,12 +345,12 @@ export default function RepartoPanel({ token }) {
   const dirTxt = (x) => [[x.calle, x.localidad].filter(Boolean).join(", "), x.zona].filter(Boolean).join(" · ");
   const cargaTxt = (x) => (x.base === "retiro" ? (x.bultos ? cuantos(x.bultos, "caja", "cajas") : "") : [x.bultos ? cuantos(x.bultos, "bulto", "bultos") : "", x.kg ? `${plata(x.kg, x.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · "));
   const usdTxt = (n) => `USD ${plata(n, Number(n) % 1 ? 2 : 0)}`;
-  const renglon = ({ k, x, marca, cuando, cuandoColor, derecha, acciones, panel, angosto, arrastre }) => {
+  const renglon = ({ k, x, marca, cuando, cuandoColor, derecha, acciones, panel, angosto, arrastre, encima }) => {
     const codigo = x.base === "retiro" ? <span style={chip(VIOLETA)}>RETIRO</span> : <span style={mono(x.base)}>{x.codigo}</span>;
     const dir = dirTxt(x), carga = cargaTxt(x);
     const corte = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
     return (
-      <div key={k} {...(arrastre || {})} style={{ borderTop: "1px solid rgba(255,255,255,0.06)", cursor: arrastre ? "grab" : "default" }}>
+      <div key={k} {...(arrastre || {})} style={{ borderTop: encima ? `2px solid ${GOLD_LIGHT}` : "1px solid rgba(255,255,255,0.06)", marginTop: encima ? -1 : 0, cursor: arrastre?.draggable ? "grab" : "default" }}>
         {angosto ? (
           <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "11px 0" }}>
             <span style={{ width: 28, flexShrink: 0, display: "flex", justifyContent: "center" }}>{marca}</span>
@@ -387,8 +386,8 @@ export default function RepartoPanel({ token }) {
   const opcion = (k, contenido, alTocar, color = "#fff") => <button key={k} type="button" role="menuitem" disabled={guardando} onClick={() => { setMenu(null); alTocar(); }} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", minHeight: celu ? 42 : 36, padding: "0 10px", border: "none", borderRadius: 8, background: "none", color, fontSize: 13.5, fontWeight: 600, textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>{contenido}</button>;
   const tituloMenu = (t) => <div style={{ padding: "8px 10px 4px", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", color: APAGADO }}>{t}</div>;
   const raya = <div aria-hidden="true" style={{ height: 1, margin: "5px 4px", background: "rgba(255,255,255,0.08)" }} />;
-  // En el tablero las filas se arrastran de una columna a otra.
-  const arrastrable = (dato) => (modo === "b" && !celu ? { draggable: true, onDragStart: (ev) => { arrastra.current = dato; try { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", "reparto"); } catch {} }, onDragEnd: () => { arrastra.current = null; setSobre(null); } } : null);
+  // En la compu las filas se arrastran: de una columna a otra, o dentro del viaje para cambiar el orden.
+  const arrastrable = (dato) => (!celu ? { draggable: true, onDragStart: (ev) => { arrastra.current = dato; try { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", "reparto"); } catch {} }, onDragEnd: () => { arrastra.current = null; setSobre(null); } } : null);
 
   // Parada de un retiro: cuántas cajas trajo y qué pasó con la plata que llevaba para dejar.
   const retiroTxt = (p) => {
@@ -522,7 +521,12 @@ export default function RepartoPanel({ token }) {
       cuando: p.estado === "cargado" ? x.franja || "sin horario" : p.resuelto_at ? hora(p.resuelto_at) : "—",
       cuandoColor: p.estado === "cargado" ? (x.franja ? "#fff" : APAGADO) : TENUE,
       derecha: cobroDe(x, p),
-      arrastre: falta && !r?.prueba ? arrastrable({ p, de: v.repartidor_id }) : null,
+      arrastre: falta && !celu ? {
+        ...(r?.prueba ? {} : arrastrable({ p, de: v.repartidor_id, viaje: v.id })),
+        onDragOver: (ev) => { const a = arrastra.current; if (a?.p && a.viaje === v.id && a.p.id !== p.id) { ev.preventDefault(); ev.stopPropagation(); if (sobre !== `p:${p.id}`) setSobre(`p:${p.id}`); } },
+        onDrop: (ev) => { const a = arrastra.current; if (a?.p && a.viaje === v.id && a.p.id !== p.id) { ev.preventDefault(); ev.stopPropagation(); arrastra.current = null; setSobre(null); if (!guardando) hacer({ accion: "mover", parada_id: a.p.id, antes_de: p.id }, "Ruta reordenada"); } },
+      } : null,
+      encima: sobre === `p:${p.id}`,
       panel: res?.id === p.id && falta ? panelRes(p, r, angosto) : sinAnotar ? (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", alignItems: "center", margin: `-2px 0 10px ${angosto ? 38 : 44}px` }}>
           <span style={chip("#f87171")} title={p.anotado.motivo}>SIN ANOTAR</span>
@@ -619,6 +623,7 @@ export default function RepartoPanel({ token }) {
     if (a.e && col !== "sin" && porId[col]) asignar([a.e], porId[col]);
     else if (a.p && col === "sin") hacer({ accion: "sacar", parada_id: a.p.id }, "Volvió a Sin viaje");
     else if (a.p && col !== "sin" && col !== a.de) hacer({ accion: "pasar", parada_id: a.p.id, repartidor_id: col }, `Pasó al viaje de ${porId[col]?.nombre || ""}`);
+    else if (a.p && col === a.de) hacer({ accion: "mover", parada_id: a.p.id, al_final: true }, "Ruta reordenada");
   };
   const casilla = (on, alTocar, etiqueta) => (
     <button type="button" role="checkbox" aria-checked={on} aria-label={etiqueta} onClick={(ev) => { ev.stopPropagation(); alTocar(); }} style={{ width: 28, height: 28, flexShrink: 0, padding: 0, border: "none", background: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -710,15 +715,27 @@ export default function RepartoPanel({ token }) {
       {cuerpo}
     </div>
   );
-  const repsTablero = [...activos, ...viajesDia.map((v) => porId[v.repartidor_id]).filter((r) => r && !activos.includes(r))];
+  const conViaje = viajesDia.map((v) => porId[v.repartidor_id]).filter(Boolean);
+  const libres = activos.filter((r) => !conViaje.includes(r));
   const tablero = (
     <>
       {barra}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "28px 26px", marginTop: 22 }}>
         {columna("sin", tituloSinViaje, sinViaje.length === 0 ? <div style={{ color: APAGADO, fontSize: 13, padding: "8px 0" }}>Nada sin viaje.</div> : sinViaje.map((e) => filaPend(e, true)), "rgba(255,255,255,0.28)")}
-        {repsTablero.map((r) => { const v = viajesDia.find((x) => x.repartidor_id === r.id); return columna(r.id, v ? null : (
-          <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}><button type="button" onClick={() => { setSel(r.id); setForm(null); }} style={{ ...enlace("#fff"), gap: 10, fontSize: 16, fontWeight: 800, letterSpacing: "-0.01em" }}><Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={28} />{r.nombre}</button></div>
-        ), v ? bloqueViaje(v, true) : <div style={{ color: APAGADO, fontSize: 13, padding: "8px 0" }}>Sin viaje armado.</div>, tonoDe[r.id]); })}
+        {viajesDia.map((v) => columna(v.repartidor_id, null, bloqueViaje(v, true), tono(v.repartidor_id)))}
+        {libres.length > 0 && (
+          <div style={{ flex: "0 0 168px", borderTop: "2px solid rgba(255,255,255,0.1)", paddingTop: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", minHeight: 36 }}><h3 style={{ ...rotulo, color: TENUE }}>Libres</h3></div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {libres.map((r) => (
+                <button key={r.id} type="button" onClick={() => { setSel(r.id); setForm(null); }} onDragOver={(ev) => { if (arrastra.current) { ev.preventDefault(); if (sobre !== r.id) setSobre(r.id); } }} onDrop={(ev) => { ev.preventDefault(); soltar(r.id); }}
+                  style={{ display: "flex", alignItems: "center", gap: 9, height: 44, padding: "0 12px 0 8px", borderRadius: 12, border: `1px dashed ${sobre === r.id ? tonoDe[r.id] : "rgba(255,255,255,0.16)"}`, background: sobre === r.id ? `${tonoDe[r.id]}26` : "transparent", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", textAlign: "left", transition: "background 120ms, border-color 120ms" }}>
+                  <Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={26} /><span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.nombre}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
       {mapa(260)}
     </>
@@ -728,19 +745,11 @@ export default function RepartoPanel({ token }) {
       {tiraDias}
       {form === "retiro" && <div style={{ marginTop: 16 }}><FormRetiro guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", ...f }, "Retiro cargado")) setForm(null); }} /></div>}
       {cifrasDia}
-      {modo === "b" && !celu ? tablero : modo === "c" && !celu ? (
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 34, marginTop: 6 }}>
-          <div style={{ flex: "1.2 1 0", minWidth: 0 }}>{mapa(620)}</div>
-          <div style={{ flex: "1 1 0", minWidth: 0, paddingTop: 12 }}>
-            {listaSinViaje(true)}
-            {viajesDia.map((v) => <div key={v.id} style={{ marginTop: 26 }}>{bloqueViaje(v, true)}</div>)}
-          </div>
-        </div>
-      ) : (
+      {!celu ? tablero : (
         <>
-          {mapa(celu ? 210 : 240)}
-          <div style={{ marginTop: 16 }}>{listaSinViaje(!filaAncha)}</div>
-          {viajesDia.map((v) => <div key={v.id} style={{ marginTop: 28 }}>{bloqueViaje(v, !filaAncha)}</div>)}
+          {mapa(210)}
+          <div style={{ marginTop: 16 }}>{listaSinViaje(true)}</div>
+          {viajesDia.map((v) => <div key={v.id} style={{ marginTop: 28 }}>{bloqueViaje(v, true)}</div>)}
         </>
       )}
     </>
