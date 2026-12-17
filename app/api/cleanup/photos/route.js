@@ -158,13 +158,14 @@ export async function GET(req) {
     // Fotos de las cargas marítimas (listas en maritime_shipments.fotos y fotos_mercaderia, desde el
     // 28/09/2026). No estaban acá y el cron las borraba como huérfanas a los 2 días (detectado el
     // 05/10/2026: se perdieron las fotos de Luna). Paginado de a 1000.
+    const deMaritimo = new Set();
     for (let desde = 0; ; desde += 1000) {
       // factura_url (21/10/2026): el PDF de la factura del proveedor vive en el mismo bucket.
       let r = await sb(`/rest/v1/maritime_shipments?select=fotos,fotos_mercaderia,factura_url&order=id.asc`, { headers: { "Range-Unit": "items", Range: `${desde}-${desde + 999}` } });
       if (!r.ok) r = await sb(`/rest/v1/maritime_shipments?select=fotos,fotos_mercaderia&order=id.asc`, { headers: { "Range-Unit": "items", Range: `${desde}-${desde + 999}` } });
       if (!r.ok) throw new Error("no se pudieron leer las fotos marítimas: no se borra nada");
       const filas = await r.json();
-      for (const f of filas) for (const u of [...(f.fotos || []), ...(f.fotos_mercaderia || []), ...(f.factura_url ? [f.factura_url] : [])]) { const p = storagePath(u); if (p) referencias.add(p); }
+      for (const f of filas) for (const u of [...(f.fotos || []), ...(f.fotos_mercaderia || []), ...(f.factura_url ? [f.factura_url] : [])]) { const p = storagePath(u); if (p) { referencias.add(p); deMaritimo.add(p); } }
       if (filas.length < 1000) break;
     }
     // Escaneos originales de bultos que ya no existen (operation_package_scans, 24/11/2026): los guarda
@@ -193,6 +194,10 @@ export async function GET(req) {
       escaneosVencidos = vencidos.length;
     }
     // Los que estamos por borrar en A/B ya no cuentan como referencia viva
+    // Fotos que también son de una carga marítima (17/12/2026): al recibir el contenedor se copian al
+    // bulto de la operación. Cuando al bulto le vence la foto, la fila se limpia igual, pero el archivo
+    // queda: lo sigue mostrando el historial de contenedores.
+    for (let i = aBorrar.length - 1; i >= 0; i--) if (deMaritimo.has(aBorrar[i])) aBorrar.splice(i, 1);
     for (const p of aBorrar) referencias.delete(p);
 
     const archivos = await j(`/rest/v1/rpc/listar_objetos_bucket?p_bucket=${BUCKET}`);

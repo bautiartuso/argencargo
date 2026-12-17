@@ -20888,7 +20888,7 @@ function AdminDashboard({session,onLogout}){
       {page==="dashboard"&&<FinanceDashboard token={token}/>}
       {page==="bot"&&<BotPanel token={token}/>}
       {page==="agents"&&(isEmpleado?<AereosEmpleado token={token}/>:<AgentsPanel token={token}/>)}
-      {page==="maritime"&&(mtMuelleOn()?<MaritimePanel2 token={token} allClients={allClients}/>:<MaritimePanel token={token} allClients={allClients}/>)}
+      {page==="maritime"&&(mtMuelleOn()?<MaritimePanel2 token={token} allClients={allClients}/>:<MaritimePanel token={token} allClients={allClients} onSelectOp={op=>{setPage("operations");setSelClient(null);setNewOp(false);setSelOp(op);}}/>)}
       {page==="lclfcl"&&<LclFclPanel token={token} onSelectOp={op=>{setPage("operations");setSelOp(op);}} onNew={()=>{setPage("operations");setSelOp(null);setSelClient(null);setNewOp({channel:"maritimo_blanco",origin:"China"});}}/>}
       {page==="agp"&&<AgpPanel token={token} allClients={allClients}/>}
       {page==="finance"&&<FinancePanel token={token}/>}
@@ -21272,7 +21272,10 @@ function LclFclPanel({token,onSelectOp,onNew}){
   </div>;
 }
 
-function MaritimePanel({token,allClients=[]}){
+// Las fotos de una carga marítima pasan al primer bulto de esa carga en la operación (17/12/2026:
+// al recibir el contenedor los bultos nacían sin foto y el cliente no las veía).
+const mtFotosPrimerBulto=(cargas)=>{const dadas=new Set();return (shipmentId)=>{if(dadas.has(shipmentId))return {};dadas.add(shipmentId);const c=(cargas||[]).find(x=>x.id===shipmentId);const f=[...(c?.fotos||[]),...(c?.fotos_mercaderia||[])].filter(u=>typeof u==="string"&&u);return f.length?{photo_url:f[0],photo_urls:f,photo_uploaded_at:new Date().toISOString()}:{};};};
+function MaritimePanel({token,allClients=[],onSelectOp}){
   const celu=useEsCelu(700);
   // Filas como tarjeta también en tablets y notebooks chicas: la grilla de escritorio necesita ~1200px.
   const compacta=useEsCelu(1200);
@@ -21428,12 +21431,12 @@ function MaritimePanel({token,allClients=[]}){
       const shipPkgs=await dq("maritime_packages",{token,filters:`?shipment_id=in.(${ids.join(",")})&select=*&order=shipment_id.asc,bulto_number.asc`});
       const shipItems=await dq("maritime_items",{token,filters:`?shipment_id=in.(${ids.join(",")})&select=*&order=shipment_id.asc,sort_order.asc`});
       // Tracking por shipment → va al national_tracking de cada bulto que vino de esa carga.
-      const trackByShipment={};selObjs.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});
+      const trackByShipment={};selObjs.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});const fotosBulto=mtFotosPrimerBulto(selObjs);
       let pkgNum=0;
       for(const p of (Array.isArray(shipPkgs)?shipPkgs:[])){
         pkgNum++;
         // Marítimo factura por CBM, no por peso → gross_weight_kg queda null (las dims sí van).
-        await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null}});
+        await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}});
       }
       for(const it of (Array.isArray(shipItems)?shipItems:[])){
         await dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}});
@@ -21700,9 +21703,9 @@ function MaritimePanel({token,allClients=[]}){
       const op=Array.isArray(r)?r[0]:r;
       if(!op?.id)continue;
       for(const id of ids)await dq("maritime_shipments",{method:"PATCH",token,filters:`?id=eq.${id}`,body:{operation_id:op.id}});
-      const trackByShipment={};ships.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});
+      const trackByShipment={};ships.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});const fotosBulto=mtFotosPrimerBulto(ships);
       let pkgNum=0;
-      for(const p of mPkgs){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null}});}
+      for(const p of mPkgs){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}});}
       for(const it of mItems)await dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}});
       // Mail "lista para retirar" al cliente (igual que cualquier op que pasa a entregada).
       try{await fetch("/api/notify",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({op_id:op.id,trigger:"retiro"})});}catch(e){console.error("notify retiro auto",e);}
@@ -21791,6 +21794,8 @@ function MaritimePanel({token,allClients=[]}){
   const [menuMt,setMenuMt]=useState(null); // menú abierto: "pdf" | "cont" | "dep"
   const [subiendoFoto,setSubiendoFoto]=useState(null); // id de la carga que está subiendo foto
   const [fotoGrande,setFotoGrande]=useState(null); // {fotos,i}
+  const [histAbiertos,setHistAbiertos]=useState(new Set()); // contenedores desplegados en Historial
+  const abrirOpMt=async(opId)=>{if(!opId||!onSelectOp)return;const r=await dq("operations",{token,filters:`?id=eq.${opId}&select=*,clients(first_name,last_name,whatsapp,email,client_code)`});const o=Array.isArray(r)?r[0]:null;if(o)onSelectOp(o);else flash("No se pudo abrir la operación");};
   // Flechas del teclado y Escape en el visor de fotos (22/10/2026).
   useEffect(()=>{
     if(!fotoGrande)return;
@@ -22479,19 +22484,44 @@ function MaritimePanel({token,allClients=[]}){
         {verPlata&&<div style={{padding:"12px 18px",borderBottom:`1px solid ${MT_BORDE}`,display:"flex",justifyContent:"space-between",fontSize:12.5,color:"rgba(255,255,255,0.5)"}}><span>{arrived.length} contenedor{arrived.length!==1?"es":""} arribado{arrived.length!==1?"s":""}</span><span>Ganancia total <b style={{color:total>=0?"#4ade80":"#f87171"}}>{fusd(total)}</b></span></div>}
         {arrived.map(c=>{
           const cShips=shipments.filter(s=>s.container_id===c.id);
-          const opCodes=[...new Set(cShips.map(s=>s.operations?.operation_code).filter(Boolean))];
+          const porCodigo={};cShips.forEach(s=>{const oc=s.operations?.operation_code;if(oc&&s.operation_id)porCodigo[oc]=s.operation_id;});
+          const opCodes=Object.keys(porCodigo).sort();
           const gan=gananciaOf(c);
-          return <div key={c.id} style={{padding:"13px 18px",borderBottom:`1px solid ${MT_BORDE}`,display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap",alignItems:"flex-start"}}>
+          const abierto=histAbiertos.has(c.id);
+          const chipOp=(oc,opId)=><span key={oc} onClick={e=>{e.stopPropagation();abrirOpMt(opId);}} title="Abrir la operación" style={{fontSize:10,fontWeight:800,padding:"2px 7px",borderRadius:5,background:"rgba(184,149,106,0.15)",color:IC,fontFamily:"monospace",cursor:"pointer"}}>{oc}</span>;
+          const orden=[...cShips].sort((a,b)=>String(a.operations?.operation_code||"~").localeCompare(String(b.operations?.operation_code||"~")));
+          return <div key={c.id} style={{borderBottom:`1px solid ${MT_BORDE}`}}>
+          <div onClick={()=>setHistAbiertos(prev=>{const n=new Set(prev);if(n.has(c.id))n.delete(c.id);else n.add(c.id);return n;})} style={{padding:"13px 18px",display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap",alignItems:"flex-start",cursor:"pointer"}}>
             <div style={{flex:1,minWidth:260}}>
               <p style={{margin:0,fontSize:14,fontWeight:800,color:"#fff",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>⚓ <span style={{fontFamily:"'JetBrains Mono',monospace"}}>{c.code}</span>{c.shipping_line&&<span style={pill({fontSize:10,color:"#93c5fd",background:"rgba(96,165,250,0.1)"})}>{c.shipping_line}</span>}{warehouseFilter==="all"&&<span style={{fontSize:11,color:"rgba(255,255,255,0.4)",fontWeight:600}}>{c.warehouse}</span>}{verPlata&&<span style={pill({fontSize:10.5,color:gan>=0?"#4ade80":"#f87171",background:gan>=0?"rgba(74,222,128,0.12)":"rgba(248,113,113,0.12)"})}>{fusd(gan)}</span>}</p>
               <p style={{margin:"4px 0 0",fontSize:11.5,color:"rgba(255,255,255,0.5)"}}>Salió {dd(c.departed_at)} · Arribó {dd(c.arrived_at)} · {cShips.length} carga{cShips.length!==1?"s":""} · {fm3(sumCbm(cShips))} m³</p>
-              {opCodes.length>0&&<div style={{display:"flex",gap:4,flexWrap:"wrap",marginTop:6}}>{opCodes.map(oc=><span key={oc} style={{fontSize:10,fontWeight:800,padding:"2px 7px",borderRadius:5,background:"rgba(184,149,106,0.15)",color:IC,fontFamily:"monospace"}}>{oc}</span>)}</div>}
+              {!abierto&&opCodes.length>0&&<div style={{display:"flex",gap:4,flexWrap:"wrap",marginTop:6}}>{opCodes.map(oc=>chipOp(oc,porCodigo[oc]))}</div>}
             </div>
-            <div style={{display:"flex",gap:5}}>
+            <div style={{display:"flex",gap:5,alignItems:"center"}} onClick={e=>e.stopPropagation()}>
               {verPlata&&<button onClick={()=>openCostModalForContainer(c)} title="Cargar el costo de cada operación" style={btnMini("#4ade80")}>💲 Costos</button>}
               <button onClick={()=>setEditingContainer(c)} style={btnMini("#60a5fa",{padding:"5px 9px"})}>✎</button>
               <button onClick={()=>delContainer(c)} style={btnMini("#f87171",{padding:"5px 9px"})}>🗑</button>
             </div>
+            <span style={{width:30,height:30,borderRadius:999,border:`1px solid ${MT_BORDE}`,display:"flex",alignItems:"center",justifyContent:"center",color:"rgba(255,255,255,0.7)",fontSize:12,flexShrink:0}}>{abierto?"▴":"▾"}</span>
+          </div>
+          {abierto&&<div style={{padding:"0 18px 10px"}}>
+            {orden.length===0?<p style={{margin:0,padding:"10px 0",fontSize:12.5,color:"rgba(255,255,255,0.4)"}}>Sin cargas.</p>:orden.map(sh=>{
+              const cl=cliMap[sh.client_id];const fotos=[...(sh.fotos||[]).map(u=>({u,k:"Bulto"})),...(sh.fotos_mercaderia||[]).map(u=>({u,k:"Mercadería"}))];const bul=bultosOf(sh.id);const oc=sh.operations?.operation_code;
+              return <div key={sh.id} style={{display:"flex",gap:12,alignItems:"center",flexWrap:"wrap",padding:"9px 0",borderTop:`1px solid ${MT_BORDE}`}}>
+                <div onClick={()=>{if(fotos.length)setFotoGrande({fotos,i:0});}} style={{width:46,height:46,borderRadius:8,flexShrink:0,border:`1px solid ${MT_BORDE}`,background:fotos.length?`center / cover no-repeat url(${fotos[0].u})`:"rgba(255,255,255,0.03)",cursor:fotos.length?"zoom-in":"default",position:"relative"}}>{fotos.length>1&&<span style={{position:"absolute",right:-5,bottom:-5,minWidth:18,height:18,padding:"0 5px",borderRadius:999,background:"#0A1628",border:`1px solid ${MT_BORDE}`,color:"#fff",fontSize:10,fontWeight:800,display:"flex",alignItems:"center",justifyContent:"center"}}>{fotos.length}</span>}</div>
+                <div style={{flex:"1 1 170px",minWidth:0}}>
+                  <span style={{display:"block",fontSize:13,fontWeight:900,color:"#fff",fontFamily:"'JetBrains Mono','SF Mono',monospace"}}>{cl?.client_code||"—"}</span>
+                  <span style={{display:"block",fontSize:12,color:"rgba(255,255,255,0.7)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{cl?`${cl.first_name||""} ${cl.last_name||""}`.trim():(sh.client_name_snapshot||"Sin identificar")}</span>
+                </div>
+                <div style={{flex:"2 1 220px",minWidth:0}}>
+                  <span style={{display:"block",fontSize:12.5,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sh.product_description||"—"}</span>
+                  {sh.tracking_number&&<span style={{display:"block",fontSize:11,fontFamily:"'JetBrains Mono','SF Mono',monospace",color:"rgba(255,255,255,0.45)",wordBreak:"break-all"}}>{sh.tracking_number}</span>}
+                </div>
+                <span style={{fontSize:12,color:"rgba(255,255,255,0.6)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{bul} bulto{bul!==1?"s":""} · {fm3(cbmOf(sh.id))} m³</span>
+                {oc&&sh.operation_id?<span onClick={()=>abrirOpMt(sh.operation_id)} style={{fontSize:11.5,fontWeight:800,padding:"5px 11px",borderRadius:7,background:"rgba(184,149,106,0.15)",color:IC,fontFamily:"monospace",cursor:"pointer",whiteSpace:"nowrap"}}>{oc} →</span>:<span style={{fontSize:11.5,color:"rgba(255,255,255,0.35)",whiteSpace:"nowrap"}}>Sin operación</span>}
+              </div>;
+            })}
+          </div>}
           </div>;
         })}
       </>);
@@ -23379,9 +23409,9 @@ function MaritimePanel2({token,allClients=[]}){
       for(const id of ids){await dq("maritime_shipments",{method:"PATCH",token,filters:`?id=eq.${id}`,body:{operation_id:op.id}});}
       const shipPkgs=await dq("maritime_packages",{token,filters:`?shipment_id=in.(${ids.join(",")})&select=*&order=shipment_id.asc,bulto_number.asc`});
       const shipItems=await dq("maritime_items",{token,filters:`?shipment_id=in.(${ids.join(",")})&select=*&order=shipment_id.asc,sort_order.asc`});
-      const trackByShipment={};selObjs.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});
+      const trackByShipment={};selObjs.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});const fotosBulto=mtFotosPrimerBulto(selObjs);
       let pkgNum=0;
-      for(const p of (Array.isArray(shipPkgs)?shipPkgs:[])){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null}});}
+      for(const p of (Array.isArray(shipPkgs)?shipPkgs:[])){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}});}
       for(const it of (Array.isArray(shipItems)?shipItems:[])){await dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}});}
       let emailNote="";
       try{const res=await fetch("/api/notify",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({op_id:op.id,trigger:"retiro"})});const j=await res.json().catch(()=>({}));
@@ -23434,9 +23464,9 @@ function MaritimePanel2({token,allClients=[]}){
       const op=Array.isArray(r)?r[0]:r;
       if(!op?.id){toast(`No se pudo crear la op de ${client.client_code||cid}: ${mtErr(r,"error")}`,"error");continue;}
       for(const id of ids)await dq("maritime_shipments",{method:"PATCH",token,filters:`?id=eq.${id}`,body:{operation_id:op.id}});
-      const trackByShipment={};ships.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});
+      const trackByShipment={};ships.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});const fotosBulto=mtFotosPrimerBulto(ships);
       let pkgNum=0;
-      for(const p of mPkgs){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null}});}
+      for(const p of mPkgs){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}});}
       for(const it of mItems)await dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}});
       try{await fetch("/api/notify",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({op_id:op.id,trigger:"retiro"})});}catch(e){console.error("notify retiro auto",e);}
       const cbmOp=mPkgs.reduce((a,p)=>{const l=Number(p.length_cm||0),w=Number(p.width_cm||0),h=Number(p.height_cm||0),q=Number(p.quantity||1);return a+(l&&w&&h?(l*w*h/1000000)*q:0);},0);
