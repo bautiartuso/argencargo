@@ -77,7 +77,6 @@ export default function RepartoOficina() {
     <div className="rpo">
       <style dangerouslySetInnerHTML={{ __html: CSS_MYBOX }} />
       <div className="rpo-in">
-        <h1 className="rpo-titulo">Reparto</h1>
         {token ? <RepartoPanel token={token} Fecha={FechaMB} /> : <p className="rpo-nota">{suelta ? "Esta pantalla se abre desde el panel de MyBox." : "Cargando…"}</p>}
       </div>
       <Avisos />
