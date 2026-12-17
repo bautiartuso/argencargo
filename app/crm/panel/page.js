@@ -58,12 +58,28 @@ function armarTira({ c, d, admin }) {
     const debe = admin ? enCurso.reduce((s, o) => s + Number(o.saldo || 0), 0) : 0;
     return { items: enCurso.slice(0, 3).map((o) => ({ b: o.code, ok: ESTADO_OP[o.status] || o.status, t: o.eta && o.status !== "entregada" ? `llega ${fechaDM(o.eta)}` : "" })), der: debe > 0.5 ? `A cobrar ${usd(debe)}` : "" };
   }
-  if (!c.client_id) return { txt: "Todavía no es cliente" };
+  if (!c.client_id) return { txt: SIN_CLIENTE };
   const q = (d?.cots || [])[0];
   const hechas = (d?.ops || []).filter((o) => o.entregada).length;
   if (hechas) return { txt: `${hechas} ${hechas === 1 ? "importación" : "importaciones"} · nada en curso` };
   if (q?.code) return { items: [{ b: q.code, ok: "Cotizó", t: fechaDM(q.created_at), u: q.id ? `https://www.argencargo.com.ar/crm?p=cotizaciones&cotizacion=${q.id}` : "" }] };
   return { txt: "Cliente sin operaciones" };
+}
+
+// Chat sin vincular (17/12/2026): en vez de "Todavía no es cliente", las cuentas que pueden ser de esta
+// persona (mismo apellido o empresa: muchas veces escribe un socio o un familiar del titular).
+const SIN_CLIENTE = "Todavía no es cliente";
+const cuantasImp = (n) => (n ? `${n} ${n === 1 ? "importación" : "importaciones"}` : "sin importaciones");
+// En la tira va con nombre solo si hay una única cuenta con importaciones (con un apellido común hay varias).
+const tiraPuede = (lista) => { const con = (lista || []).filter((x) => x.importaciones > 0); return con.length === 1 ? { txt: `Puede ser ${con[0].nombre} · ${cuantasImp(con[0].importaciones)}` } : con.length > 1 ? { txt: `Puede ser cliente · ${con.length} cuentas parecidas` } : null; };
+function PuedeSer({ lista, onElegir, ocupado }) {
+  if (!lista?.length) return null;
+  return <div>
+    <Rotulo>Puede ser</Rotulo>
+    {lista.map((x) => <button key={x.id} type="button" disabled={ocupado} onClick={() => onElegir(x)} style={{ display: "block", width: "100%", textAlign: "left", padding: "9px 11px", marginTop: 5, borderRadius: 10, border: `1px solid ${W.acento}`, background: W.caja, color: W.txt, fontSize: 13.5, fontWeight: 600, cursor: ocupado ? "default" : "pointer", fontFamily: "inherit" }}>
+      {x.nombre}<span style={{ display: "block", fontSize: 11.5, fontWeight: 400, color: W.sub, marginTop: 1 }}>{[x.client_code, x.motivo, cuantasImp(x.importaciones)].filter(Boolean).join(" · ")}</span>
+    </button>)}
+  </div>;
 }
 
 const Linea = ({ children, c = W.sub }) => <p style={{ margin: "10px 0 0", fontSize: 13.5, color: c, lineHeight: 1.45 }}>{children}</p>;
@@ -220,7 +236,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
         const cl = arr(await dq("clients", { token, filters: `?whatsapp_digitos=like.*${u}&select=${SEL_CLIENTE}&limit=2` }));
         if (!sigue()) return;
         if (cl.length === 1) { const f = await crearFicha({ tel: chat.tel, cl: cl[0], waNombre: chat.nombre }); if (!sigue()) return; if (f) { setEst({ v: "ficha", c: f }); return; } }
-        setEst({ v: "sinFicha" }); avisar({ tira: { txt: "Todavía no es cliente" }, rapidas: armarRapidas({ c: { name: chat.nombre }, d: null, admin }) }, chat.nombre);
+        setEst({ v: "sinFicha" }); avisar({ tira: { txt: SIN_CLIENTE }, rapidas: armarRapidas({ c: { name: chat.nombre }, d: null, admin }) }, chat.nombre);
         return;
       }
       // Sin teléfono: lo elegido antes para este chat, o una ficha con ese nombre exacto.
@@ -236,6 +252,44 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
     })();
   }, [chat.tel, chat.lid, chat.nombre]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Cuentas que pueden ser de este chat cuando no está vinculado a ningún cliente.
+  const [cands, setCands] = useState(null);
+  const candsRef = useRef(null); candsRef.current = cands;
+  const sinCliente = est.v === "sinFicha" || (est.v === "ficha" && !est.c.client_id);
+  const fichaId = est.v === "ficha" ? est.c.id : null;
+  useEffect(() => {
+    setCands(null);
+    if (!sinCliente) return;
+    let sigue = true;
+    api("/api/crm/candidatos", fichaId ? { contact_id: fichaId, nombre: chat.nombre || "" } : { nombre: chat.nombre || "" }).then((r) => {
+      if (!sigue || !r?.ok || !r.candidatos?.length) return;
+      setCands(r.candidatos);
+      const u = ultimo.current;
+      const t = tiraPuede(r.candidatos);
+      if (t && u?.datos?.tira?.txt === SIN_CLIENTE) avisarRef.current({ ...u.datos, tira: t }, u.nombre);
+    }).catch(() => {});
+    return () => { sigue = false; };
+  }, [sinCliente, fichaId, chat.nombre]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Tocar una cuenta propuesta vincula el chat a ese cliente; "No es esta cuenta" lo deshace.
+  const usarCuenta = async (x) => {
+    if (est.v === "sinFicha") { await elegir({ tipo: "cliente", cl: x }); return; }
+    if (est.v !== "ficha") return;
+    setCreando(true);
+    const antes = { client_id: null, name: est.c.name || null };
+    const body = { client_id: x.id, name: est.c.name || x.nombre || null };
+    const r = await dq("crm_contacts", { token, method: "PATCH", filters: `?id=eq.${est.c.id}`, body });
+    setCreando(false);
+    if (r?.code || r?.error) { toast("No se pudo vincular", "error"); return; }
+    setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...body }, deshacer: antes } : e));
+  };
+  const noEsCuenta = async () => {
+    if (est.v !== "ficha" || !est.deshacer) return;
+    const body = est.deshacer;
+    const r = await dq("crm_contacts", { token, method: "PATCH", filters: `?id=eq.${est.c.id}`, body });
+    if (r?.code || r?.error) { toast("No se pudo deshacer", "error"); return; }
+    setEst((e) => (e.v === "ficha" ? { v: "ficha", c: { ...e.c, ...body }, porNombre: e.porNombre } : e));
+  };
+
   const elegir = async (x) => {
     setCreando(true);
     const f = x.tipo === "ficha" ? arr(await dq("crm_contacts", { token, filters: `?id=eq.${x.c.id}&select=*` }))[0] : await crearFicha({ tel: chat.tel, cl: x.cl, waNombre: chat.nombre });
@@ -247,7 +301,7 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
   const crearSuelta = async () => { setCreando(true); const f = await crearFicha({ tel: chat.tel, waNombre: chat.nombre }); setCreando(false); if (f) setEst({ v: "ficha", c: f }); };
   const noEs = () => { recordar(claveChat(chat), null); setEst({ v: "elegir" }); avisar({ tira: null, rapidas: [] }, chat.nombre); };
   const alCambiar = (p) => setEst((e) => (e.v === "ficha" ? { ...e, c: { ...e.c, ...p } } : e));
-  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; avisar({ tira: armarTira({ c: est.c, d, admin }), rapidas: armarRapidas({ c: est.c, d, admin }), primero: [{ l: "¿Qué responder?", a: "responder" }], acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
+  const alDatos = (d, id) => { if (est.v === "ficha" && est.c.id === id) { const tf = TAG_FISCAL[d?.cliente?.tax_condition]; const t0 = armarTira({ c: est.c, d, admin }); avisar({ tira: (t0?.txt === SIN_CLIENTE && tiraPuede(candsRef.current)) || t0, rapidas: armarRapidas({ c: est.c, d, admin }), primero: [{ l: "¿Qué responder?", a: "responder" }], acciones: [{ l: "Generar cotización", u: `https://www.argencargo.com.ar/crm?p=calculadora#cotizar=${est.c.id}` }], tag: tf ? { txt: tf[0], c: tf[1] } : null }, d?.cliente?.nombre || est.c.name || est.c.wa_name || chat.nombre); } };
 
   // ¿Qué responder?: la extensión avisa que tocaron el botón; se arma el borrador y vuelve para que lo
   // escriba en la caja. Siempre se contesta (aunque sea con un aviso) para que el botón no quede esperando.
@@ -266,13 +320,15 @@ function Panel({ sesion, perfil, chat, turno, accion, onSalir }) {
   let cuerpo;
   if (est.v === "cargando") cuerpo = <Linea c={W.mute}>Cargando…</Linea>;
   else if (est.v === "ficha") cuerpo = <>
-    <Ficha ctx={ctx} c={est.c} onChange={alCambiar} onDatos={alDatos} onProducto={alProducto} wa sinTag />
+    {!est.c.client_id && cands?.length > 0 && <div style={{ marginBottom: 18 }}><PuedeSer lista={cands} onElegir={usarCuenta} ocupado={creando} /></div>}
+    <Ficha key={`${est.c.id}:${est.c.client_id || ""}`} ctx={ctx} c={est.c} onChange={alCambiar} onDatos={alDatos} onProducto={alProducto} wa sinTag />
+    {est.deshacer && <button type="button" onClick={noEsCuenta} style={{ marginTop: 16, display: "block", background: "transparent", border: "none", padding: 0, color: W.mute, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>No es esta cuenta</button>}
     {est.porNombre && <button type="button" onClick={noEs} style={{ marginTop: 16, background: "transparent", border: "none", padding: 0, color: W.mute, fontSize: 12.5, cursor: "pointer", fontFamily: "inherit" }}>No es esta persona</button>}
   </>;
   else if (est.v === "sinFicha") cuerpo = <>
     <p style={{ margin: 0, fontSize: 19, fontWeight: 600 }}>{chat.nombre || fmtTel(chat.tel)}</p>
     <p style={{ margin: "2px 0 0", fontSize: 13.5, color: W.sub }}>{fmtTel(chat.tel)}</p>
-    <Linea>Todavía no es cliente.</Linea>
+    {cands?.length > 0 ? <PuedeSer lista={cands} onElegir={usarCuenta} ocupado={creando} /> : <Linea>Todavía no es cliente.</Linea>}
     <Rotulo>Cliente</Rotulo>
     <Buscador token={token} soloClientes placeholder="Buscar cliente para vincular" onElegir={elegir} />
     <div style={{ marginTop: 16 }}><BtnP onClick={crearSuelta} disabled={creando}>{creando ? "Creando…" : "Crear ficha"}</BtnP></div>

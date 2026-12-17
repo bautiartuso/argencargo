@@ -6,10 +6,16 @@
 // como foto vale igual que escrita). Lo que no se pudo abrir se avisa aparte para que no parezca
 // completo algo que no lo está. No guarda nada: devuelve los datos y la calculadora los muestra para
 // revisar; la cotización recién existe cuando Bautista la genera.
+// Desde el 17/12/2026 lee con más contexto que el chat: la cuenta del cliente y sus últimas
+// importaciones (productos y bultos reales). Si el chat no está vinculado, busca las cuentas que
+// pueden ser de esa persona (mismo apellido o empresa, o una operación nombrada en el chat) y las
+// propone. Y si el pedido es "lo mismo que la otra vez" o "el triple", la cotización sale de esa
+// importación multiplicada: los números los arma el sistema, no el modelo.
 import * as XLSX from "xlsx";
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { callClaudeText } from "../../../../lib/anthropic";
 import { GRAPH_CRM, tokenVigente, lineaCrm, lineasDe } from "../../../../lib/crm-wa";
+import { candidatosCliente, cuentasPorOperacion, importacionesDe, textoImportaciones, escalarImportacion, viaDe } from "../../../../lib/crm-candidatos";
 
 export const maxDuration = 120;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
@@ -61,13 +67,16 @@ const PRODUCTOS = { type: "array", items: { type: "object", additionalProperties
 const BULTOS = { type: "array", items: { type: "object", additionalProperties: false, required: ["cantidad", "largo_cm", "ancho_cm", "alto_cm", "peso_kg", "peso_total_kg", "volumen_m3"], properties: { cantidad: NUM, largo_cm: NUM, ancho_cm: NUM, alto_cm: NUM, peso_kg: NUM, peso_total_kg: NUM, volumen_m3: NUM } } };
 // Una opción por cada alternativa que el cliente pide cotizar (casi siempre una sola).
 const SCHEMA = {
-  type: "object", additionalProperties: false, required: ["opciones", "origen", "bateria", "marca", "regimen", "falta"],
+  type: "object", additionalProperties: false, required: ["opciones", "origen", "bateria", "marca", "regimen", "via", "cuenta", "cuenta_segura", "falta"],
   properties: {
-    opciones: { type: "array", items: { type: "object", additionalProperties: false, required: ["nombre", "total_usd", "productos", "bultos"], properties: { nombre: { type: "string" }, total_usd: NUM, productos: PRODUCTOS, bultos: BULTOS } } },
+    opciones: { type: "array", items: { type: "object", additionalProperties: false, required: ["nombre", "total_usd", "base_operacion", "factor", "productos", "bultos"], properties: { nombre: { type: "string" }, total_usd: NUM, base_operacion: { type: "string" }, factor: NUM, productos: PRODUCTOS, bultos: BULTOS } } },
     origen: { type: "string", enum: ["China", "USA"] },
     bateria: { type: "boolean" },
     marca: { type: "boolean" },
     regimen: { type: "string", enum: ["responsable_inscripto", "monotributo", "no_dice"] },
+    via: { type: "string", enum: ["aereo", "maritimo", "no_dice"] },
+    cuenta: { type: "string" },
+    cuenta_segura: { type: "boolean" },
     falta: { type: "array", items: { type: "string" } },
   },
 };
@@ -86,6 +95,8 @@ Devolvé:
 - bateria: true si el producto lleva batería (litio, recargable, pilas incluidas); si no lleva o no se sabe, false.
 - marca: true solo si se nombra una marca conocida o registrada (Apple, Nike, Samsung…) o dicen que lleva marca o logo; si es genérico, de fábrica, o no se dice nada, false.
 - regimen: la condición fiscal si el cliente la dice en el chat: "responsable_inscripto" (responsable inscripto, RI, tiene empresa/SRL/SA, pide factura A) o "monotributo" (monotributista, consumidor final, particular). Si no lo dice, "no_dice".
+- via: por dónde pide traerlo el cliente en este pedido: "maritimo" (por barco, marítimo, contenedor), "aereo" (por avión, aéreo, courier, urgente) o "no_dice".
+- cuenta y cuenta_segura: ver "Cuenta del cliente e importaciones anteriores".
 - falta: lista corta, en castellano, de lo que de verdad impide cotizar (por ejemplo "valor de la mercadería", "peso", "medidas o volumen"). Vacía si está todo.
 
 Reglas:
@@ -95,7 +106,15 @@ Reglas:
   En una tabla de proveedor va un producto por renglón. "cantidad" = el total de unidades del renglón (unidades por caja × cajas, si no lo da directo) y un bulto por renglón con sus cajas, sus medidas y el peso de UNA caja. Un renglón sin precio en número ("Combo", "a confirmar", vacío) va igual, con precio_usd null, y se anota en "falta" con el nombre del producto.
   Si una foto o un archivo trae datos que no se llegan a leer (borrosa, cortada, muy chica), no adivines: anotalo en "falta" ("no se lee bien la foto del 27/11").
 - Los audios y los videos no los podés leer (aparecen como [audio], [video]), ni lo que figura como "no se pudo abrir". Si parece que un dato se pasó por ahí, anotalo en "falta".
-- Si en el chat no se habla de ninguna mercadería para importar, devolvé opciones vacío y explicalo en "falta".`;
+- Si en el chat no se habla de ninguna mercadería para importar, devolvé opciones vacío y explicalo en "falta".
+
+Cuenta del cliente e importaciones anteriores:
+Antes del chat puede venir lo que el sistema sabe de esta persona: su cuenta y sus últimas importaciones con Argencargo (código de operación, vía, productos con cantidad y precio, y bultos reales). Eso es dato firme, vale igual que lo dicho en el chat.
+- Si el chat no está vinculado a una cuenta, vienen las cuentas que PUEDEN ser de esta persona. Es común que quien escribe no sea el titular: un socio, un familiar o un empleado con el mismo apellido o de la misma empresa. En "cuenta" poné el código de cliente de la cuenta que corresponde a este chat, o "" si ninguna. "cuenta_segura" va en true solo si el chat lo confirma: habla de una importación que coincide con las de esa cuenta (la misma mercadería, las mismas cantidades, la operación nombrada) o nombra al titular. Compartir el apellido solo no alcanza: en ese caso poné el código pero con cuenta_segura false. Con el chat ya vinculado, "cuenta" va "" y cuenta_segura false.
+- Pedido que repite una importación anterior: si el cliente pide lo mismo que ya trajo ("lo mismo que la otra vez", "igual que el pedido anterior", "otra tanda", "lo que trajimos") o un múltiplo ("el doble", "3 veces más", "esta vez 3.000" cuando había traído 1.000 de eso mismo), buscá esa importación en la lista (si no aclara cuál, la más nueva que tenga esa mercadería). En esa opción poné "base_operacion" = el código de la operación y "factor" = por cuánto se multiplica (1 si es igual; cantidad pedida ÷ cantidad que trajo si da una cantidad nueva: 3.000 ÷ 1.000 = 3), y dejá "productos" y "bultos" vacíos: el sistema los copia de la importación y los multiplica. No anotes en "falta" precio, cantidad, peso ni medidas: salen de la importación.
+- Si pide lo de una importación anterior pero con cambios que no son multiplicar todo por lo mismo (otros productos, solo algunos, cantidades distintas en cada uno), no uses base_operacion: armá vos productos y bultos partiendo de los datos de esa importación (precio por unidad, unidades por caja, medidas y peso de cada caja) y ajustando las cajas a la cantidad nueva.
+- Si no hay importaciones cargadas o el pedido no tiene que ver con ellas, "base_operacion" va "" y "factor" null, y todo sale del chat como siempre.
+- La vía de la importación anterior no decide la de este pedido: "via" es lo que el cliente pide ahora.`;
 
 const VISTA = { image: "[foto]", video: "[video]", audio: "[audio]", document: "[documento]", sticker: "[sticker]", location: "[ubicación]", contacts: "[contacto]", media_placeholder: "[adjunto]", revoke: "[mensaje eliminado]" };
 const diaHora = (iso) => { const d = new Date(new Date(iso).getTime() - 3 * 3600e3); return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")} ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
@@ -117,9 +136,25 @@ export async function POST(req) {
     lineaCrm(con.phone_number_id).then((n) => (n ? [n] : [])),
   ]);
   const c = cl[0] || null;
+  // Contexto de la cuenta: la vinculada o, si no hay, las que pueden ser de esta persona.
+  const soloVendedor = u.esVendedor ? u.id : null;
+  let cands = [];
+  if (!c) {
+    const [porOp, porNombre] = await Promise.all([
+      cuentasPorOperacion(msgs.map((m) => m.text || "").join(" "), { soloVendedor }),
+      candidatosCliente({ nombres: [con.name, con.wa_name], soloVendedor, max: 4 }),
+    ]);
+    cands = [...porOp, ...porNombre.filter((x) => !porOp.some((y) => y.id === x.id))].slice(0, 4);
+  }
+  const imps = msgs.length ? await importacionesDe(c ? [c.id] : cands.map((x) => x.id), c ? 5 : 3) : [];
+  const codigoDe = (id) => (c && c.id === id ? c.client_code : cands.find((x) => x.id === id)?.code) || "";
+  const nombreChat = String(con.name || con.wa_name || "").slice(0, 80);
+  const contexto = c
+    ? (imps.length ? `Cuenta vinculada a este chat: ${c.client_code || ""} · ${[c.first_name, c.last_name].filter(Boolean).join(" ")}\nSus últimas importaciones:\n${textoImportaciones(imps)}\n\n` : "")
+    : (cands.length ? `Este chat NO está vinculado a ninguna cuenta. Nombre del chat: "${nombreChat}".\nCuentas que pueden ser de esta persona:\n${cands.map((x) => `- ${x.code} · ${x.nombre}${x.company_name && x.company_name !== x.nombre ? ` (${x.company_name})` : ""} · ${x.motivo} · ${x.importaciones} ${x.importaciones === 1 ? "importación" : "importaciones"}`).join("\n")}\n${imps.length ? `Importaciones de esas cuentas:\n${textoImportaciones(imps, (o) => ` (cuenta ${codigoDe(o.client_id)})`)}\n` : ""}\n` : "");
   const cliente = c ? { id: c.id, code: c.client_code || "", nombre: [c.first_name, c.last_name].filter(Boolean).join(" ").trim(), regimen: c.tax_condition === "responsable_inscripto" ? "responsable_inscripto" : "monotributo" } : { id: null, code: "", nombre: con.name || con.wa_name || "", regimen: null };
   // Quien todavía no es cliente no tiene condición fiscal cargada: vale la que dijo en el chat.
-  if (!msgs.length) return Response.json({ ok: true, cliente, origen: "China", bateria: null, marca: null, productos: [], bultos: [], opciones: [], falta: ["No hay mensajes guardados de este chat"], mensajes: 0, adjuntos: null });
+  if (!msgs.length) return Response.json({ ok: true, cliente, origen: "China", bateria: null, marca: null, productos: [], bultos: [], opciones: [], candidatos: cands.map((x) => ({ id: x.id, code: x.code, nombre: x.nombre, regimen: x.regimen, motivo: x.motivo, importaciones: x.importaciones })), via: null, ncm: {}, falta: ["No hay mensajes guardados de este chat"], mensajes: 0, adjuntos: null });
 
   // Adjuntos a leer: los más nuevos primero, hasta el tope. El resto queda como "no se pudo abrir".
   const token = numeros[0] ? await tokenVigente(numeros[0]).catch(() => null) : null;
@@ -133,7 +168,7 @@ export async function POST(req) {
   const NOMBRE = { foto: "foto", pdf: "PDF", planilla: "planilla", otro: "archivo" };
   // con = con los adjuntos intercalados; sin = el mismo chat, solo texto (por si el pedido con adjuntos falla).
   const armar = (con) => {
-    const partes = []; let txt = "Chat:";
+    const partes = []; let txt = `${contexto}Chat:`;
     for (const m of [...msgs].reverse()) {
       const k = claseDe(m), bl = con ? bloques.get(m) : null, pie = String(m.text || "").slice(0, 5000);
       if (!k) { txt += `\n${quien(m)}${pie || VISTA[m.type] || `[${m.type}]`}`; continue; }
@@ -172,9 +207,27 @@ export async function POST(req) {
     promediados.push(nombre);
     return productos.map((p) => (!p.precio_usd && p.cantidad ? { ...p, precio_usd: unit } : p));
   };
-  const opciones = (Array.isArray(d.opciones) ? d.opciones : []).map((o, i) => { const nombre = String(o.nombre || "").trim().slice(0, 40) || `Opción ${i + 1}`; return { nombre, productos: completar(nombre, prodDe(o.productos), o.total_usd), bultos: bultoDe(o.bultos) }; }).filter((o) => o.productos.length).slice(0, 6);
+  // Una opción que repite una importación sale de esa importación multiplicada (lo arma el sistema).
+  const ncm = {}; let baseOp = null;
+  const opciones = (Array.isArray(d.opciones) ? d.opciones : []).map((o, i) => {
+    const nombre = String(o.nombre || "").trim().slice(0, 40) || `Opción ${i + 1}`;
+    const op = imps.find((x) => x.operation_code === String(o.base_operacion || "").trim().toUpperCase());
+    if (op && op.items.length) {
+      const factor = Math.min(1000, num(o.factor) || 1), e = escalarImportacion(op, factor);
+      Object.assign(ncm, e.ncm); baseOp = baseOp || op;
+      return { nombre, productos: e.productos.slice(0, 30), bultos: e.bultos.slice(0, 30), base: { codigo: op.operation_code, factor: Math.round(factor * 100) / 100, via: viaDe(op.channel) } };
+    }
+    return { nombre, productos: completar(nombre, prodDe(o.productos), o.total_usd), bultos: bultoDe(o.bultos), base: null };
+  }).filter((o) => o.productos.length).slice(0, 6);
+  // Chat sin vincular: la cuenta de la importación que se tomó, o la que el modelo dio por segura,
+  // queda puesta (avisando); las demás se proponen para elegir.
+  const segura = c ? null : cands.find((x) => x.id === baseOp?.client_id) || (d.cuenta_segura === true ? cands.find((x) => x.code && x.code === String(d.cuenta || "").trim().toUpperCase()) : null) || null;
+  if (segura) Object.assign(cliente, { id: segura.id, code: segura.code, nombre: segura.nombre, regimen: segura.regimen, propuesto: true, motivo: segura.motivo });
+  const sugerida = String(d.cuenta || "").trim().toUpperCase();
+  const candidatos = cands.filter((x) => x.id !== segura?.id).sort((a, b) => (b.code === sugerida) - (a.code === sugerida)).map((x) => ({ id: x.id, code: x.code, nombre: x.nombre, regimen: x.regimen, motivo: x.motivo, importaciones: x.importaciones }));
   const sinPrecio = opciones.some((o) => o.productos.some((p) => !p.precio_usd));
   const { productos, bultos } = opciones[0] || { productos: [], bultos: [] };
   if (!cliente.id && ["responsable_inscripto", "monotributo"].includes(d.regimen)) cliente.regimen = d.regimen;
-  return Response.json({ ok: true, cliente, origen: d.origen === "USA" ? "USA" : "China", bateria: d.bateria === true, marca: d.marca === true, productos, bultos, opciones, falta: [...(Array.isArray(d.falta) ? d.falta : []).map((x) => String(x).slice(0, 120)).filter((x) => sinPrecio || !/precio/i.test(x)), ...(promediados.length ? [`precio por variante en ${promediados.join(" y ")} (puse el promedio para que cierre el total)`] : [])].slice(0, 8), mensajes: msgs.length, adjuntos });
+  const origen = baseOp ? (baseOp.origin === "USA" ? "USA" : "China") : d.origen === "USA" ? "USA" : "China";
+  return Response.json({ ok: true, cliente, candidatos, via: ["aereo", "maritimo"].includes(d.via) ? d.via : null, ncm, origen, bateria: d.bateria === true || !!baseOp?.has_battery, marca: d.marca === true, productos, bultos, opciones, falta: [...(Array.isArray(d.falta) ? d.falta : []).map((x) => String(x).slice(0, 120)).filter((x) => sinPrecio || !/precio/i.test(x)), ...(promediados.length ? [`precio por variante en ${promediados.join(" y ")} (puse el promedio para que cierre el total)`] : [])].slice(0, 8), mensajes: msgs.length, adjuntos });
 }

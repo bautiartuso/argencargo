@@ -19522,6 +19522,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     setAllClients(Array.isArray(cl)?cl:[]);
   })();},[token]);
   const [clientId,setClientId]=useState(""); // id del cliente del sistema (o "" si free-text)
+  const viaChat=useRef(null); // "aereo" | "maritimo" | null: la vía que pidió el cliente en el chat
   const [linkGenerado,setLinkGenerado]=useState(null);const [generandoLink,setGenerandoLink]=useState(false);
   // Que canales van al link publico. Arranca con los que ya son mostrables al cliente.
   const [canalesLink,setCanalesLink]=useState([]);
@@ -19596,7 +19597,7 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     setProducts([{description:"",unit_price:"",quantity:"1",ncm:null,classifying:false,package_ids:[]}]);
     proxPkId.current=1;setPkgs([{id:0,qty:"1",length:"",width:"",height:"",weight:""}]);
     setRateOverride({});setCostOverride({});setDesembolsoOverride({});setOwOverride({});setCerts({inal:{on:false,n:"1"},seg:{on:false,n:"1"}});setRecPctOv({});
-    setResults(null);setLinkGenerado(null);setCanalesLink([]);setLiberado(false);setAutoCalc(false);firmaCalc.current=null;
+    setResults(null);setLinkGenerado(null);setCanalesLink([]);setLiberado(false);setAutoCalc(false);firmaCalc.current=null;viaChat.current=null;
     try{localStorage.removeItem(CALC_BORRADOR);}catch{}
   };
   // Desglose por canal: mismo math que calc.js, expone los componentes (derechos, tasa estadística, IVA,
@@ -19758,7 +19759,10 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     setLinkGenerado(null); // el link anterior quedó viejo: los números cambiaron
     // Al recalcular solo se respeta lo que el admin ya eligió mostrar en el link.
     const libre=(c)=>!c.bloqueo||liberado;
-    const def=all.filter(c=>!c.notVisibleToClient&&libre(c)).map(c=>c.key);
+    const mostrables=all.filter(c=>!c.notVisibleToClient&&libre(c)).map(c=>c.key);
+    // Si la cotización salió de un chat y el cliente pidió una vía ("por barco"), al link va esa sola.
+    const deVia=viaChat.current?mostrables.filter(k=>k.startsWith(viaChat.current)):[];
+    const def=deVia.length?deVia:mostrables;
     setCanalesLink(prevSel=>{if(!auto)return def;const kept=prevSel.filter(k=>all.some(c=>c.key===k&&libre(c)));return kept.length?kept:def;});
     setAutoCalc(true);
   };
@@ -19793,6 +19797,8 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   // Lo que devolvió la lectura del chat. Si el cliente pidió varias alternativas ("Opción 1 / 2 / 3")
   // vienen todas: la calculadora muestra una por vez y el cartel de arriba deja pasar de una a otra;
   // cada una se genera como una cotización aparte (27/11/2026).
+  // Desde el 17/12/2026 la lectura trae más que el chat: la cuenta (o las cuentas que pueden ser, si
+  // el chat no está vinculado), la importación anterior que se tomó de base y la vía pedida.
   const chatDatos=useRef(null);const ncmChat=useRef({});
   const cargarOpcionChat=async(k)=>{
     const d=chatDatos.current;const op=d?.opciones?.[k];if(!d||!op)return;
@@ -19804,17 +19810,27 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
     if(d.cliente?.id){setClientId(d.cliente.id);}
     setClientName(d.cliente?.nombre||"");
     if(d.cliente?.regimen)setTaxCond(d.cliente.regimen);
+    viaChat.current=d.via||null;
     setOrigin(d.origen==="USA"?"USA":"China");
     setHasBrand(typeof d.marca==="boolean"?d.marca:null);setHasBattery(typeof d.bateria==="boolean"?d.bateria:null);
     if(prods.length){setProducts(prods);firmaMarcas.current=prods.map(x=>String(x.description||"").trim().toLowerCase()).filter(Boolean);}
     if(bultos.length){setPkgs(bultos);proxPkId.current=bultos.length;}
     setAutoCalc(true);
-    setDelChat({falta:Array.isArray(d.falta)?d.falta:[],mensajes:d.mensajes||0,vacio:!prods.length,opciones:d.opciones.length>1?d.opciones.map(o=>o.nombre):null,sel:k,adjuntos:d.adjuntos||null});
+    setDelChat({falta:Array.isArray(d.falta)?d.falta:[],mensajes:d.mensajes||0,vacio:!prods.length,opciones:d.opciones.length>1?d.opciones.map(o=>o.nombre):null,sel:k,adjuntos:d.adjuntos||null,base:op.base||null,via:d.via||null,cuenta:d.cliente?.propuesto?d.cliente:null,sinCuenta:!d.cliente?.id,candidatos:Array.isArray(d.candidatos)?d.candidatos:[]});
     // NCM de cada producto, como hace "Clasificar todos" (lo ya clasificado en otra opción no se vuelve a pedir).
     const descs=[...new Set(prods.filter(x=>x.classifying).map(x=>x.description.trim()).filter(Boolean))];
-    await Promise.all(descs.map(async(desc)=>{let ncm=null;try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({description:desc})});const n=await r.json();if(n?.ncm_code)ncm={ncm_code:n.ncm_code,ncm_description:n.ncm_description||desc,import_duty_rate:n.import_duty_rate??35,statistics_rate:n.statistics_rate??3,iva_rate:n.iva_rate??21,intervention:n.intervention||null,antidumping:n.antidumping||null};}catch{}
+    // Lo que viene de una importación anterior lleva la posición que se usó esa vez (alícuotas de hoy).
+    await Promise.all(descs.map(async(desc)=>{let ncm=null;const usada=d.ncm?.[desc];try{const r=await fetch("/api/ncm",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(usada?{lookup:usada,description:desc}:{description:desc})});const n=await r.json();if(n?.ncm_code)ncm={ncm_code:n.ncm_code,ncm_description:n.ncm_description||desc,import_duty_rate:n.import_duty_rate??35,statistics_rate:n.statistics_rate??3,iva_rate:n.iva_rate??21,intervention:n.intervention||null,antidumping:n.antidumping||null};}catch{}
       if(ncm)ncmChat.current[desc]=ncm;
       setProducts(arr=>arr.map(x=>String(x.description||"").trim()===desc&&x.classifying?{...x,classifying:false,ncm}:x));}));
+  };
+  // Chat sin vincular: tocar una de las cuentas propuestas la pone en la cotización (y su régimen).
+  const usarCuentaChat=(x)=>{
+    const d=chatDatos.current;if(!d||!x)return;
+    const antes=d.cliente?.propuesto?[{id:d.cliente.id,code:d.cliente.code,nombre:d.cliente.nombre,regimen:d.cliente.regimen,motivo:d.cliente.motivo}]:[];
+    d.cliente={...x,propuesto:true};d.candidatos=[...antes,...(d.candidatos||[]).filter(c=>c.id!==x.id)];
+    setClientId(x.id);setClientName(x.nombre||"");if(x.regimen)setTaxCond(x.regimen);
+    setDelChat(v=>v?{...v,cuenta:d.cliente,sinCuenta:false,candidatos:d.candidatos}:v);
   };
   useEffect(()=>{
     if(!restaurado||!desdeChat||chatHecho.current===desdeChat)return;
@@ -20204,7 +20220,11 @@ function AdminCalculator({token,desdeChat,onChatUsado}){
   return <div className="qc">
     <style>{css}</style>
     {delChat&&<div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:14,padding:"12px 16px",borderRadius:12,border:`1px solid ${delChat.error?"rgba(248,113,113,0.45)":"rgba(140,200,245,0.4)"}`,background:delChat.error?"rgba(248,113,113,0.08)":"rgba(140,200,245,0.08)",fontSize:13,color:"#fff"}}>
-      <span style={{flex:1,minWidth:200,lineHeight:1.5}}>{delChat.leyendo?"Leyendo el chat…":delChat.error?delChat.error:delChat.vacio?<>En el chat no encontré mercadería para cotizar.{delChat.falta?.length?` ${delChat.falta.join(" · ")}`:""}</>:<><b>Armada con el chat</b> ({delChat.mensajes} mensajes{leidoChat(delChat.adjuntos)}).{delChat.opciones?` Pidió ${delChat.opciones.length} alternativas: estás viendo ${delChat.opciones[delChat.sel]}.`:""}{delChat.falta?.length?<span style={{color:"#fbbf24"}}> Falta: {delChat.falta.join(" · ")}</span>:""}</>}{!delChat.leyendo&&!delChat.error&&sinLeerChat(delChat.adjuntos)&&<span style={{display:"block",marginTop:6,color:"#fca5a5",fontWeight:700}}>⚠ {sinLeerChat(delChat.adjuntos)}</span>}</span>
+      <span style={{flex:1,minWidth:200,lineHeight:1.5}}>{delChat.leyendo?"Leyendo el chat…":delChat.error?delChat.error:delChat.vacio?<>En el chat no encontré mercadería para cotizar.{delChat.falta?.length?` ${delChat.falta.join(" · ")}`:""}</>:<><b>Armada con el chat</b> ({delChat.mensajes} mensajes{leidoChat(delChat.adjuntos)}).{delChat.base?` Salió de ${delChat.base.codigo}${delChat.base.via?` (${delChat.base.via})`:""}${delChat.base.factor!==1?` × ${String(delChat.base.factor).replace(".",",")}`:""}.`:""}{delChat.via?` Pidió ${delChat.via==="maritimo"?"marítimo":"aéreo"}.`:""}{delChat.opciones?` Pidió ${delChat.opciones.length} alternativas: estás viendo ${delChat.opciones[delChat.sel]}.`:""}{delChat.falta?.length?<span style={{color:"#fbbf24"}}> Falta: {delChat.falta.join(" · ")}</span>:""}</>}{!delChat.leyendo&&!delChat.error&&(delChat.cuenta||delChat.candidatos?.length>0)&&<span style={{display:"flex",alignItems:"center",gap:6,flexWrap:"wrap",marginTop:8}}>
+        {delChat.cuenta&&<span style={{color:"#fbbf24",fontWeight:700}}>El chat no está vinculado: la puse a nombre de {delChat.cuenta.nombre}{delChat.cuenta.code?` (${delChat.cuenta.code})`:""}, {delChat.cuenta.motivo}.</span>}
+        {delChat.candidatos?.length>0&&<span style={{color:"rgba(255,255,255,0.7)"}}>{delChat.cuenta?"Otras cuentas:":"El chat no está vinculado. Puede ser:"}</span>}
+        {(delChat.candidatos||[]).map(x=><button key={x.id} type="button" onClick={()=>usarCuentaChat(x)} title={`${x.motivo} · ${x.importaciones} ${x.importaciones===1?"importación":"importaciones"}`} style={{height:28,padding:"0 12px",borderRadius:999,border:"1px solid rgba(251,191,36,0.55)",background:"rgba(251,191,36,0.1)",color:"#fff",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{x.nombre}{x.code?` · ${x.code}`:""}</button>)}
+      </span>}{!delChat.leyendo&&!delChat.error&&sinLeerChat(delChat.adjuntos)&&<span style={{display:"block",marginTop:6,color:"#fca5a5",fontWeight:700}}>⚠ {sinLeerChat(delChat.adjuntos)}</span>}</span>
       {delChat.opciones&&<span style={{display:"flex",gap:6,flexWrap:"wrap"}}>{delChat.opciones.map((nm,k)=>{const on=delChat.sel===k;return <button key={k} type="button" onClick={()=>cargarOpcionChat(k)} style={{height:30,padding:"0 13px",borderRadius:999,border:`1px solid ${on?"rgba(140,200,245,0.9)":"rgba(255,255,255,0.18)"}`,background:on?"rgba(140,200,245,0.22)":"transparent",color:on?"#fff":"rgba(255,255,255,0.7)",fontSize:12.5,fontWeight:700,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{nm}</button>;})}</span>}
       {!delChat.leyendo&&<button type="button" onClick={()=>setDelChat(null)} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",padding:0}}>✕</button>}
     </div>}
