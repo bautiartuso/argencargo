@@ -24,7 +24,7 @@ const diasDesde = (f) => (f ? Math.floor((Date.now() - new Date(f).getTime()) / 
 // onDatos: avisa lo que devolvió crm_ficha (lo usa /crm/panel para la tira y las respuestas rápidas de la extensión).
 // onProducto: avisa la respuesta sugerida del analizador de productos (el panel de WhatsApp la deja
 // como acceso rápido arriba de la caja de mensaje).
-export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag, onProducto }) {
+export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag, onProducto, clienteDe }) {
   const { token, ir } = ctx;
   const admin = ctx.admin || ctx.vendedor; // acá `admin` = ve la plata (facturado y saldos), 08/12/2026
   // Paleta: la del CRM, o la de WhatsApp cuando va al costado del chat.
@@ -143,7 +143,7 @@ export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag,
       </> : <p style={{ margin: 0, fontSize: 12.5, color: K.mute }}>Todavía sin resumen.</p>}
     </Seccion>
 
-    <Seccion K={K} t="Cliente" right={!c.client_id && <Accion c={K.hi} onClick={() => buscarClientes(buscar || (c.name || c.wa_name || "").split(" ")[0] || " ")}>Vincular</Accion>}>
+    <Seccion K={K} t="Cliente" right={!c.client_id && !clienteDe && <Accion c={K.hi} onClick={() => buscarClientes(buscar || (c.name || c.wa_name || "").split(" ")[0] || " ")}>Vincular</Accion>}>
       {cl ? <div>
         <Dato K={K} l="Nombre">{cl.nombre || cl.company_name || "—"}{cl.client_code ? <span style={{ color: K.hi, fontFamily: MONO, marginLeft: 6 }}>{cl.client_code}</span> : null}</Dato>
         {cl.company_name && cl.nombre && <Dato K={K} l="Razón social">{cl.company_name}</Dato>}
@@ -153,7 +153,7 @@ export default function Ficha({ ctx, c, onChange, compacta, wa, onDatos, sinTag,
         <Dato K={K} l="Cliente desde">{fechaCorta(cl.created_at)}</Dato>
         {ultima && <Dato K={K} l="Última entrega">{fechaCorta(ultima)}{diasDesde(ultima) != null ? ` · hace ${diasDesde(ultima)} días` : ""}</Dato>}
         {!ctx.vendedor && <a href={`/admin?client=${cl.id}`} target="_blank" rel="noreferrer" style={{ display: "inline-block", marginTop: 6, fontSize: 12.5, color: K.hi, fontWeight: 700, textDecoration: "none" }}>Abrir en el admin ↗</a>}
-      </div> : c.client_id && !d ? <p style={{ margin: 0, fontSize: 12.5, color: K.mute }}>Cargando…</p> : <>
+      </div> : clienteDe ? <p style={{ margin: 0, fontSize: 12.5, color: K.txt || K.sub }}>{clienteDe}</p> : c.client_id && !d ? <p style={{ margin: 0, fontSize: 12.5, color: K.mute }}>Cargando…</p> : <>
         <p style={{ margin: 0, fontSize: 12.5, color: K.sub }}>Todavía no es cliente.</p>
         {clientes !== null && <div style={{ marginTop: 6 }}>
           <input value={buscar} onChange={(ev) => buscarClientes(ev.target.value)} placeholder="Buscar cliente por nombre o código" data-enter-libre="1" style={{ ...inp, padding: "8px 10px", fontSize: 12.5 }} autoFocus />
