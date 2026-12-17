@@ -24,8 +24,8 @@ const TXT = {
     economico: "Más económico · más lento", rapido: "Más rápido",
     agregar: "+ Agregar rango", copiar: "Usar los rangos de China Mainland", quitar: "Quitar rango",
     extras: "Adicionales", extrasSub: "Valen para los dos orígenes",
-    bateria: "Mercaderías que contienen baterías", marca: "Mercaderías con marcas registradas", sobrepeso: "Bultos con sobrepeso", remota: "Área remota de envío",
-    porEnvio: "por envío", porKg: "por kg", porBulto: "por bulto", minimo: "mínimo",
+    bateria: "Mercaderías que contienen baterías", marca: "Mercaderías con marcas registradas", sobrepeso: "Bultos con sobrepeso o sobretamaño · por bulto", remota: "Área remota de envío",
+    porEnvio: "por envío", porKg: "por kg", porBulto: "por bulto", minimo: "mínimo", owDhl: "DHL", owFedex: "FedEx", owUps: "UPS",
     guardar: "Guardar tarifas", guardando: "Guardando…", guardado: "Tarifas guardadas", error: "No se pudieron guardar",
     sinGuardar: "Cambios sin guardar", alDia: "Todo guardado", cargando: "Cargando…", actualizado: "Actualizado",
     sinTarifa: "Sin tarifa cargada", masBarato: "más barato",
@@ -38,8 +38,8 @@ const TXT = {
     economico: "更便宜 · 较慢", rapido: "更快",
     agregar: "+ 添加重量段", copiar: "使用中国大陆的重量段", quitar: "删除",
     extras: "附加费", extrasSub: "两个发货地通用",
-    bateria: "含电池货物", marca: "含注册商标货物", sobrepeso: "超重包裹", remota: "偏远地区派送",
-    porEnvio: "每票", porKg: "每公斤", porBulto: "每件", minimo: "最低",
+    bateria: "含电池货物", marca: "含注册商标货物", sobrepeso: "超重 / 超尺寸包裹 · 每件", remota: "偏远地区派送",
+    porEnvio: "每票", porKg: "每公斤", porBulto: "每件", minimo: "最低", owDhl: "DHL", owFedex: "FedEx", owUps: "UPS",
     guardar: "保存运价", guardando: "保存中…", guardado: "运价已保存", error: "保存失败",
     sinGuardar: "有未保存的修改", alDia: "已全部保存", cargando: "加载中…", actualizado: "更新于",
     sinTarifa: "未设置运价", masBarato: "最低价",
@@ -50,7 +50,8 @@ const MARCA = { dhl: "#FFCC00", fedex: "#7B3FC4", ups: "#FFB500" };
 const TARJ_EXTRAS = [
   { titulo: "bateria", campos: [["bateria_usd_total", "porEnvio"]], ic: "⚡" },
   { titulo: "marca", campos: [["marca_usd_kg", "porKg"]], ic: "®" },
-  { titulo: "sobrepeso", campos: [["sobrepeso_usd_pieza", "porBulto"]], ic: "⚖" },
+  // Sobrepeso: un importe por courier (17/12/2026). sobrepeso_usd_pieza, el único de antes, es el de DHL.
+  { titulo: "sobrepeso", campos: [["sobrepeso_usd_pieza", "owDhl"], ["sobrepeso_fedex_usd_pieza", "owFedex"], ["sobrepeso_ups_usd_pieza", "owUps"]], ic: "⚖" },
   { titulo: "remota", campos: [["remota_usd_kg", "porKg"], ["remota_min_usd", "minimo"]], ic: "⌖" },
 ];
 

@@ -7,7 +7,8 @@ import TrackingDuplicateWarning from "../components/TrackingDuplicateWarning";
 import { comprimirImagen } from "../../lib/img";
 import { TarifasAgenteEditor, TarifasAgenteAdmin } from "../components/TarifasAgente";
 import TicketsAgente from "../components/TicketsAgente";
-import { parsePedido, tarifaPedido } from "../../lib/tarifas-agente";
+import { parsePedido, tarifaPedido, sobrepesoPieza } from "../../lib/tarifas-agente";
+import { piezasConSobrepeso, repartirSobrepeso } from "../../lib/calc";
 import { hoyAR } from "../../lib/fecha-ar";
 import { instalarAuthFetch } from "../../lib/auth-fetch";
 import { filtrosSeguros } from "../../lib/columnas-seguras";
@@ -439,6 +440,7 @@ const I18N={
     cost_battery:"Mercaderías contienen baterías",
     cost_brand:"Mercaderías contienen marcas",
     cost_overweight:"Cargo por sobrepeso",
+    ow_sub:"Sobrepeso o sobretamaño, por bulto",ow_pieces:"Bultos",ow_usd:"USD por bulto",ow_falta:"Cargá cuántos bultos pagan sobrepeso y cuánto por bulto",
     cost_computed:"Costo total",
     cost_other:"Otros cargos",
     opt_yes:"Sí",
@@ -860,6 +862,7 @@ const I18N={
     cost_battery:"货物含电池",
     cost_brand:"货物含品牌",
     cost_overweight:"超重费",
+    ow_sub:"超重或超尺寸，按件计费",ow_pieces:"件数",ow_usd:"每件美元",ow_falta:"请填写超重件数和每件费用",
     cost_computed:"总费用",
     cost_other:"其他费用",
     opt_yes:"是",
@@ -1971,6 +1974,11 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
   const [costBrand,setCostBrand]=useState(!!flight.cost_brand);
   const owAuto=flightOps.reduce((s,fo)=>{const opPkgs=packages.filter(p=>p.operation_id===fo.operation_id);return s+opPkgs.reduce((a,p)=>a+(Number(p.gross_weight_kg||0)>24?Number(p.quantity||1):0),0);},0);
   const [costOverweight,setCostOverweight]=useState(Number(flight.cost_overweight_pieces||0)>0);
+  // Sobrepeso / sobretamaño (17/12/2026): cuántos bultos lo pagan y cuánto cobra el courier por bulto.
+  // El importe se completa con el que el agente cargó en sus tarifas para ese courier; lo puede cambiar.
+  const [owPiezas,setOwPiezas]=useState(Number(flight.cost_overweight_pieces||0)>0?String(flight.cost_overweight_pieces):"");
+  const [owUsd,setOwUsd]=useState(Number(flight.cost_overweight_pieces||0)>0?String(Number(flight.cost_overweight_usd_pieza||0)||35).replace(".",","):"");
+  const [owUsdTocado,setOwUsdTocado]=useState(Number(flight.cost_overweight_pieces||0)>0);
   // Peso facturable: el agente lo puede ajustar a mano (prefill con el calculado de los bultos).
   const [factKgInput,setFactKgInput]=useState("");
   const [tracking,setTracking]=useState(flight.international_tracking||"");
@@ -2126,38 +2134,49 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
       setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(url);},100);
     }
   };
-  // Total = kg facturable (editable) x USD/kg + baterias (10 total) + marca (0,7/kg) + sobrepeso (35 fijo)
+  // Total = kg facturable (editable) x USD/kg + baterias (10 total) + marca (0,7/kg) + sobrepeso (bultos x USD por bulto)
   const kgAuto=autoFact>0?autoFact:autoWeight;
   const kgParaCosto=(()=>{const v=Number(String(factKgInput).replace(",","."));return v>0?v:kgAuto;})();
   // Cada componente se redondea a 2 decimales ANTES de sumar, para que las lineas del
   // desglose sumen exacto el total mostrado.
   const costBase=(()=>{const r=Number(String(costPerKg).replace(",","."));return r>0&&kgParaCosto>0?Math.round(kgParaCosto*r*100)/100:0;})();
   const costBrandAmt=costBrand?Math.round(0.7*kgParaCosto*100)/100:0;
-  const computedCost=costBase>0?Math.round((costBase+(costBattery?10:0)+costBrandAmt+(costOverweight?35:0))*100)/100:0;
+  const owN=costOverweight?Math.max(0,Math.round(Number(String(owPiezas).replace(",","."))||0)):0;
+  const owUsdNum=costOverweight?Math.max(0,Number(String(owUsd).replace(",","."))||0):0;
+  const owAmt=Math.round(owN*owUsdNum*100)/100;
+  const computedCost=costBase>0?Math.round((costBase+(costBattery?10:0)+costBrandAmt+owAmt)*100)/100:0;
   // Tarifa que el agente tiene cargada para el servicio pedido y los kilos del vuelo (12/11/2026):
   // se completa sola y, si la cambia, se le avisa (Argencargo ve la diferencia en su panel).
   const [misTar,setMisTar]=useState(undefined);
   const porDespachar=flight.status==="preparando"&&!!flight.invoice_presented_at;
-  useEffect(()=>{if(!porDespachar||!pedidoObj)return;let vivo=true;fetch("/api/agente/tarifas",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(vivo)setMisTar(j?.tarifas||(j?.agentes||[]).find(a=>a.auth_user_id===flight.agent_id)?.tarifas||null);}).catch(()=>{if(vivo)setMisTar(null);});return()=>{vivo=false;};},[flight.id,porDespachar]);
+  useEffect(()=>{if(!porDespachar)return;let vivo=true;fetch("/api/agente/tarifas",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(j=>{if(vivo)setMisTar(j?.tarifas||(j?.agentes||[]).find(a=>a.auth_user_id===flight.agent_id)?.tarifas||null);}).catch(()=>{if(vivo)setMisTar(null);});return()=>{vivo=false;};},[flight.id,porDespachar]);
   const miTarifa=pedidoObj&&carrier===pedido&&misTar&&kgParaCosto>0?tarifaPedido(misTar,pedidoObj,kgParaCosto):null;
   const [tarifaTocada,setTarifaTocada]=useState(!!flight.cost_per_kg_usd);
   const fmtTar=(v)=>String(Math.round(Number(v)*100)/100).replace(".",",");
   useEffect(()=>{if(porDespachar&&miTarifa&&!tarifaTocada)setCostPerKg(fmtTar(miTarifa.usd));},[miTarifa?.usd,tarifaTocada,porDespachar]);
+  // Sobrepeso: el importe por bulto sigue al courier elegido mientras el agente no lo escriba a mano.
+  const miSobrepeso=misTar?sobrepesoPieza(misTar,carrier):null;
+  useEffect(()=>{if(porDespachar&&costOverweight&&!owUsdTocado)setOwUsd(miSobrepeso?fmtTar(miSobrepeso):"");},[miSobrepeso,costOverweight,owUsdTocado,porDespachar]);
   const tarifaNum=Number(String(costPerKg).replace(",","."))||0;
   const tarifaDistinta=!!miTarifa&&tarifaNum>0&&Math.abs(tarifaNum-miTarifa.usd)>0.005;
   const rangoTar=miTarifa?`${String(miTarifa.min).replace(".",",")}${miTarifa.max!=null?`–${String(miTarifa.max).replace(".",",")}`:"+"} kg`:"";
   const dispatch=async()=>{
     if(!(computedCost>0)||!tracking){setErr(t.err_generic);return;}
     if(autoWeight<=0){setErr("El peso total es 0 - cargá peso en los bultos primero");return;}
+    if(costOverweight&&!(owAmt>0)){setErr(t.ow_falta);return;}
     setSaving(true);setErr("");
     // Total del vuelo = peso FACTURABLE (max bruto vs volumétrico), porque es lo que cobra el carrier.
     // Si el facturable es 0 (sin dims cargadas) fallback al bruto.
     const w=kgParaCosto,c=computedCost;
     const isAlibaba=pmtMethod==="alibaba";
     // Para Alibaba: el costo es PROVISIONAL (sin comisiones todavía). Admin completa después método tarjeta y se recalcula.
-    const flightPatch={total_weight_kg:w,total_cost_usd:c,cost_per_kg_usd:Number(String(costPerKg).replace(",","."))||null,cost_battery:costBattery,cost_brand:costBrand,cost_overweight_pieces:costOverweight?1:0,international_tracking:String(tracking||"").trim(),international_carrier:carrier,payment_method:pmtMethod,dispatch_photo_url:dispatchPhotoUrl||null,status:"despachado",dispatched_at:new Date().toISOString()};
+    const flightPatch={total_weight_kg:w,total_cost_usd:c,cost_per_kg_usd:Number(String(costPerKg).replace(",","."))||null,cost_battery:costBattery,cost_brand:costBrand,cost_overweight_pieces:owN,cost_overweight_usd_pieza:owN>0?owUsdNum:null,international_tracking:String(tracking||"").trim(),international_carrier:carrier,payment_method:pmtMethod,dispatch_photo_url:dispatchPhotoUrl||null,status:"despachado",dispatched_at:new Date().toISOString()};
     if(isAlibaba){flightPatch.awaiting_alibaba_payment=true;flightPatch.alibaba_base_cost_usd=c;}
     await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body:flightPatch});
+    // Sobrepeso que cobró el courier, repartido entre las ops del vuelo: el presupuesto de cada una se
+    // lo traslada al cliente.
+    const pkgsDe=(opId)=>packages.filter(p=>p.operation_id===opId&&(!p.flight_id||p.flight_id===flight.id));
+    const owPorOp=repartirSobrepeso(owAmt,flightOps.map(fo=>({id:fo.operation_id,piezas:piezasConSobrepeso(pkgsDe(fo.operation_id)),kg:pkgsDe(fo.operation_id).reduce((s,p)=>s+pkgFact(p),0)})));
     // 2. Distribuir costo según peso FACTURABLE (max bruto vs volumétrico) de cada op.
     for(const fo of flightOps){
       // Solo los bultos de este vuelo (o sin vuelo): una op puede tener bultos que ya viajaron en otro vuelo.
@@ -2167,7 +2186,7 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
       await dq("operation_packages",{method:"PATCH",token,filters:`?operation_id=eq.${fo.operation_id}&flight_id=is.null`,body:{flight_id:flight.id}}).catch(()=>{});
       const share=autoFact>0?(opFactW/autoFact)*c:0;
       await dq("flight_operations",{method:"PATCH",token,filters:`?id=eq.${fo.id}`,body:{weight_kg:opFactW,cost_share_usd:share}});
-      await dq("operations",{method:"PATCH",token,filters:`?id=eq.${fo.operation_id}`,body:{status:"en_transito",international_tracking:String(tracking||"").trim(),international_carrier:carrier,cost_flete:share,cost_flete_method:pmtMethod}});
+      await dq("operations",{method:"PATCH",token,filters:`?id=eq.${fo.operation_id}`,body:{status:"en_transito",international_tracking:String(tracking||"").trim(),international_carrier:carrier,cost_flete:share,cost_flete_method:pmtMethod,sobrepeso_real_usd:owPorOp[fo.operation_id]>0?owPorOp[fo.operation_id]:null}});
     }
     // 3. Registrar pago según método
     if(pmtMethod==="cuenta_corriente"){
@@ -2324,7 +2343,12 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
         <div style={{display:"flex",gap:12,flexWrap:"wrap",alignItems:"stretch",marginBottom:14}}>
           <div style={{flex:"1 1 420px",display:"flex",gap:10,flexWrap:"wrap"}}>
             {togCard("🔋",t.cost_battery,"+ USD 10",costBattery,(v)=>{setCostBattery(v);setPegarEn(v?"bateria":"foto");},ROJO,costBattery&&<FotosPrueba enTarjeta flightId={flight.id} tipo="bateria" urls={fotosBat} onChange={setFotosBat} token={token} t={t} pegar={pegarEn==="bateria"} onArmar={()=>setPegarEn("bateria")}/>)}
-            {togCard("⚖️",t.cost_overweight,"+ USD 35",costOverweight,setCostOverweight,ROJO)}
+            {togCard("⚖️",t.cost_overweight,t.ow_sub,costOverweight,(v)=>{setCostOverweight(v);if(v&&!owPiezas)setOwPiezas(owAuto>0?String(owAuto):"1");},ROJO,costOverweight&&<div style={{display:"flex",gap:8,marginTop:9}}>
+              {[[t.ow_pieces,owPiezas,(v)=>setOwPiezas(v.replace(/\D/g,"").slice(0,3)),"numeric","1"],[t.ow_usd,owUsd,(v)=>{const x=v.replace(/\./g,",").replace(/[^0-9,]/g,"");if(/^\d*,?\d{0,2}$/.test(x)){setOwUsdTocado(true);setOwUsd(x);}},"decimal","0"]].map(([l,val,set,modo,ph])=><label key={l} style={{flex:1,minWidth:0}}>
+                <span style={{display:"block",fontSize:10.5,fontWeight:700,color:"rgba(var(--ink),0.5)",marginBottom:3}}>{l}</span>
+                <input inputMode={modo} value={val} onChange={e=>set(e.target.value)} placeholder={ph} style={{width:"100%",boxSizing:"border-box",padding:"8px 10px",fontSize:14,fontWeight:700,borderRadius:9,border:`1.5px solid ${val?"rgba(var(--ink),0.14)":"rgba(248,113,113,0.6)"}`,background:"rgba(var(--ink),0.06)",color:"var(--tx)",outline:"none",fontFamily:"inherit",fontFeatureSettings:'"tnum"'}}/>
+              </label>)}
+            </div>)}
             {togCard("🏷️",t.cost_brand,"+ USD 0,70/kg",costBrand,(v)=>{setCostBrand(v);setPegarEn(v?"marca":"foto");},ROJO,costBrand&&<FotosPrueba enTarjeta flightId={flight.id} tipo="marca" urls={fotosMarca} onChange={setFotosMarca} token={token} t={t} pegar={pegarEn==="marca"} onArmar={()=>setPegarEn("marca")}/>)}
           </div>
           <div style={{flex:"1 1 260px",padding:"14px 18px",background:"linear-gradient(150deg,rgba(34,197,94,0.10),rgba(34,197,94,0.03))",border:"1.5px solid rgba(34,197,94,0.28)",borderRadius:12,display:"flex",flexDirection:"column",justifyContent:"center"}}>
@@ -2334,7 +2358,7 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
               {desgRow(`${kgParaCosto.toLocaleString("es-AR",{maximumFractionDigits:2})} kg × ${usdF(rate)}/kg`,usdF(costBase))}
               {costBattery&&desgRow(`🔋 ${t.battery_short}`,`+ ${usdF(10)}`)}
               {costBrand&&desgRow(`🏷️ ${t.brand_short} · USD 0,70/kg × ${kgParaCosto.toLocaleString("es-AR",{maximumFractionDigits:2})} kg`,`+ ${usdF(brandAmt)}`)}
-              {costOverweight&&desgRow(`⚖️ ${t.ow_short}`,`+ ${usdF(35)}`)}
+              {owAmt>0&&desgRow(`⚖️ ${t.ow_short} · ${owN} × ${usdF(owUsdNum)}`,`+ ${usdF(owAmt)}`)}
             </div>}
           </div>
         </div>
@@ -2390,14 +2414,14 @@ function FlightDetail({token,flight,flightOps,packages:packagesProp,signup,t,onB
         // cada recargo, aplique o no, como se ve mientras lo carga. Vuelos viejos sin tarifa: solo el total.
         const kg=Number(flight.total_weight_kg||0),rate=Number(flight.cost_per_kg_usd||0),total=Number(flight.total_cost_usd||0);
         if(!(kg>0&&rate>0))return null;
-        const base=Math.round(kg*rate*100)/100,bat=flight.cost_battery?10:0,marca=flight.cost_brand?Math.round(kg*0.70*100)/100:0,ow=Number(flight.cost_overweight_pieces||0)>0?35:0;
+        const base=Math.round(kg*rate*100)/100,bat=flight.cost_battery?10:0,marca=flight.cost_brand?Math.round(kg*0.70*100)/100:0,owPz=Number(flight.cost_overweight_pieces||0),owU=Number(flight.cost_overweight_usd_pieza||0),ow=owPz>0?(owU>0?Math.round(owPz*owU*100)/100:35):0;
         const otros=Math.round((total-base-bat-marca-ow)*100)/100;
         const kgTxt=kg.toLocaleString("es-AR",{maximumFractionDigits:2});
         const fila=(l,v,on=true,fuerte=false)=><div style={{display:"flex",justifyContent:"space-between",gap:14,padding:fuerte?"7px 0 0":"3px 0",marginTop:fuerte?5:0,borderTop:fuerte?"1px solid rgba(var(--ink),0.1)":"none"}}><span style={{fontSize:fuerte?12.5:12,fontWeight:fuerte?800:500,color:fuerte?"var(--tx)":"rgba(var(--ink),0.6)"}}>{l}</span><span style={{fontSize:fuerte?13.5:12,fontWeight:fuerte?800:700,color:fuerte?"#4ade80":on?"var(--tx)":"rgba(var(--ink),0.35)",fontFeatureSettings:'"tnum"',whiteSpace:"nowrap"}}>{v}</span></div>;
         return <div style={{marginTop:12,maxWidth:460,padding:"10px 14px",borderRadius:10,background:"rgba(var(--ink),0.03)",border:"1px solid rgba(var(--ink),0.08)"}}>
           {fila(`${kgTxt} kg × ${usdF(rate)}/kg`,usdF(base))}
           {fila(`🔋 ${t.cost_battery}`,bat?`+ ${usdF(bat)}`:t.opt_no,!!bat)}
-          {fila(`⚖️ ${t.cost_overweight}`,ow?`+ ${usdF(ow)}`:t.opt_no,!!ow)}
+          {fila(`⚖️ ${t.cost_overweight}${owU>0?` · ${owPz} × ${usdF(owU)}`:""}`,ow?`+ ${usdF(ow)}`:t.opt_no,!!ow)}
           {fila(`🏷️ ${t.cost_brand}${marca?` · USD 0,70/kg × ${kgTxt} kg`:""}`,marca?`+ ${usdF(marca)}`:t.opt_no,!!marca)}
           {Math.abs(otros)>=0.01&&fila(t.cost_other,`${otros>0?"+":"−"} ${usdF(Math.abs(otros))}`)}
           {fila(t.cost_computed,usdF(total),true,true)}
