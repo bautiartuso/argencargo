@@ -710,7 +710,7 @@ export default function RepartoPanel({ token }) {
   ));
   // Tablero: una columna por repartidor; las filas se arrastran de una a otra.
   const columna = (id, cabeza, cuerpo, color) => (
-    <div key={id} onDragOver={(ev) => { if (arrastra.current) { ev.preventDefault(); if (sobre !== id) setSobre(id); } }} onDrop={(ev) => { ev.preventDefault(); soltar(id); }} style={{ flex: "1 1 240px", minWidth: 0, borderTop: `2px solid ${color}`, paddingTop: 8, borderRadius: 2, background: sobre === id ? "rgba(232,208,152,0.07)" : "transparent", transition: "background 120ms" }}>
+    <div key={id} onDragOver={(ev) => { if (arrastra.current) { ev.preventDefault(); if (sobre !== id) setSobre(id); } }} onDrop={(ev) => { ev.preventDefault(); soltar(id); }} style={{ flex: "1 1 240px", minWidth: 0, minHeight: 150, borderTop: `2px solid ${color}`, paddingTop: 8, borderRadius: 2, background: sobre === id ? "rgba(232,208,152,0.07)" : "transparent", transition: "background 120ms" }}>
       {cabeza}
       {cuerpo}
     </div>
@@ -720,7 +720,7 @@ export default function RepartoPanel({ token }) {
   const tablero = (
     <>
       {barra}
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "28px 26px", marginTop: 22 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "stretch", gap: "28px 26px", marginTop: 22 }}>
         {columna("sin", tituloSinViaje, sinViaje.length === 0 ? <div style={{ color: APAGADO, fontSize: 13, padding: "8px 0" }}>Nada sin viaje.</div> : sinViaje.map((e) => filaPend(e, true)), "rgba(255,255,255,0.28)")}
         {viajesDia.map((v) => columna(v.repartidor_id, null, bloqueViaje(v, true), tono(v.repartidor_id)))}
         {libres.length > 0 && (
