@@ -5,7 +5,12 @@
 // cómo vende, su número de WhatsApp y sus datos. Clientes: de quién es cada uno, para pasarlos de a
 // muchos. «Nuevo vendedor» crea la cuenta desde acá.
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import { toast, confirmDialog } from "../../../lib/ui";
+// Las operaciones de los clientes del vendedor: la misma pantalla de control del CRM.
+const OperacionesCrm = dynamic(() => import("../../crm/_operaciones"), { ssr: false });
+// Diseños en prueba del listado (?vd=b tarjetas, ?vd=c comparativa).
+const disenoDe = () => { try { const x = new URLSearchParams(window.location.search).get("vd"); return x === "b" || x === "c" ? x : "a"; } catch { return "a"; } };
 
 const GOLD = "#E8D098", SKY = "#8CC8F5", VERDE = "#6ee7b7", ROJO = "#fca5a5", AMBAR = "#fbbf24", NAVY = "#0A1628";
 const TENUE = "rgba(255,255,255,0.5)", LINEA = "1px solid rgba(255,255,255,0.08)";
@@ -57,7 +62,28 @@ const CSS = `
 .vd-hacer{display:grid;grid-template-columns:130px minmax(0,1fr) minmax(0,1fr);gap:16px;padding:11px 0;border-top:${LINEA};font-size:13.5px;line-height:1.45}
 .vd-hacer b{font-weight:700;color:#fff}.vd-hacer span{color:${TENUE}}.vd-hacer div{color:rgba(255,255,255,0.9)}
 .vd-op{display:flex;gap:12px;padding:8px 0;border-top:${LINEA};font-size:13px;align-items:baseline}
+.vd-tjs{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:0;border-top:${LINEA}}
+.vd-tj{display:block;text-align:left;background:none;border:none;border-right:${LINEA};border-bottom:${LINEA};padding:30px 34px 28px;font-family:inherit;color:#fff;cursor:pointer;min-width:0}
+.vd-tj:hover{background:rgba(255,255,255,0.022)}
+.vd-av{width:52px;height:52px;flex:none;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:800;color:${GOLD};background:linear-gradient(135deg,rgba(232,208,152,.2),rgba(232,208,152,.04));border:1px solid rgba(232,208,152,.35)}
+.vd-pt2{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.vd-mini{display:flex;align-items:flex-end;gap:7px;height:64px}.vd-mini i{flex:1;display:block;border-radius:3px 3px 0 0;min-height:2px;background:rgba(232,208,152,.28)}.vd-mini i.on{background:${GOLD}}
+.vd-g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px 18px;margin-top:26px;padding-top:22px;border-top:${LINEA}}
+.vd-g3 b{display:block;margin-top:7px;font-size:21px;font-weight:800;color:#fff;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vd-cmp{display:grid;border-top:${LINEA}}
+.vd-cmp>div{display:contents}.vd-cmp>div>*{padding:15px 18px;border-bottom:${LINEA};min-width:0}
+.vd-cmp .l{font-size:12.5px;color:${TENUE};padding-left:4px;align-self:center}
+.vd-cmp .v{font-size:17px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}.vd-cmp .v.m{color:${GOLD}}
+.vd-cmp .v small{display:block;margin-top:4px;font-size:11.5px;font-weight:500;color:${TENUE};white-space:normal}
+.vd-cmp .h{font-size:19px;font-weight:800;color:#fff;background:none;border:none;border-bottom:${LINEA};text-align:left;font-family:inherit;cursor:pointer}
+.vd-cmp .h small{display:block;margin-top:5px;font-size:12px;font-weight:500;color:${TENUE}}.vd-cmp .h:hover{color:${GOLD}}
+.vd-parte{display:flex;height:10px;border-radius:5px;overflow:hidden;background:rgba(255,255,255,.07);margin-top:14px}.vd-parte i{display:block;height:100%}
+.vd-ficha2{display:grid;grid-template-columns:minmax(300px,0.9fr) minmax(0,1.6fr);gap:56px;align-items:end;margin-top:26px}
+.vd-kgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:22px 18px}
+.vd-kgrid .vd-kpi{border-right:none;margin:0;padding:0 0 0 16px;border-left:${LINEA}}
+.vd-tres{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:30px 46px}
 @media (max-width:860px){
+ .vd-tjs{grid-template-columns:minmax(0,1fr)}.vd-tj{padding:24px 6px;border-right:none}.vd-ficha2{grid-template-columns:minmax(0,1fr);gap:26px}
  .vd-cab{display:none}
  .vd-fila{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;padding:18px 2px}
  .vd-quien{grid-column:1 / -1}.vd-fila>svg{display:none}
@@ -105,6 +131,97 @@ function Equipo({ d, abrir, api, cargar }) {
   const limpio = filas.reduce((s, { m }) => s + m.limpio, 0);
   const registros = async (v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "registros", vendedor: v.id }); toast(`Los registros nuevos quedan de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
   const asignar = async (n, v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "numero", phone_number_id: n.id, vendedor: v.id }); toast(`Número de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
+  const diseno = disenoDe();
+  const ini = (n) => (n || "").split(" ").filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
+  const com = (m) => (m.liquidacion ? m.liquidacion.comision : m.comision);
+  const COLORES = [GOLD, SKY, VERDE, "#c4b5fd", AMBAR];
+  const pie = <>
+    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "18px 4px", borderBottom: LINEA, fontSize: 13.5, color: "#fff" }}>
+      <span style={{ marginRight: 6 }}>Quien se registra solo en el portal queda de</span>
+      {d.vendedores.map((v) => <button key={v.id} disabled={ocupado} onClick={() => d.registros !== v.id && registros(v)} style={chip(d.registros === v.id)}>{pila(v.nombre)}</button>)}
+    </div>
+    {d.sinVendedor.map((n) => (
+      <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "14px 4px", borderBottom: LINEA, fontSize: 13, color: "#fff" }}>
+        <span style={{ fontWeight: 700 }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span>
+        {d.vendedores.map((v) => <button key={v.id} disabled={ocupado} onClick={() => asignar(n, v)} style={chip(false)}>Es de {pila(v.nombre)}</button>)}
+      </div>
+    ))}
+  </>;
+  const cabeza = <div className="vd-hero" style={{ marginTop: 0, marginBottom: 30 }}>
+    <div><span className="vd-lb">Comisiones de {mesLargo(d.mes)}</span><p className="vd-big"><small>USD</small>{num(total)}</p></div>
+    <div className="vd-kpis">
+      <div className="vd-kpi"><span className="vd-lb">Limpio del mes</span><b><small>USD</small>{num(limpio)}</b></div>
+      <div className="vd-kpi"><span className="vd-lb">Vendedores</span><b>{d.vendedores.length}</b></div>
+      <div className="vd-kpi"><span className="vd-lb">En curso</span><b>{d.vendedores.reduce((s, x) => s + x.opsEnCurso, 0)}</b><em>operaciones</em></div>
+      <div className="vd-kpi"><span className="vd-lb">Por cobrar</span><b><small>USD</small>{num(d.vendedores.reduce((s, x) => s + x.porCobrar, 0))}</b></div>
+    </div>
+  </div>;
+
+  // B · una tarjeta grande por vendedor.
+  if (diseno === "b") return <div>
+    {cabeza}
+    <div className="vd-tjs">{filas.map(({ v, m }) => { const a = v.actividad || {}; const nota = v.informe?.informe?.nota; const tope = Math.max(1, ...v.meses.map((x) => x.trajo)); const conectado = v.numeros.some((n) => n.estado === "conectado" || n.estado === "connected");
+      const meta = !m.liquidacion && m.proximo ? m.limpio + m.proximo.falta : null;
+      return <button key={v.id} type="button" className="vd-tj" onClick={() => abrir(v.id)}>
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <span className="vd-av">{ini(v.nombre)}</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ display: "block", fontSize: 20, fontWeight: 800, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{v.nombre}</b>
+            <span style={{ display: "block", marginTop: 4, fontSize: 12.5, color: TENUE }}><i className="vd-pt2" style={{ background: v.numeros.length ? (conectado ? VERDE : AMBAR) : "rgba(255,255,255,.25)" }} />{v.numeros.map((n) => n.numero).join(" · ") || "sin número conectado"} · {num(v.clientes)} clientes</span>
+          </div>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={TENUE} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
+        </div>
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 30, marginTop: 28 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span className="vd-lb">Comisión de {mesLargo(d.mes)}</span>
+            <p className="vd-big" style={{ fontSize: 46 }}><small style={{ fontSize: 17 }}>USD</small>{num(com(m))}</p>
+            <p style={{ margin: "10px 0 0", fontSize: 13, color: "rgba(255,255,255,.72)" }}>{m.limpio > 0 ? <><b style={{ color: "#fff" }}>{pct(m.pct)}</b> de USD {num(m.limpio)} limpios</> : "Sin limpio todavía"}</p>
+            {meta ? <div style={{ height: 4, borderRadius: 2, background: "rgba(255,255,255,.08)", overflow: "hidden", marginTop: 12, maxWidth: 300 }}><div style={{ width: `${Math.max(2, Math.min(100, (m.limpio / meta) * 100))}%`, height: "100%", background: GOLD }} /></div> : null}
+          </div>
+          <div style={{ width: 170, flex: "none" }}><div className="vd-mini">{[...v.meses].reverse().map((x) => <i key={x.mes} className={x.mes === d.mes ? "on" : ""} style={{ height: `${Math.max(3, (Math.max(0, x.trajo) / tope) * 100)}%` }} />)}</div><span className="vd-lb" style={{ marginTop: 8, fontSize: 9.5 }}>Limpio · 6 meses</span></div>
+        </div>
+        <div className="vd-g3">
+          <div><span className="vd-lb">En curso</span><b>{v.opsEnCurso}</b></div>
+          <div><span className="vd-lb">Por cobrar</span><b>{num(v.porCobrar)}</b></div>
+          <div><span className="vd-lb">Cerradas</span><b>{m.nOps}</b></div>
+          <div><span className="vd-lb">Responde en</span><b>{minutos(a.respuesta_min)}</b></div>
+          <div><span className="vd-lb">Sin contestar</span><b style={{ color: a.sin_contestar > 20 ? AMBAR : "#fff" }}>{a.sin_contestar ?? "—"}</b></div>
+          <div><span className="vd-lb">Nota de la IA</span><b style={{ color: nota >= 8 ? VERDE : nota >= 6 ? GOLD : nota ? ROJO : "#fff" }}>{nota ? `${nota} / 10` : "—"}</b></div>
+        </div>
+      </button>; })}</div>
+    {pie}
+  </div>;
+
+  // C · comparativa: una columna por vendedor, una fila por número; el mejor de cada fila en dorado.
+  if (diseno === "c") {
+    const totLimpio = Math.max(1, filas.reduce((s, { m }) => s + Math.max(0, m.limpio), 0));
+    const F = [
+      ["Comisión", ({ m }) => com(m), (x) => `USD ${num(x)}`, 1],
+      ["Limpio que trajo", ({ m }) => m.limpio, (x) => `USD ${num(x)}`, 1],
+      ["Operaciones cerradas", ({ m }) => m.nOps, (x) => x, 1],
+      ["Operaciones en curso", ({ v }) => v.opsEnCurso, (x) => x, 1],
+      ["Por cobrar", ({ v }) => v.porCobrar, (x) => `USD ${num(x)}`, 0],
+      ["Clientes", ({ v }) => v.clientes, (x) => num(x), 0],
+      ["Responde en", ({ v }) => v.actividad?.respuesta_min ?? null, (x) => minutos(x), -1],
+      ["Chats sin contestar", ({ v }) => v.actividad?.sin_contestar ?? null, (x) => x ?? "—", -1],
+      ["Mensajes · 30 días", ({ v }) => v.actividad?.enviados ?? 0, (x) => num(x), 1],
+      ["Cotizaciones · 30 días", ({ v }) => v.actividad?.cotizaciones ?? 0, (x, f) => <>{num(x)}<small>{f.v.actividad?.aceptadas ?? 0} aceptadas</small></>, 1],
+      ["Nota de la IA", ({ v }) => v.informe?.informe?.nota ?? null, (x) => (x ? `${x} / 10` : "—"), 1],
+    ];
+    return <div>
+      {cabeza}
+      <span className="vd-lb">Quién trajo el limpio de {mesLargo(d.mes)}</span>
+      <div className="vd-parte">{filas.map(({ v, m }, i) => <i key={v.id} title={v.nombre} style={{ width: `${(Math.max(0, m.limpio) / totLimpio) * 100}%`, background: COLORES[i % COLORES.length] }} />)}</div>
+      <div style={{ display: "flex", gap: 22, flexWrap: "wrap", margin: "10px 0 26px", fontSize: 12.5, color: "rgba(255,255,255,.75)" }}>{filas.map(({ v, m }, i) => <span key={v.id}><i className="vd-pt2" style={{ background: COLORES[i % COLORES.length] }} />{pila(v.nombre)} · {Math.round((Math.max(0, m.limpio) / totLimpio) * 100)} %</span>)}</div>
+      <div className="vd-cmp" style={{ gridTemplateColumns: `minmax(170px,240px) repeat(${filas.length}, minmax(0,1fr))` }}>
+        <div><span className="l" />{filas.map(({ v }) => <button key={v.id} type="button" className="h" onClick={() => abrir(v.id)}>{v.nombre}<small>{v.numeros.map((n) => n.numero).join(" · ") || "sin número conectado"} · ver ficha →</small></button>)}</div>
+        {F.map(([l, val, fmt, mejor]) => { const vals = filas.map((f) => val(f)); const nums = vals.filter((x) => x != null && x !== 0); const top = !mejor || nums.length < 1 ? null : mejor > 0 ? Math.max(...nums) : Math.min(...nums);
+          return <div key={l}><span className="l">{l}</span>{filas.map((f, i) => <span key={f.v.id} className={`v${top != null && vals[i] === top && filas.length > 1 ? " m" : ""}`}>{fmt(vals[i], f)}</span>)}</div>; })}
+      </div>
+      {pie}
+    </div>;
+  }
+
   return (
     <div>
       <div className="vd-hero" style={{ marginTop: 0, marginBottom: 34 }}>
@@ -209,8 +326,8 @@ function Ficha({ v, d, api, cargar, volver }) {
         </div>
       ) : null}
 
-      <div className="vd-hero">
-        <div style={{ minWidth: 260 }}>
+      <div className="vd-ficha2">
+        <div style={{ minWidth: 0 }}>
           <span className="vd-lb">Comisión de {mesLargo(mes)}{l ? (l.pagada ? " · pagada" : " · liquidada") : m.enCurso ? " · en curso" : ""}</span>
           <p className="vd-big"><small>USD</small>{num(ver.comision)}</p>
           <p style={{ margin: "12px 0 0", fontSize: 14, color: "rgba(255,255,255,0.75)" }}>{sinArrancar ? "Todavía no cobraba comisión" : <><b style={{ color: "#fff" }}>{pct(ver.pct)}</b> de USD {num(ver.limpio)} limpios · ganancia {num(ver.ganancia)} − gastos {num(ver.gastos)}</>}</p>
@@ -219,16 +336,9 @@ function Ficha({ v, d, api, cargar, volver }) {
             <p style={{ margin: "7px 0 0", fontSize: 12.5, color: TENUE }}>Le faltan USD {num(m.proximo.falta)} para el {pct(m.proximo.pct)}</p>
           </div> : null}
         </div>
-        <div className="vd-kpis">
-          <div className="vd-kpi"><span className="vd-lb">Clientes</span><b>{num(v.clientes)}</b></div>
-          <div className="vd-kpi"><span className="vd-lb">En curso</span><b>{v.opsEnCurso}</b><em>operaciones</em></div>
-          <div className="vd-kpi"><span className="vd-lb">Por cobrar</span><b><small>USD</small>{num(v.porCobrar)}</b></div>
-          <div className="vd-kpi"><span className="vd-lb">Cerradas</span><b>{ver.nOps}</b><em>en {mesLargo(mes)}</em></div>
-        </div>
-      </div>
-
-      <div className="vd-sep">Limpio que trajo · últimos meses</div>
-      <div className="vd-barras">
+        <div style={{ minWidth: 0 }}>
+          <span className="vd-lb" style={{ marginBottom: 10 }}>Limpio que trajo · últimos meses</span>
+          <div className="vd-barras" style={{ maxWidth: "none" }}>
         {[...v.meses].reverse().map((x) => { const c = x.liquidacion ? x.liquidacion.comision : x.comision; const on = x.mes === mes;
           return <button key={x.mes} type="button" className="vd-barra" onClick={() => { setMes(x.mes); setVerOps(false); }}>
             <span style={{ color: on ? "#fff" : TENUE }}>{x.trajo > 0 ? num(x.trajo) : "—"}</span>
@@ -236,8 +346,20 @@ function Ficha({ v, d, api, cargar, volver }) {
             <em style={{ color: on ? GOLD : TENUE }}>{mesCorto(x.mes)}{x.liquidacion?.pagada ? " ✓" : ""}</em>
             <u style={{ color: c > 0 ? (on ? GOLD : "rgba(255,255,255,0.7)") : "rgba(255,255,255,0.3)" }}>{c > 0 ? `comisión ${num(c)}` : "sin comisión"}</u>
           </button>; })}
+          </div>
+        </div>
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 18 }}>
+      <div className="vd-kgrid" style={{ marginTop: 34 }}>
+        <div className="vd-kpi"><span className="vd-lb">Clientes</span><b>{num(v.clientes)}</b></div>
+        <div className="vd-kpi"><span className="vd-lb">En curso</span><b>{v.opsEnCurso}</b><em>operaciones</em></div>
+        <div className="vd-kpi"><span className="vd-lb">Por cobrar</span><b><small>USD</small>{num(v.porCobrar)}</b></div>
+        <div className="vd-kpi"><span className="vd-lb">Cerradas</span><b>{ver.nOps}</b><em>en {mesLargo(mes)}</em></div>
+        <div className="vd-kpi"><span className="vd-lb">Responde en</span><b>{minutos(a.respuesta_min)}</b><em>la mitad de las veces</em></div>
+        <div className="vd-kpi"><span className="vd-lb">Sin contestar</span><b style={{ color: a.sin_contestar > 20 ? AMBAR : "#fff" }}>{a.sin_contestar ?? "—"}</b><em>chats esperando</em></div>
+        <div className="vd-kpi"><span className="vd-lb">Mensajes</span><b>{num(a.enviados)}</b><em>en {num(a.chats)} chats · 30 días</em></div>
+        <div className="vd-kpi"><span className="vd-lb">Cotizaciones</span><b>{num(a.cotizaciones)}</b><em>{conv == null ? "30 días" : `${a.aceptadas} aceptadas · ${conv} %`}</em></div>
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 26 }}>
         {l?.pagada ? <span style={{ fontSize: 13, fontWeight: 700, color: VERDE }}>{mesLargo(mes)}: pagada el {dia(l.pagada)}{l.medio ? (l.medio === "efectivo" ? " en efectivo" : " por transferencia") : ""}</span>
           : l ? <>
             <span style={{ fontSize: 12.5, color: TENUE }}>{mesLargo(mes)}: liquidada el {dia(l.el)}</span>
@@ -270,16 +392,6 @@ function Ficha({ v, d, api, cargar, volver }) {
         </div>)}
       </> : null}
 
-      <div className="vd-sep">Actividad en el CRM · 30 días</div>
-      <div className="vd-kpis">
-        <div className="vd-kpi"><span className="vd-lb">Responde en</span><b>{minutos(a.respuesta_min)}</b><em>la mitad de las veces</em></div>
-        <div className="vd-kpi"><span className="vd-lb">Sin contestar</span><b style={{ color: a.sin_contestar > 20 ? AMBAR : "#fff" }}>{a.sin_contestar ?? "—"}</b><em>chats esperando</em></div>
-        <div className="vd-kpi"><span className="vd-lb">Mensajes</span><b>{num(a.enviados)}</b><em>en {num(a.chats)} chats</em></div>
-        <div className="vd-kpi"><span className="vd-lb">Cotizaciones</span><b>{num(a.cotizaciones)}</b><em>{conv == null ? "enviadas" : `${a.aceptadas} aceptadas · ${conv} %`}</em></div>
-        <div className="vd-kpi"><span className="vd-lb">Clientes nuevos</span><b>{num(a.clientes_nuevos)}</b></div>
-        <div className="vd-kpi"><span className="vd-lb">Días activo</span><b>{a.dias_activos ?? 0}</b><em>de 30</em></div>
-      </div>
-
       <div className="vd-sep">Cómo vende{inf ? <button disabled={armando} onClick={() => armar(true)} style={link()}>{armando ? "Armando…" : "Actualizar"}</button> : null}</div>
       {!inf ? <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
         <span style={{ fontSize: 14, color: TENUE }}>{armando ? "La IA está leyendo sus chats…" : (a.enviados || 0) < 30 ? "Todavía no tiene chats propios para leer." : "Sin informe todavía."}</span>
@@ -292,11 +404,9 @@ function Ficha({ v, d, api, cargar, volver }) {
             <p style={{ margin: "8px 0 0", fontSize: 12, color: TENUE }}>Informe del {dia(informe.created_at)} · {informe.n_chats} chats y {num(informe.n_mensajes)} mensajes de los últimos 14 días</p>
           </div>
         </div>
-        <div className="vd-dos" style={{ marginTop: 26 }}>
+        <div className="vd-tres" style={{ marginTop: 28 }}>
           <div><span className="vd-lb" style={{ color: VERDE, marginBottom: 6 }}>Fortalezas</span>{(inf.fortalezas || []).map((t, i) => <div key={i} className="vd-pt" style={{ "--c": VERDE }}>{t}</div>)}</div>
           <div><span className="vd-lb" style={{ color: AMBAR, marginBottom: 6 }}>Para mejorar</span>{(inf.a_mejorar || []).map((t, i) => <div key={i} className="vd-pt" style={{ "--c": AMBAR }}>{t}</div>)}</div>
-        </div>
-        <div className="vd-dos" style={{ marginTop: 26 }}>
           <div><span className="vd-lb" style={{ marginBottom: 6 }}>Qué manda</span>{(inf.que_manda || []).map((t, i) => <div key={i} className="vd-pt" style={{ "--c": SKY }}>{t}</div>)}
             <span className="vd-lb" style={{ margin: "20px 0 8px" }}>Cómo habla</span><p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: "rgba(255,255,255,0.88)" }}>{inf.como_habla}</p></div>
           <div><span className="vd-lb" style={{ marginBottom: 6 }}>Qué le dicen los clientes</span>{(inf.clientes_dicen || []).map((t, i) => <div key={i} className="vd-pt" style={{ "--c": "rgba(255,255,255,0.45)" }}>{t}</div>)}</div>
@@ -306,6 +416,9 @@ function Ficha({ v, d, api, cargar, volver }) {
           {inf.para_hacer.map((x, i) => <div key={i} className="vd-hacer"><b>{x.persona}</b><span>{x.que_paso}</span><div>{x.que_hacer}</div></div>)}
         </div> : null}
       </div>}
+
+      <div className="vd-sep">Operaciones de sus clientes</div>
+      <OperacionesCrm ctx={{}} soloVendedor={v.id} />
 
       <div className="vd-sep">WhatsApp</div>
       {v.numeros.length === 0 && libres.length === 0 ? <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap", fontSize: 14, color: TENUE }}>Sin número conectado.<a href="/crm?p=conexiones" target="_blank" rel="noreferrer" style={{ ...link(), textDecoration: "none" }}>Conectar un número en el CRM →</a></div> : null}
