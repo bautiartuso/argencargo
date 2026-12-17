@@ -79,11 +79,11 @@ const CSS = `
 .vd-cmp .h small{display:block;margin-top:5px;font-size:12px;font-weight:500;color:${TENUE}}.vd-cmp .h:hover{color:${GOLD}}
 .vd-parte{display:flex;height:10px;border-radius:5px;overflow:hidden;background:rgba(255,255,255,.07);margin-top:14px}.vd-parte i{display:block;height:100%}
 .vd-ficha2{display:grid;grid-template-columns:minmax(300px,0.9fr) minmax(0,1.6fr);gap:56px;align-items:end;margin-top:26px}
-.vd-kgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:22px 18px}
+.vd-kgrid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:26px 18px}
 .vd-kgrid .vd-kpi{border-right:none;margin:0;padding:0 0 0 16px;border-left:${LINEA}}
 .vd-tres{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:30px 46px}
 @media (max-width:860px){
- .vd-tjs{grid-template-columns:minmax(0,1fr)}.vd-tj{padding:24px 6px;border-right:none}.vd-ficha2{grid-template-columns:minmax(0,1fr);gap:26px}
+ .vd-kgrid{grid-template-columns:1fr 1fr}.vd-tjs{grid-template-columns:minmax(0,1fr)}.vd-tj{padding:24px 6px;border-right:none}.vd-ficha2{grid-template-columns:minmax(0,1fr);gap:26px}
  .vd-cab{display:none}
  .vd-fila{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 16px;padding:18px 2px}
  .vd-quien{grid-column:1 / -1}.vd-fila>svg{display:none}

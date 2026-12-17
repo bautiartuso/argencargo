@@ -152,7 +152,7 @@ export default function Operaciones({ ctx, soloVendedor = null, diseno: disenoFi
           <button type="button" className="op-ruta" onClick={() => setAbierta(on ? null : o.id)}>
             <span className="op-cod">{o.codigo}</span>
             <span className="op-cli"><b>{o.cliente}{avisos(o)}</b><span>{[CANAL[o.canal] || o.canal, sub(o)].filter(Boolean).join(" · ")}</span></span>
-            <span className="op-pasos" style={{ "--c": e.c }}>{TRAMOS.map((n, i) => <span key={n}><i className={i < tr ? "h" : i === tr ? "a" : ""} /><em className={i === tr ? "a" : ""}>{i === tr && tr < 5 ? e.l : n}</em></span>)}</span>
+            <span className="op-pasos" style={{ "--c": e.c }}>{TRAMOS.map((n, i) => <span key={n}><i className={i < tr ? "h" : i === tr ? "a" : ""} /><em className={i === tr ? "a" : ""}>{i === tr && tr === 0 ? e.l : n}</em></span>)}</span>
             <span className="op-num a"><b>{dias(o)}</b>en la etapa</span>
             <span className="op-num b"><b>{o.eta ? dia(o.eta) : "—"}</b>llegada est.</span>
           </button>
