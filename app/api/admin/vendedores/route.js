@@ -9,7 +9,9 @@
 //   POST {accion:"registros", vendedor}                a quién le quedan los que se registran solos
 //   POST {accion:"liquidar", vendedor, mes}            congela la comisión de un mes terminado
 //   POST {accion:"anular", id}                         deshace una liquidación sin pagar
-//   POST {accion:"pagar", id, medio}                   la marca pagada y carga el gasto
+//   POST {accion:"pago", vendedor, monto, fecha, medio, nota}  un pago al vendedor (fin de mes, adelanto
+//                                                      o una parte): carga el gasto y concilia las liquidaciones
+//   POST {accion:"borrar_pago", pago}                  deshace un pago cargado por error (y su gasto)
 //   POST {accion:"editar", vendedor, nombre, desde}    nombre y mes desde el que cobra comisión
 //   POST {accion:"nuevo", nombre, email, password, desde}  crea la cuenta de un vendedor
 // El GET trae además la actividad de cada uno en el CRM (30 días), sus operaciones en curso, lo que
@@ -17,6 +19,7 @@
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { leerBase, armarObjetivos, deVendedor } from "../../../../lib/objetivos";
 import { comisionDe } from "../../../../lib/comision";
+import { armarCuenta } from "../../../../lib/vendedor-cuenta";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -46,6 +49,23 @@ function mesDe(armado, v, k, escalones) {
   return { mes: k, trajo, nOps: ops.length, cobrado: r2(ops.reduce((s, x) => s + x.cobrado, 0)), ganancia, gastos, limpio, pct: c.pct, comision: c.comision, proximo: c.proximo, ops: ops.map((x) => ({ id: x.id, codigo: x.codigo, cliente: x.cliente, fecha: x.fecha, cobrado: x.cobrado, costo: x.costo, ganancia: x.ganancia })) };
 }
 
+// Una liquidación queda pagada cuando los pagos acumulados del vendedor la cubren (de la más vieja a
+// la más nueva). Se llama después de cada pago, de borrar uno y de liquidar un mes.
+async function conciliar(vid) {
+  const [liqs, pagos] = await Promise.all([
+    leer(`/vendedor_liquidaciones?vendedor_id=eq.${vid}&select=id,comision_usd,pagada_at&order=mes.asc`),
+    leer(`/vendedor_pagos?vendedor_id=eq.${vid}&select=monto_usd,medio&order=fecha.asc,created_at.asc`),
+  ]);
+  const pagado = pagos.reduce((s, p) => s + Number(p.monto_usd || 0), 0); const ultimo = pagos[pagos.length - 1];
+  let acum = 0;
+  for (const l of liqs) {
+    acum = r2(acum + Number(l.comision_usd || 0));
+    const cubierta = !!ultimo && pagado + 0.005 >= acum;
+    if (cubierta && !l.pagada_at) await sb(`/vendedor_liquidaciones?id=eq.${l.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ pagada_at: new Date().toISOString(), medio: ultimo.medio }) });
+    else if (!cubierta && l.pagada_at) await sb(`/vendedor_liquidaciones?id=eq.${l.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ pagada_at: null, medio: null }) });
+  }
+}
+
 export async function GET(req) {
   const u = await usuarioConRol(req, ["admin"]);
   if (!u) return Response.json({ error: "Sin permiso" }, { status: 403 });
@@ -68,13 +88,14 @@ export async function GET(req) {
     }
     const armado = armarObjetivos(base);
     const meses = [0, 1, 2, 3, 4, 5].map((i) => mesAnterior(mesHoy, i));
-    const [liqs, nums, act, infs, totalCli, reg] = await Promise.all([
+    const [liqs, nums, act, infs, totalCli, reg, pagos] = await Promise.all([
       leer(`/vendedor_liquidaciones?select=id,vendedor_id,mes,n_ops,ganancia_usd,gastos_usd,pct,comision_usd,liquidada_at,pagada_at,medio&order=mes.desc&limit=400`),
       leer("/crm_numbers?select=phone_number_id,display_phone,status,vendedor_id&order=connected_at.asc"),
       sb("/rpc/vendedores_actividad", { method: "POST", body: JSON.stringify({ p_dias: 30 }) }).then((r) => r.json()).then((r) => (Array.isArray(r) ? r : [])).catch(() => []),
       leer("/vendedor_informes?select=id,vendedor_id,desde,hasta,n_chats,n_mensajes,informe,created_at&order=created_at.desc&limit=40"),
       sb("/clients?select=id", { headers: { Prefer: "count=exact", Range: "0-0" } }).then((r) => Number(String(r.headers.get("content-range") || "").split("/")[1]) || 0).catch(() => 0),
       leer("/crm_ajustes?clave=eq.vendedor_registros&select=valor"),
+      leer("/vendedor_pagos?select=id,vendedor_id,fecha,monto_usd,medio,nota&order=fecha.desc&limit=1000"),
     ]);
     // Quien se registra solo en el portal sin haber hablado queda de este vendedor (del dueño si no hay).
     const registros = base.vendedores.some((x) => x.id === reg[0]?.valor) ? reg[0].valor : base.duenio;
@@ -83,13 +104,13 @@ export async function GET(req) {
     const nCli = {}; Object.values(base.vendedorDe).forEach((v) => { nCli[v] = (nCli[v] || 0) + 1; });
     const vendedores = base.vendedores.map((v) => ({
       ...v,
+      cuenta: armarCuenta(liqs.filter((x) => x.vendedor_id === v.id), pagos.filter((x) => x.vendedor_id === v.id), meses.filter((k) => !liqs.some((x) => x.vendedor_id === v.id && x.mes === k)).map((k) => ({ mes: k, comision: mesDe(armado, v, k, base.escalones).comision, enCurso: k === mesHoy }))),
       numeros: nums.filter((x) => x.vendedor_id === v.id).map((x) => ({ numero: x.display_phone, estado: x.status })),
       clientes: v.duenio ? Math.max(0, totalCli - asignados) + (nCli[v.id] || 0) : nCli[v.id] || 0,
       actividad: act.find((x) => x.vendedor_id === v.id) || null,
       opsEnCurso: enCurso[v.id] || 0,
       porCobrar: r2(deVendedor(armado, v.id).porCobrar.reduce((s, x) => s + Number(x.saldo || 0), 0)),
       informe: infs.find((x) => x.vendedor_id === v.id) || null,
-      pagos: liqs.filter((x) => x.vendedor_id === v.id && x.pagada_at).map((x) => ({ mes: x.mes, comision: Number(x.comision_usd), el: x.pagada_at, medio: x.medio || null })),
       meses: meses.map((k) => {
         const m = mesDe(armado, v, k, base.escalones);
         const l = liqs.find((x) => x.vendedor_id === v.id && x.mes === k) || null;
@@ -152,6 +173,7 @@ export async function POST(req) {
       const m = mesDe(armarObjetivos(base), v, mes, base.escalones);
       const fila = { vendedor_id: v.id, mes, n_ops: m.nOps, ganancia_usd: m.ganancia, gastos_usd: m.gastos, pct: m.pct, comision_usd: m.comision, detalle: m.ops, liquidada_at: new Date().toISOString(), liquidada_por: u.id };
       const r = await sb("/vendedor_liquidaciones?on_conflict=vendedor_id,mes", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(fila) });
+      if (r.ok) await conciliar(v.id);
       return r.ok ? Response.json({ ok: true, comision: m.comision }) : Response.json({ error: "No se pudo liquidar" }, { status: 500 });
     }
 
@@ -183,9 +205,43 @@ export async function POST(req) {
       return Response.json({ ok: true, id: d.id });
     }
 
+    if (b.accion === "pago") {
+      const monto = r2(String(b.monto ?? "").replace(",", "."));
+      const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(b.fecha || "")) ? b.fecha : hoyAR();
+      const medio = MEDIOS.includes(b.medio) ? b.medio : null;
+      const nota = String(b.nota || "").replace(/\s+/g, " ").trim().slice(0, 200) || null;
+      if (!v) return Response.json({ error: "Falta el vendedor" }, { status: 400 });
+      if (!(monto > 0) || monto > 200000) return Response.json({ error: "Falta el monto" }, { status: 400 });
+      if (!medio) return Response.json({ error: "Falta cómo se pagó" }, { status: 400 });
+      if (fecha > hoyAR()) return Response.json({ error: "El día del pago no puede ser futuro" }, { status: 400 });
+      // El gasto va al mes de la comisión más vieja que falta pagar; si no hay, es un adelanto del mes del pago.
+      const debe = (await leer(`/vendedor_liquidaciones?vendedor_id=eq.${v.id}&pagada_at=is.null&comision_usd=gt.0&select=mes&order=mes.asc&limit=1`))[0];
+      const periodo = debe?.mes || fecha.slice(0, 7);
+      const detalle = `${debe ? "Comisión" : "Adelanto de comisión"} ${v.nombre} ${periodo}`;
+      const g = await sb("/finance_entries", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ date: fecha, type: "gasto", category: "salarios", detail: detalle, description: `Salarios — ${detalle}`, amount: monto, currency: "USD", payment_method: medio, is_paid: true, auto_generated: false, periodo }) });
+      const d = await g.json().catch(() => null);
+      if (!g.ok || !Array.isArray(d) || !d[0]) return Response.json({ error: "No se pudo cargar el gasto en el libro diario" }, { status: 500 });
+      const r = await sb("/vendedor_pagos", { method: "POST", headers: MIN, body: JSON.stringify({ vendedor_id: v.id, fecha, monto_usd: monto, medio, nota, finance_entry_id: d[0].id, created_by: u.id }) });
+      if (!r.ok) { await sb(`/finance_entries?id=eq.${d[0].id}`, { method: "DELETE", headers: MIN }); return Response.json({ error: "No se pudo guardar el pago" }, { status: 500 }); }
+      await conciliar(v.id);
+      return Response.json({ ok: true });
+    }
+
+    if (b.accion === "borrar_pago") {
+      const pid = String(b.pago || "");
+      if (!UUID.test(pid)) return Response.json({ error: "Falta el pago" }, { status: 400 });
+      const p = (await leer(`/vendedor_pagos?id=eq.${pid}&select=id,vendedor_id,finance_entry_id`))[0];
+      if (!p) return Response.json({ error: "Ese pago no existe" }, { status: 404 });
+      const r = await sb(`/vendedor_pagos?id=eq.${pid}`, { method: "DELETE", headers: MIN });
+      if (!r.ok) return Response.json({ error: "No se pudo borrar" }, { status: 500 });
+      if (p.finance_entry_id) await sb(`/finance_entries?id=eq.${p.finance_entry_id}`, { method: "DELETE", headers: MIN });
+      await conciliar(p.vendedor_id);
+      return Response.json({ ok: true });
+    }
+
     const id = String(b.id || "");
     if (!UUID.test(id)) return Response.json({ error: "Falta la liquidación" }, { status: 400 });
-    const liq = (await leer(`/vendedor_liquidaciones?id=eq.${id}&select=id,vendedor_id,mes,comision_usd,pagada_at`))[0];
+    const liq = (await leer(`/vendedor_liquidaciones?id=eq.${id}&select=id,pagada_at`))[0];
     if (!liq) return Response.json({ error: "Esa liquidación no existe" }, { status: 404 });
     if (liq.pagada_at) return Response.json({ error: "Esa liquidación ya está pagada" }, { status: 400 });
 
@@ -194,22 +250,6 @@ export async function POST(req) {
       return r.ok ? Response.json({ ok: true }) : Response.json({ error: "No se pudo anular" }, { status: 500 });
     }
 
-    if (b.accion === "pagar") {
-      const medio = MEDIOS.includes(b.medio) ? b.medio : null;
-      if (!medio) return Response.json({ error: "Falta cómo se pagó" }, { status: 400 });
-      const nombre = base.vendedores.find((x) => x.id === liq.vendedor_id)?.nombre || "vendedor";
-      const monto = r2(liq.comision_usd);
-      let gasto = null;
-      if (monto > 0) {
-        const detalle = `Comisión ${nombre} ${liq.mes}`;
-        const g = await sb("/finance_entries", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ date: hoyAR(), type: "gasto", category: "salarios", detail: detalle, description: `Salarios — ${detalle}`, amount: monto, currency: "USD", payment_method: medio, is_paid: true, auto_generated: false, periodo: liq.mes }) });
-        const d = await g.json().catch(() => null);
-        if (!g.ok || !Array.isArray(d) || !d[0]) return Response.json({ error: "No se pudo cargar el gasto en el libro diario" }, { status: 500 });
-        gasto = d[0].id;
-      }
-      const r = await sb(`/vendedor_liquidaciones?id=eq.${id}`, { method: "PATCH", headers: MIN, body: JSON.stringify({ pagada_at: new Date().toISOString(), finance_entry_id: gasto, medio }) });
-      return r.ok ? Response.json({ ok: true }) : Response.json({ error: "El gasto se cargó pero la liquidación no quedó marcada como pagada" }, { status: 500 });
-    }
     return Response.json({ error: "Acción desconocida" }, { status: 400 });
   } catch (e) {
     console.error("[vendedores]", e.message);

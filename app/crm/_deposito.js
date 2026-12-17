@@ -1,8 +1,9 @@
 "use client";
-// Depósito y Reclamos del vendedor (16/12/2026). Depósito: qué mercadería de SUS clientes está en el
-// depósito aéreo de China (lo que ya es una importación y los bultos sueltos), para contestar «¿llegó
-// mi paquete?». Reclamos: cuando un bulto no aparece, se carga el número de seguimiento y el agente de
-// China lo busca (lo mismo que Admin → Aéreos → Reclamos). Los datos llegan de /api/crm/deposito.
+// Depósito China del vendedor (16/12/2026), en una sola pantalla. A la izquierda, qué mercadería de
+// SUS clientes está en el depósito aéreo de China (lo que ya es una importación y los bultos sueltos),
+// para contestar «¿llegó mi paquete?». A la derecha, los reclamos: cuando un bulto no aparece, se
+// carga el número de seguimiento y el agente de China lo busca (lo mismo que Admin → Aéreos →
+// Reclamos). Los datos llegan de /api/crm/deposito.
 import { useState, useEffect, useMemo, useRef } from "react";
 import { toast, confirmDialog } from "../../lib/ui";
 import { api } from "./_comun";
@@ -25,20 +26,23 @@ const CSS = `
 .dp-grupo{display:flex;gap:10px;align-items:baseline;padding:12px 0 4px;font-size:12.5px;color:${C.sub}}.dp-grupo b{font-family:${MONO};color:${C.txt};font-size:13px}
 .dp-b{display:grid;grid-template-columns:minmax(0,1.4fr) 110px 84px 96px;gap:14px;padding:8px 0;border-top:1px solid ${C.line};font-size:13px;align-items:baseline}
 .dp-b code{font-family:${MONO};font-size:12.5px;color:${C.txt};overflow-wrap:anywhere}.dp-b span{color:${C.sub};text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.dp-r{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) 170px 84px 70px;gap:14px;padding:12px 0;border-top:1px solid ${C.line};font-size:13px;align-items:baseline}
-.dp-r code{font-family:${MONO};font-size:12.5px;color:${C.txt};overflow-wrap:anywhere}.dp-r small{display:block;margin-top:2px;font-size:12px;color:${C.mute}}
-.dp-r button{background:none;border:none;padding:0;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;text-align:right}
-.dp-form{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1.2fr) auto;gap:12px;align-items:end;padding-bottom:24px;margin-bottom:6px;border-bottom:1px solid ${C.lineHi}}
+.dp-dos{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:0;align-items:start}
+.dp-der{border-left:1px solid ${C.lineHi};margin-left:44px;padding-left:44px;min-height:60vh}
+.dp-r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;padding:13px 0;border-top:1px solid ${C.line};font-size:13px;align-items:start}
+.dp-r code{font-family:${MONO};font-size:12.5px;color:${C.txt};overflow-wrap:anywhere}.dp-r small{display:block;margin-top:3px;font-size:12px;color:${C.mute}}
+.dp-r>div:last-child{text-align:right;white-space:nowrap}
+.dp-r button{background:none;border:none;padding:0;font:inherit;font-size:12px;font-weight:700;cursor:pointer}
+.dp-form{display:grid;gap:12px;padding-bottom:24px;margin-bottom:18px;border-bottom:1px solid ${C.lineHi}}
 .dp-sug{position:absolute;left:0;right:0;top:100%;margin-top:4px;z-index:6;background:#101f36;border:1px solid ${C.lineHi};border-radius:10px;overflow:hidden;box-shadow:0 14px 34px rgba(0,0,0,.45)}
 .dp-sug button{display:flex;gap:10px;width:100%;padding:10px 12px;background:none;border:none;border-top:1px solid ${C.line};color:${C.txt};font:inherit;font-size:13.5px;text-align:left;cursor:pointer}.dp-sug button:first-child{border-top:none}.dp-sug button:hover{background:rgba(255,255,255,.05)}
 .dp-sug i{font-style:normal;font-family:${MONO};font-size:12px;color:${C.goldHi}}
 @media (max-width:820px){
  .dp-b{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px}.dp-b span:nth-of-type(1){display:none}
- .dp-r{grid-template-columns:minmax(0,1fr) auto;gap:3px 12px}.dp-r>div:nth-child(2){grid-column:1}.dp-r>span{grid-column:1}
- .dp-form{grid-template-columns:minmax(0,1fr)}.dp-big{font-size:38px}
-}`;
+ .dp-big{font-size:38px}
+}
+@media (max-width:1020px){.dp-dos{grid-template-columns:minmax(0,1fr)}.dp-der{border-left:none;margin:44px 0 0;padding:26px 0 0;border-top:1px solid ${C.lineHi};min-height:0}}`;
 
-function ElegirCliente({ valor, onChange }) {
+export function ElegirCliente({ valor, onChange }) {
   const [q, setQ] = useState(""); const [sug, setSug] = useState([]); const [abierto, setAbierto] = useState(false); const t = useRef(null);
   useEffect(() => { clearTimeout(t.current); if (valor || q.trim().length < 2) { setSug([]); return; } t.current = setTimeout(() => api(`/api/crm/deposito?clientes=${encodeURIComponent(q.trim())}`).then((r) => { setSug(r?.clientes || []); setAbierto(true); }), 220); return () => clearTimeout(t.current); }, [q, valor]);
   if (valor) return <div style={{ ...inp, display: "flex", alignItems: "center", gap: 10 }}><span style={{ fontFamily: MONO, fontSize: 12, color: C.goldHi }}>{valor.codigo}</span><span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{valor.nombre}</span><button type="button" onClick={() => { onChange(null); setQ(""); }} aria-label="Cambiar cliente" style={{ background: "none", border: "none", color: C.sub, cursor: "pointer", fontSize: 15, padding: 0 }}>✕</button></div>;
@@ -49,7 +53,7 @@ function ElegirCliente({ valor, onChange }) {
   </div>;
 }
 
-export default function Deposito({ ctx, vista = "deposito" }) {
+export default function Deposito({ ctx }) {
   const [data, setData] = useState(null);
   const [q, setQ] = useState(""); const [ver, setVer] = useState("abiertos");
   const [f, setF] = useState({ cliente: null, tracking: "", nota: "" }); const [ocupado, setOcupado] = useState(false);
@@ -59,70 +63,65 @@ export default function Deposito({ ctx, vista = "deposito" }) {
   const filtrados = useMemo(() => { const t = q.trim().toLowerCase(); if (!t) return clientes; return clientes.filter((c) => `${c.nombre} ${c.codigo} ${c.ops.map((o) => `${o.codigo} ${o.bultos.map((b) => b.tracking).join(" ")}`).join(" ")} ${c.sueltos.map((b) => b.tracking).join(" ")}`.toLowerCase().includes(t)); }, [clientes, q]);
   if (!data) return <div style={{ padding: 40, color: C.mute, fontSize: 14 }}>Cargando…</div>;
 
-  if (vista === "reclamos") {
-    const abiertos = reclamos.filter((r) => r.estado === "pendiente" || r.estado === "no_encontrado"); const resueltos = reclamos.filter((r) => r.estado === "recibido" || r.estado === "cancelado");
-    const lista = ver === "abiertos" ? abiertos : resueltos;
-    const reclamar = async () => {
-      if (ocupado) return; if (!f.cliente) { toast("Elegí el cliente", "error"); return; }
-      setOcupado(true);
-      const r = await api("/api/crm/deposito", { accion: "reclamar", cliente: f.cliente.id, tracking: f.tracking, nota: f.nota });
-      setOcupado(false);
-      if (!r || r.error) { toast(r?.error || "No se pudo abrir el reclamo", "error"); return; }
-      toast("Reclamo abierto: lo busca el agente", "success"); setF({ cliente: f.cliente, tracking: "", nota: "" }); setVer("abiertos"); cargar();
-    };
-    const cancelar = async (r) => {
-      if (!await confirmDialog(`Se cancela el reclamo del seguimiento ${r.tracking}.`, { title: "¿Cancelar el reclamo?", confirmText: "Cancelar reclamo" })) return;
-      const x = await api("/api/crm/deposito", { accion: "cancelar", cliente: r.cliente, tracking: r.tracking });
-      if (!x || x.error) { toast(x?.error || "No se pudo cancelar", "error"); return; }
-      cargar();
-    };
-    return <div style={{ maxWidth: 1080 }}>
-      <style>{CSS}</style>
-      <div className="dp-form" data-enter-scope="1">
-        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Cliente</span><ElegirCliente valor={f.cliente} onChange={(c) => setF((x) => ({ ...x, cliente: c }))} /></label>
-        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Número de seguimiento</span><input value={f.tracking} onChange={(e) => setF((x) => ({ ...x, tracking: e.target.value }))} style={{ ...inp, fontFamily: MONO }} autoComplete="off" /></label>
-        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Qué es</span><input value={f.nota} onChange={(e) => setF((x) => ({ ...x, nota: e.target.value }))} maxLength={300} style={inp} onKeyDown={(e) => { if (e.key === "Enter") reclamar(); }} data-enter-libre="1" /></label>
-        <Btn v="gold" onClick={reclamar} disabled={ocupado || !f.cliente || f.tracking.trim().length < 6}>{ocupado ? "Abriendo…" : "Reclamar bulto"}</Btn>
-      </div>
-      <div style={{ marginTop: 18 }}><Chips value={ver} onChange={setVer} items={[{ k: "abiertos", l: "Abiertos", n: abiertos.length }, { k: "resueltos", l: "Resueltos (30 días)", n: resueltos.length }]} /></div>
-      {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
-      {!data.error && lista.length === 0 && <p style={{ margin: "34px 0", color: C.mute, fontSize: 14 }}>{ver === "abiertos" ? "No hay reclamos abiertos." : "Nada resuelto en los últimos 30 días."}</p>}
-      {lista.map((r) => { const e = RECLAMO[r.estado] || RECLAMO.pendiente;
-        return <div key={`${r.cliente}|${r.tracking}`} className="dp-r">
-          <code>{r.tracking}</code>
-          <div style={{ minWidth: 0 }}>{r.clienteNombre} <span style={{ fontFamily: MONO, fontSize: 11.5, color: C.goldHi }}>{r.clienteCodigo}</span>{r.nota && <small>{r.nota}</small>}</div>
-          <span style={{ color: e.c, fontWeight: 700 }}>{e.l}</span>
-          <span style={{ color: C.mute }}>{r.estado === "recibido" && r.resuelto ? dia(r.resuelto) : hace(r.creado)}</span>
-          {r.estado === "pendiente" || r.estado === "no_encontrado" ? <button type="button" style={{ color: "#fca5a5" }} onClick={() => cancelar(r)}>Cancelar</button> : r.chat ? <button type="button" style={{ color: C.goldHi }} onClick={() => ctx.ir("chats", { id: r.chat })}>Chat</button> : <span />}
-        </div>; })}
-    </div>;
-  }
+  const abiertos = reclamos.filter((r) => r.estado === "pendiente" || r.estado === "no_encontrado"); const resueltos = reclamos.filter((r) => r.estado === "recibido" || r.estado === "cancelado");
+  const lista = ver === "abiertos" ? abiertos : resueltos;
+  const reclamar = async () => {
+    if (ocupado) return; if (!f.cliente) { toast("Elegí el cliente", "error"); return; }
+    setOcupado(true);
+    const r = await api("/api/crm/deposito", { accion: "reclamar", cliente: f.cliente.id, tracking: f.tracking, nota: f.nota });
+    setOcupado(false);
+    if (!r || r.error) { toast(r?.error || "No se pudo abrir el reclamo", "error"); return; }
+    toast("Reclamo abierto: lo busca el agente", "success"); setF({ cliente: f.cliente, tracking: "", nota: "" }); setVer("abiertos"); cargar();
+  };
+  const cancelar = async (r) => {
+    if (!await confirmDialog(`Se cancela el reclamo del seguimiento ${r.tracking}.`, { title: "¿Cancelar el reclamo?", confirmText: "Cancelar reclamo" })) return;
+    const x = await api("/api/crm/deposito", { accion: "cancelar", cliente: r.cliente, tracking: r.tracking });
+    if (!x || x.error) { toast(x?.error || "No se pudo cancelar", "error"); return; }
+    cargar();
+  };
 
   const nBultos = clientes.reduce((s, c) => s + c.sueltos.reduce((a, b) => a + b.cantidad, 0) + c.ops.reduce((a, o) => a + o.bultos.reduce((x, b) => x + b.cantidad, 0), 0), 0);
   const nKg = clientes.reduce((s, c) => s + c.sueltos.reduce((a, b) => a + b.kg, 0) + c.ops.reduce((a, o) => a + o.bultos.reduce((x, b) => x + b.kg, 0), 0), 0);
   const fila = (b) => <div key={b.id} className="dp-b"><code>{b.tracking || "sin seguimiento"}{b.cantidad > 1 ? ` · ${b.cantidad} bultos` : ""}</code><span>{b.medidas}</span><span>{kg(b.kg)}</span><span>llegó {dia(b.llego)}</span></div>;
-  return <div style={{ maxWidth: 1080 }}>
+  return <div className="dp-dos">
     <style>{CSS}</style>
-    <div className="dp-top">
-      <div><span className="dp-lb">En el depósito de China</span><p className="dp-big">{nBultos}<small style={{ fontSize: 17, fontWeight: 700, letterSpacing: 0, marginLeft: 10, color: C.sub }}>{nBultos === 1 ? "bulto" : "bultos"}</small></p></div>
-      <div className="dp-k"><span className="dp-lb">Clientes</span><b>{clientes.length}</b></div>
-      <div className="dp-k"><span className="dp-lb">Peso</span><b>{kg(nKg) || "—"}</b></div>
-      <div className="dp-k"><span className="dp-lb">Reclamos abiertos</span><b>{reclamos.filter((r) => r.estado === "pendiente" || r.estado === "no_encontrado").length}</b></div>
+    <div style={{ minWidth: 0 }}>
+      <div className="dp-top">
+        <div><span className="dp-lb">En el depósito de China</span><p className="dp-big">{nBultos}<small style={{ fontSize: 17, fontWeight: 700, letterSpacing: 0, marginLeft: 10, color: C.sub }}>{nBultos === 1 ? "bulto" : "bultos"}</small></p></div>
+        <div className="dp-k"><span className="dp-lb">Clientes</span><b>{clientes.length}</b></div>
+        <div className="dp-k"><span className="dp-lb">Peso</span><b>{kg(nKg) || "—"}</b></div>
+      </div>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por cliente, operación o número de seguimiento" style={inp} data-enter-libre="1" />
+      {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
+      {!data.error && filtrados.length === 0 && <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{clientes.length === 0 ? "Hoy no hay mercadería de tus clientes en el depósito." : "Nada con esa búsqueda."}</p>}
+      {filtrados.map((c) => { const n = c.sueltos.reduce((a, b) => a + b.cantidad, 0) + c.ops.reduce((a, o) => a + o.bultos.reduce((x, b) => x + b.cantidad, 0), 0);
+        return <div key={c.id}>
+          <div className="dp-cli"><b>{c.nombre}</b><span>{c.codigo}</span><em>{n} {n === 1 ? "bulto" : "bultos"}</em>{c.chat && <button type="button" onClick={() => ctx.ir("chats", { id: c.chat })}>Chat →</button>}</div>
+          {c.ops.map((o) => <div key={o.id}>
+            <div className="dp-grupo"><b>{o.codigo}</b>{ESTADO[o.estado] || o.estado} · {hace(o.desde)}{o.descripcion ? ` · ${o.descripcion}` : ""}</div>
+            {o.bultos.length === 0 ? <div className="dp-b"><code style={{ color: C.mute }}>Todavía sin bultos cargados</code></div> : o.bultos.map(fila)}
+          </div>)}
+          {c.sueltos.length > 0 && <div>
+            <div className="dp-grupo"><b>Sueltos</b>todavía sin importación armada</div>
+            {c.sueltos.map(fila)}
+          </div>}
+        </div>; })}
     </div>
-    <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por cliente, operación o número de seguimiento" style={inp} data-enter-libre="1" />
-    {data.error && <p style={{ color: C.mute, fontSize: 14 }}>{data.error}</p>}
-    {!data.error && filtrados.length === 0 && <p style={{ margin: "40px 0", color: C.mute, fontSize: 14 }}>{clientes.length === 0 ? "Hoy no hay mercadería de tus clientes en el depósito." : "Nada con esa búsqueda."}</p>}
-    {filtrados.map((c) => { const n = c.sueltos.reduce((a, b) => a + b.cantidad, 0) + c.ops.reduce((a, o) => a + o.bultos.reduce((x, b) => x + b.cantidad, 0), 0);
-      return <div key={c.id}>
-        <div className="dp-cli"><b>{c.nombre}</b><span>{c.codigo}</span><em>{n} {n === 1 ? "bulto" : "bultos"}</em>{c.chat && <button type="button" onClick={() => ctx.ir("chats", { id: c.chat })}>Chat →</button>}</div>
-        {c.ops.map((o) => <div key={o.id}>
-          <div className="dp-grupo"><b>{o.codigo}</b>{ESTADO[o.estado] || o.estado} · {hace(o.desde)}{o.descripcion ? ` · ${o.descripcion}` : ""}</div>
-          {o.bultos.length === 0 ? <div className="dp-b"><code style={{ color: C.mute }}>Todavía sin bultos cargados</code></div> : o.bultos.map(fila)}
-        </div>)}
-        {c.sueltos.length > 0 && <div>
-          <div className="dp-grupo"><b>Sueltos</b>todavía sin importación armada</div>
-          {c.sueltos.map(fila)}
-        </div>}
-      </div>; })}
+    <div className="dp-der">
+      <span className="dp-lb" style={{ marginBottom: 16 }}>Reclamar un bulto que no aparece</span>
+      <div className="dp-form" data-enter-scope="1">
+        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Cliente</span><ElegirCliente valor={f.cliente} onChange={(c) => setF((x) => ({ ...x, cliente: c }))} /></label>
+        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Número de seguimiento</span><input value={f.tracking} onChange={(e) => setF((x) => ({ ...x, tracking: e.target.value }))} style={{ ...inp, fontFamily: MONO }} autoComplete="off" /></label>
+        <label><span className="dp-lb" style={{ marginBottom: 7 }}>Qué es</span><input value={f.nota} onChange={(e) => setF((x) => ({ ...x, nota: e.target.value }))} maxLength={300} style={inp} onKeyDown={(e) => { if (e.key === "Enter") reclamar(); }} data-enter-libre="1" /></label>
+        <Btn v="gold" full onClick={reclamar} disabled={ocupado || !f.cliente || f.tracking.trim().length < 6}>{ocupado ? "Abriendo…" : "Reclamar bulto"}</Btn>
+      </div>
+      <Chips value={ver} onChange={setVer} items={[{ k: "abiertos", l: "Abiertos", n: abiertos.length }, { k: "resueltos", l: "Resueltos (30 días)", n: resueltos.length }]} />
+      {!data.error && lista.length === 0 && <p style={{ margin: "22px 0", color: C.mute, fontSize: 14 }}>{ver === "abiertos" ? "No hay reclamos abiertos." : "Nada resuelto en los últimos 30 días."}</p>}
+      {lista.map((r) => { const e = RECLAMO[r.estado] || RECLAMO.pendiente; const abierto = r.estado === "pendiente" || r.estado === "no_encontrado";
+        return <div key={`${r.cliente}|${r.tracking}`} className="dp-r">
+          <div style={{ minWidth: 0 }}><code>{r.tracking}</code><small>{r.clienteNombre} <span style={{ fontFamily: MONO, fontSize: 11.5, color: C.goldHi }}>{r.clienteCodigo}</span>{r.nota ? ` · ${r.nota}` : ""}</small></div>
+          <div><span style={{ color: e.c, fontWeight: 700, fontSize: 12.5 }}>{e.l}</span><small>{r.estado === "recibido" && r.resuelto ? dia(r.resuelto) : hace(r.creado)}{abierto ? <> · <button type="button" style={{ color: "#fca5a5" }} onClick={() => cancelar(r)}>Cancelar</button></> : r.chat ? <> · <button type="button" style={{ color: C.goldHi }} onClick={() => ctx.ir("chats", { id: r.chat })}>Chat</button></> : null}</small></div>
+        </div>; })}
+    </div>
   </div>;
 }

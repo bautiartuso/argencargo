@@ -7,10 +7,13 @@
 import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { toast, confirmDialog } from "../../../lib/ui";
+import { CuentaVista } from "../../crm/_cuenta";
+import DatePicker from "../../components/DatePicker";
 // Las operaciones de los clientes del vendedor: la misma pantalla de control del CRM.
 const OperacionesCrm = dynamic(() => import("../../crm/_operaciones"), { ssr: false });
-// Diseños en prueba del listado (?vd=b tarjetas, ?vd=c comparativa).
-const disenoDe = () => { try { const x = new URLSearchParams(window.location.search).get("vd"); return x === "b" || x === "c" ? x : "a"; } catch { return "a"; } };
+// Las direcciones de depósito que ven los vendedores en el CRM: acá las carga el dueño.
+const Direcciones = dynamic(() => import("../../crm/_direcciones"), { ssr: false });
+
 
 const GOLD = "#E8D098", SKY = "#8CC8F5", VERDE = "#6ee7b7", ROJO = "#fca5a5", AMBAR = "#fbbf24", NAVY = "#0A1628";
 const TENUE = "rgba(255,255,255,0.5)", LINEA = "1px solid rgba(255,255,255,0.08)";
@@ -70,14 +73,6 @@ const CSS = `
 .vd-mini{display:flex;align-items:flex-end;gap:7px;height:64px}.vd-mini i{flex:1;display:block;border-radius:3px 3px 0 0;min-height:2px;background:rgba(232,208,152,.28)}.vd-mini i.on{background:${GOLD}}
 .vd-g3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px 18px;margin-top:26px;padding-top:22px;border-top:${LINEA}}
 .vd-g3 b{display:block;margin-top:7px;font-size:21px;font-weight:800;color:#fff;line-height:1;font-variant-numeric:tabular-nums;white-space:nowrap}
-.vd-cmp{display:grid;border-top:${LINEA}}
-.vd-cmp>div{display:contents}.vd-cmp>div>*{padding:15px 18px;border-bottom:${LINEA};min-width:0}
-.vd-cmp .l{font-size:12.5px;color:${TENUE};padding-left:4px;align-self:center}
-.vd-cmp .v{font-size:17px;font-weight:700;color:#fff;font-variant-numeric:tabular-nums;white-space:nowrap}.vd-cmp .v.m{color:${GOLD}}
-.vd-cmp .v small{display:block;margin-top:4px;font-size:11.5px;font-weight:500;color:${TENUE};white-space:normal}
-.vd-cmp .h{font-size:19px;font-weight:800;color:#fff;background:none;border:none;border-bottom:${LINEA};text-align:left;font-family:inherit;cursor:pointer}
-.vd-cmp .h small{display:block;margin-top:5px;font-size:12px;font-weight:500;color:${TENUE}}.vd-cmp .h:hover{color:${GOLD}}
-.vd-parte{display:flex;height:10px;border-radius:5px;overflow:hidden;background:rgba(255,255,255,.07);margin-top:14px}.vd-parte i{display:block;height:100%}
 .vd-ficha2{display:grid;grid-template-columns:minmax(300px,0.9fr) minmax(0,1.6fr);gap:56px;align-items:end;margin-top:26px}
 .vd-kgrid{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:26px 18px}
 .vd-kgrid .vd-kpi{border-right:none;margin:0;padding:0 0 0 16px;border-left:${LINEA}}
@@ -112,14 +107,14 @@ export default function VendedoresPanel({ token }) {
     <div>
       <style>{CSS}</style>
       <div style={{ display: "flex", alignItems: "flex-end", gap: 22, borderBottom: LINEA, marginBottom: 24 }}>
-        {[["equipo", "Equipo"], ["clientes", "Clientes"]].map(([k, l]) => (
+        {[["equipo", "Equipo"], ["clientes", "Clientes"], ["direcciones", "Direcciones"]].map(([k, l]) => (
           <button key={k} onClick={() => setVista(k)} style={{ background: "none", border: "none", borderBottom: `2px solid ${vista === k ? GOLD : "transparent"}`, padding: "0 0 11px", marginBottom: -1, cursor: "pointer", fontFamily: "inherit", fontSize: 14, fontWeight: 800, color: vista === k ? "#fff" : TENUE }}>{l}</button>
         ))}
         <span style={{ flex: 1 }} />
-        <button onClick={() => setAlta(!alta)} style={{ ...btn(alta ? "ghost" : "oro"), marginBottom: 9 }}>{alta ? "Cancelar" : "Nuevo vendedor"}</button>
+        {vista !== "direcciones" ? <button onClick={() => setAlta(!alta)} style={{ ...btn(alta ? "ghost" : "oro"), marginBottom: 9 }}>{alta ? "Cancelar" : "Nuevo vendedor"}</button> : null}
       </div>
       {alta ? <Alta d={d} api={api} listo={async (id) => { setAlta(false); await cargar(); if (id) setAbierto(id); }} /> : null}
-      {vista === "clientes" ? <Clientes api={api} /> : !d ? <p style={{ color: TENUE, fontSize: 13 }}>Cargando…</p> : <Equipo d={d} abrir={setAbierto} api={api} cargar={cargar} />}
+      {vista === "direcciones" ? <Direcciones token={token} /> : vista === "clientes" ? <Clientes api={api} /> : !d ? <p style={{ color: TENUE, fontSize: 13 }}>Cargando…</p> : <Equipo d={d} abrir={setAbierto} api={api} cargar={cargar} />}
     </div>
   );
 }
@@ -131,10 +126,8 @@ function Equipo({ d, abrir, api, cargar }) {
   const limpio = filas.reduce((s, { m }) => s + m.limpio, 0);
   const registros = async (v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "registros", vendedor: v.id }); toast(`Los registros nuevos quedan de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
   const asignar = async (n, v) => { if (ocupado) return; setOcupado(true); try { await api({ accion: "numero", phone_number_id: n.id, vendedor: v.id }); toast(`Número de ${v.nombre}`); await cargar(); } catch (e) { toast(e.message, "error"); } setOcupado(false); };
-  const diseno = disenoDe();
   const ini = (n) => (n || "").split(" ").filter(Boolean).slice(0, 2).map((x) => x[0]).join("").toUpperCase();
   const com = (m) => (m.liquidacion ? m.liquidacion.comision : m.comision);
-  const COLORES = [GOLD, SKY, VERDE, "#c4b5fd", AMBAR];
   const pie = <>
     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "18px 4px", borderBottom: LINEA, fontSize: 13.5, color: "#fff" }}>
       <span style={{ marginRight: 6 }}>Quien se registra solo en el portal queda de</span>
@@ -157,8 +150,8 @@ function Equipo({ d, abrir, api, cargar }) {
     </div>
   </div>;
 
-  // B · una tarjeta grande por vendedor.
-  if (diseno === "b") return <div>
+  // Una tarjeta grande por vendedor.
+  return <div>
     {cabeza}
     <div className="vd-tjs">{filas.map(({ v, m }) => { const a = v.actividad || {}; const nota = v.informe?.informe?.nota; const tope = Math.max(1, ...v.meses.map((x) => x.trajo)); const conectado = v.numeros.some((n) => n.estado === "conectado" || n.estado === "connected");
       const meta = !m.liquidacion && m.proximo ? m.limpio + m.proximo.falta : null;
@@ -192,72 +185,6 @@ function Equipo({ d, abrir, api, cargar }) {
     {pie}
   </div>;
 
-  // C · comparativa: una columna por vendedor, una fila por número; el mejor de cada fila en dorado.
-  if (diseno === "c") {
-    const totLimpio = Math.max(1, filas.reduce((s, { m }) => s + Math.max(0, m.limpio), 0));
-    const F = [
-      ["Comisión", ({ m }) => com(m), (x) => `USD ${num(x)}`, 1],
-      ["Limpio que trajo", ({ m }) => m.limpio, (x) => `USD ${num(x)}`, 1],
-      ["Operaciones cerradas", ({ m }) => m.nOps, (x) => x, 1],
-      ["Operaciones en curso", ({ v }) => v.opsEnCurso, (x) => x, 1],
-      ["Por cobrar", ({ v }) => v.porCobrar, (x) => `USD ${num(x)}`, 0],
-      ["Clientes", ({ v }) => v.clientes, (x) => num(x), 0],
-      ["Responde en", ({ v }) => v.actividad?.respuesta_min ?? null, (x) => minutos(x), -1],
-      ["Chats sin contestar", ({ v }) => v.actividad?.sin_contestar ?? null, (x) => x ?? "—", -1],
-      ["Mensajes · 30 días", ({ v }) => v.actividad?.enviados ?? 0, (x) => num(x), 1],
-      ["Cotizaciones · 30 días", ({ v }) => v.actividad?.cotizaciones ?? 0, (x, f) => <>{num(x)}<small>{f.v.actividad?.aceptadas ?? 0} aceptadas</small></>, 1],
-      ["Nota de la IA", ({ v }) => v.informe?.informe?.nota ?? null, (x) => (x ? `${x} / 10` : "—"), 1],
-    ];
-    return <div>
-      {cabeza}
-      <span className="vd-lb">Quién trajo el limpio de {mesLargo(d.mes)}</span>
-      <div className="vd-parte">{filas.map(({ v, m }, i) => <i key={v.id} title={v.nombre} style={{ width: `${(Math.max(0, m.limpio) / totLimpio) * 100}%`, background: COLORES[i % COLORES.length] }} />)}</div>
-      <div style={{ display: "flex", gap: 22, flexWrap: "wrap", margin: "10px 0 26px", fontSize: 12.5, color: "rgba(255,255,255,.75)" }}>{filas.map(({ v, m }, i) => <span key={v.id}><i className="vd-pt2" style={{ background: COLORES[i % COLORES.length] }} />{pila(v.nombre)} · {Math.round((Math.max(0, m.limpio) / totLimpio) * 100)} %</span>)}</div>
-      <div className="vd-cmp" style={{ gridTemplateColumns: `minmax(170px,240px) repeat(${filas.length}, minmax(0,1fr))` }}>
-        <div><span className="l" />{filas.map(({ v }) => <button key={v.id} type="button" className="h" onClick={() => abrir(v.id)}>{v.nombre}<small>{v.numeros.map((n) => n.numero).join(" · ") || "sin número conectado"} · ver ficha →</small></button>)}</div>
-        {F.map(([l, val, fmt, mejor]) => { const vals = filas.map((f) => val(f)); const nums = vals.filter((x) => x != null && x !== 0); const top = !mejor || nums.length < 1 ? null : mejor > 0 ? Math.max(...nums) : Math.min(...nums);
-          return <div key={l}><span className="l">{l}</span>{filas.map((f, i) => <span key={f.v.id} className={`v${top != null && vals[i] === top && filas.length > 1 ? " m" : ""}`}>{fmt(vals[i], f)}</span>)}</div>; })}
-      </div>
-      {pie}
-    </div>;
-  }
-
-  return (
-    <div>
-      <div className="vd-hero" style={{ marginTop: 0, marginBottom: 34 }}>
-        <div><span className="vd-lb">Comisiones de {mesLargo(d.mes)}</span><p className="vd-big"><small>USD</small>{num(total)}</p></div>
-        <div className="vd-kpis">
-          <div className="vd-kpi"><span className="vd-lb">Limpio del mes</span><b><small>USD</small>{num(limpio)}</b></div>
-          <div className="vd-kpi"><span className="vd-lb">Vendedores</span><b>{d.vendedores.length}</b></div>
-          <div className="vd-kpi"><span className="vd-lb">En curso</span><b>{d.vendedores.reduce((s, x) => s + x.opsEnCurso, 0)}</b><em>operaciones</em></div>
-        </div>
-      </div>
-      <div className="vd-cab"><span>Vendedor</span><span>Comisión</span><span>Limpio</span><span>En curso</span><span>Por cobrar</span><span>Responde</span><span>Sin contestar</span><span /></div>
-      {filas.map(({ v, m }) => { const a = v.actividad || {}; const nota = v.informe?.informe?.nota;
-        return (
-          <button key={v.id} type="button" className="vd-fila" onClick={() => abrir(v.id)}>
-            <span className="vd-quien"><b>{v.nombre}</b><span>{[v.numeros.map((n) => n.numero).join(" · ") || "sin número", `${num(v.clientes)} clientes`, nota ? `nota ${nota}/10` : ""].filter(Boolean).join(" · ")}</span></span>
-            <span className="vd-n oro"><i>Comisión</i>USD {num(m.liquidacion ? m.liquidacion.comision : m.comision)}</span>
-            <span className="vd-n"><i>Limpio</i>{num(m.limpio)}</span>
-            <span className="vd-n"><i>En curso</i>{v.opsEnCurso}</span>
-            <span className="vd-n"><i>Por cobrar</i>{num(v.porCobrar)}</span>
-            <span className="vd-n"><i>Responde</i>{minutos(a.respuesta_min)}</span>
-            <span className="vd-n" style={{ color: a.sin_contestar > 20 ? AMBAR : "#fff" }}><i>Sin contestar</i>{a.sin_contestar ?? "—"}</span>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={TENUE} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 6l6 6-6 6" /></svg>
-          </button>
-        ); })}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "18px 4px", borderBottom: LINEA, fontSize: 13.5, color: "#fff" }}>
-        <span style={{ marginRight: 6 }}>Quien se registra solo en el portal queda de</span>
-        {d.vendedores.map((v) => <button key={v.id} disabled={ocupado} onClick={() => d.registros !== v.id && registros(v)} style={chip(d.registros === v.id)}>{pila(v.nombre)}</button>)}
-      </div>
-      {d.sinVendedor.map((n) => (
-        <div key={n.id} style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "14px 4px", borderBottom: LINEA, fontSize: 13, color: "#fff" }}>
-          <span style={{ fontWeight: 700 }}>{n.numero || n.id}</span><span style={{ color: AMBAR }}>sin vendedor</span>
-          {d.vendedores.map((v) => <button key={v.id} disabled={ocupado} onClick={() => asignar(n, v)} style={chip(false)}>Es de {pila(v.nombre)}</button>)}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function Alta({ d, api, listo }) {
@@ -289,6 +216,7 @@ function Ficha({ v, d, api, cargar, volver }) {
   const [form, setForm] = useState({ nombre: v.nombre, desde: v.desde });
   const [informe, setInforme] = useState(v.informe);
   const [armando, setArmando] = useState(false);
+  const [pago, setPago] = useState({ monto: "", fecha: d.hoy, medio: "transferencia", nota: "" });
   const hacer = async (cuerpo, ok) => { if (ocupado) return false; setOcupado(true); let bien = true; try { await api(cuerpo); if (ok) toast(ok); await cargar(); } catch (e) { toast(e.message, "error"); bien = false; } setOcupado(false); return bien; };
   const armar = async (avisar) => { if (armando) return; setArmando(true); try { const r = await api({ vendedor: v.id }, "", "/informe"); setInforme(r.informe); } catch (e) { if (avisar) toast(e.message, "error"); } setArmando(false); };
   const a = v.actividad || {};
@@ -297,6 +225,13 @@ function Ficha({ v, d, api, cargar, volver }) {
 
   const m = v.meses.find((x) => x.mes === mes) || v.meses[0];
   const l = m.liquidacion; const ver = l || m;
+  // El monto vacío toma lo que falta pagarle (el saldo de la cuenta).
+  const montoPago = Number(String(pago.monto || (v.cuenta?.saldo > 0 ? v.cuenta.saldo : "")).replace(",", ".")) || 0;
+  const pagar = async () => {
+    if (!(montoPago > 0)) return;
+    if (!await confirmDialog(`USD ${montoPago.toLocaleString("es-AR", { maximumFractionDigits: 2 })} a ${v.nombre} el ${dia(pago.fecha)}, ${pago.medio === "efectivo" ? "en efectivo" : "por transferencia"}. Se carga el gasto en el libro diario.`, { title: "¿Registrar el pago?", confirmText: "Registrar" })) return;
+    if (await hacer({ accion: "pago", vendedor: v.id, monto: montoPago, fecha: pago.fecha, medio: pago.medio, nota: pago.nota }, "Pago registrado")) setPago((x) => ({ ...x, monto: "", nota: "" }));
+  };
   const sinArrancar = v.desde && mes < v.desde;
   const tope = Math.max(1, ...v.meses.map((x) => x.trajo));
   const meta = !l && m.proximo ? m.limpio + m.proximo.falta : null;
@@ -362,9 +297,7 @@ function Ficha({ v, d, api, cargar, volver }) {
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 26 }}>
         {l?.pagada ? <span style={{ fontSize: 13, fontWeight: 700, color: VERDE }}>{mesLargo(mes)}: pagada el {dia(l.pagada)}{l.medio ? (l.medio === "efectivo" ? " en efectivo" : " por transferencia") : ""}</span>
           : l ? <>
-            <span style={{ fontSize: 12.5, color: TENUE }}>{mesLargo(mes)}: liquidada el {dia(l.el)}</span>
-            <button disabled={ocupado} onClick={() => hacer({ accion: "pagar", id: l.id, medio: "transferencia" }, "Pago registrado")} style={btn("oro")}>Pagué por transferencia</button>
-            <button disabled={ocupado} onClick={() => hacer({ accion: "pagar", id: l.id, medio: "efectivo" }, "Pago registrado")} style={btn()}>Pagué en efectivo</button>
+            <span style={{ fontSize: 13, fontWeight: 700, color: l.comision > 0 ? AMBAR : TENUE }}>{mesLargo(mes)}: liquidada el {dia(l.el)}{l.comision > 0 ? " · sin pagar" : ""}</span>
             <button disabled={ocupado} onClick={() => hacer({ accion: "anular", id: l.id }, "Liquidación anulada")} style={link(ROJO)}>Anular</button>
           </>
           : m.terminado && !sinArrancar && m.nOps > 0 ? <button disabled={ocupado} onClick={async () => { if (await confirmDialog(`Comisión de ${v.nombre} por ${mesLargo(mes)}: USD ${num(m.comision)} (${pct(m.pct)} de USD ${num(m.limpio)} limpios).`, { title: "¿Liquidar el mes?", confirmText: "Liquidar" })) hacer({ accion: "liquidar", vendedor: v.id, mes }, "Mes liquidado"); }} style={btn("oro")}>Liquidar {mesLargo(mes)}</button>
@@ -383,14 +316,15 @@ function Ficha({ v, d, api, cargar, volver }) {
         ))}
       </div> : null}
 
-      {(v.pagos || []).length ? <>
-        <div className="vd-sep">Pagos de comisión</div>
-        {v.pagos.map((p) => <div key={p.mes} className="vd-op" style={{ fontSize: 14 }}>
-          <span style={{ width: 96, flex: "none", color: "#fff", fontVariantNumeric: "tabular-nums" }}>{dia(p.el)}</span>
-          <span style={{ flex: 1, minWidth: 0, color: "rgba(255,255,255,0.8)" }}>Comisión de {mesLargo(p.mes)} {p.mes.slice(0, 4)}{p.medio ? ` · ${p.medio === "efectivo" ? "en efectivo" : "por transferencia"}` : ""}</span>
-          <span style={{ flex: "none", fontWeight: 800, color: "#fff", fontVariantNumeric: "tabular-nums" }}>USD {num(p.comision)}</span>
-        </div>)}
-      </> : null}
+      <div className="vd-sep">Cuenta</div>
+      <CuentaVista cuenta={v.cuenta} deQuien="admin" onBorrar={async (p) => { if (await confirmDialog(`Se borra el pago de USD ${num(Math.abs(p.importe))} del ${dia(p.fecha)} y su gasto en el libro diario.`, { title: "¿Borrar el pago?", confirmText: "Borrar" })) hacer({ accion: "borrar_pago", pago: p.id }, "Pago borrado"); }} />
+      <div data-enter-scope="1" style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-end", marginTop: 22, paddingTop: 20, borderTop: LINEA }}>
+        <label style={{ flex: "0 1 150px" }}><span className="vd-lb" style={{ marginBottom: 7 }}>Pago · USD</span><input value={pago.monto} onChange={(e) => setPago((x) => ({ ...x, monto: e.target.value.replace(/[^0-9.,]/g, "") }))} inputMode="decimal" placeholder={v.cuenta?.saldo > 0 ? String(Math.round(v.cuenta.saldo)) : ""} style={campo} /></label>
+        <div style={{ flex: "0 1 170px" }}><span className="vd-lb" style={{ marginBottom: 7 }}>Día</span><DatePicker value={pago.fecha} onChange={(f) => setPago((x) => ({ ...x, fecha: f }))} /></div>
+        <div><span className="vd-lb" style={{ marginBottom: 7 }}>Cómo</span><div style={{ display: "flex", gap: 6 }}>{[["transferencia", "Transferencia"], ["efectivo", "Efectivo"]].map(([k, t]) => <button key={k} type="button" onClick={() => setPago((x) => ({ ...x, medio: k }))} style={chip(pago.medio === k)}>{t}</button>)}</div></div>
+        <label style={{ flex: "1 1 220px" }}><span className="vd-lb" style={{ marginBottom: 7 }}>Nota</span><input value={pago.nota} onChange={(e) => setPago((x) => ({ ...x, nota: e.target.value }))} maxLength={200} style={campo} /></label>
+        <button disabled={ocupado || !(montoPago > 0)} onClick={pagar} style={{ ...btn("oro"), opacity: ocupado || !(montoPago > 0) ? 0.5 : 1 }}>Registrar pago</button>
+      </div>
 
       <div className="vd-sep">Cómo vende{inf ? <button disabled={armando} onClick={() => armar(true)} style={link()}>{armando ? "Armando…" : "Actualizar"}</button> : null}</div>
       {!inf ? <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>

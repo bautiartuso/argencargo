@@ -181,7 +181,7 @@ export default function Operaciones({ ctx, soloVendedor = null, diseno: disenoFi
     </div>;
   }
 
-  return <div style={{ maxWidth: soloVendedor ? "none" : 1080 }}>
+  return <div>
     <style>{CSS}</style>
     {buscador}
     <Chips value={ver} onChange={setVer} items={[{ k: "curso", l: "En curso", n: cuenta.curso }, { k: "retirar", l: "Para retirar", n: cuenta.retirar }, { k: "cerradas", l: "Cerradas (60 días)", n: cuenta.cerradas }]} />

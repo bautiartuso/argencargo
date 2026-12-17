@@ -17,6 +17,8 @@ import Chats from "./_chats";
 import Contactos from "./_contactos";
 import Operaciones from "./_operaciones";
 import Deposito from "./_deposito";
+import Direcciones from "./_direcciones";
+import MiCuenta from "./_cuenta";
 import Mails from "./_mails";
 import Conexiones from "./_conexiones";
 import { SeguimientoPanel } from "./_seguimiento";
@@ -109,13 +111,15 @@ const ICON = {
   respuestas: ["M12 8V4H8", "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z", "M2 14h2", "M20 14h2", "M15 13v2", "M9 13v2"],
   deposito: ["M3 21V9l9-6 9 6v12", "M8 21v-7h8v7", "M8 17h8"],
   reclamos: ["M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16z", "M21 21l-4.3-4.3", "M11 8v3.5", "M11 14.5h.01"],
+  direcciones: ["M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z", "M12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"],
+  cuenta: ["M3 6h18v12H3z", "M3 10h18", "M7 15h4"],
   pagos: ["M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z", "M2 12h20", "M12 2a15 15 0 0 1 0 20", "M12 2a15 15 0 0 0 0 20"],
   fuera: ["M7 17L17 7", "M9 7h8v8"],
 };
 const Ico = ({ k, c, s = 18 }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke={c} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{(ICON[k] || []).map((d, i) => <path key={i} d={d} />)}</svg>;
 // Menú lateral angosto (23/11/2026): deja más ancho para el chat. Chats ocupa toda la pantalla, sin márgenes.
 const ANCHO_MENU = 172;
-const PAGINAS = ["chats", "contactos", "seguimiento", "operaciones", "deposito", "reclamos", "pagos", "campanas", "calculadora", "cotizaciones", "etiquetas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
+const PAGINAS = ["chats", "contactos", "seguimiento", "operaciones", "deposito", "reclamos", "pagos", "direcciones", "cuenta", "campanas", "calculadora", "cotizaciones", "etiquetas", "respuestas", "objetivos", "studio", "historias", "blog", "conexiones"];
 
 // Pantalla del panel mostrada dentro del CRM: ocupa todo el alto y tiene su propio scroll.
 function Marco({ src, titulo, movil }) {
@@ -166,10 +170,10 @@ function Shell({ sesion, perfil, onLogout }) {
   const SECCIONES = [
     { s: "Comercial", items: [{ k: "seguimiento", l: "Seguimiento" }, { k: "chats", l: "Chats", badge: sinLeer }, { k: "contactos", l: "Contactos" }, { k: "cotizaciones", l: "Cotizaciones" }, admin || vendedor ? { k: "mails", l: "Mails" } : null].filter(Boolean) },
     // Operativa (16/12/2026): el vendedor lleva a sus clientes de punta a punta, sin entrar al admin.
-    { s: "Operativa", items: [{ k: "operaciones", l: "Operaciones" }, { k: "deposito", l: "Depósito China" }, { k: "reclamos", l: "Reclamos" }, { k: "pagos", l: "Pagos internac." }] },
-    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
+    { s: "Operativa", items: [{ k: "operaciones", l: "Operaciones" }, { k: "deposito", l: "Depósito China" }, { k: "pagos", l: "Pagos internac." }] },
+    { s: "Herramientas", items: [{ k: "calculadora", l: "Calculadora" }, { k: "direcciones", l: "Direcciones" }, { k: "etiquetas", l: "Etiquetado LCL", badge: porEtiquetar }, { k: "respuestas", l: "Chatbot", badge: admin ? sinResponder : 0 }] },
     // Objetivos muestra ganancias y costos: lo ven el admin y el vendedor, no el empleado común.
-    admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }] } : null,
+    admin || vendedor ? { s: "Mis números", items: [{ k: "objetivos", l: "Objetivos" }, { k: "cuenta", l: "Mi cuenta" }] } : null,
     // Campañas y Marketing se mudaron al admin (16/12/2026): el CRM quedó para vender.
     admin ? { s: "Ajustes", items: [{ k: "conexiones", l: "Conexiones" }] } : null,
   ].filter(Boolean);
@@ -182,7 +186,9 @@ function Shell({ sesion, perfil, onLogout }) {
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;
   else if (nav.p === "etiquetas") cuerpo = <Etiquetas ctx={ctx} onPendientes={setPorEtiquetar} />;
   else if (nav.p === "operaciones") cuerpo = <Operaciones ctx={ctx} />;
-  else if (nav.p === "deposito" || nav.p === "reclamos") cuerpo = <Deposito key={nav.p} ctx={ctx} vista={nav.p} />;
+  else if (nav.p === "deposito" || nav.p === "reclamos") cuerpo = <Deposito ctx={ctx} />;
+  else if (nav.p === "direcciones") cuerpo = <Direcciones />;
+  else if (nav.p === "cuenta" && (admin || vendedor)) cuerpo = <MiCuenta />;
   else if (nav.p === "pagos") cuerpo = <Marco movil={movil} titulo="Pagos internacionales" src="/admin?embed=agp" />;
   else if (nav.p === "mails" && (admin || vendedor)) cuerpo = <Mails ctx={ctx} />;
   else if (nav.p === "objetivos" && (admin || vendedor)) cuerpo = <ObjetivosPanel ir={ir} />;

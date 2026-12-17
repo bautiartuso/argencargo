@@ -10,6 +10,7 @@
 // admin): la nota del dueño sobre esa pérdida. La pérdida cuenta siempre (resta del limpio del mes).
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { leerBase, armarObjetivos, deVendedor, resumenAnio, aniosCon } from "../../../../lib/objetivos";
+import { armarCuenta } from "../../../../lib/vendedor-cuenta";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -57,10 +58,17 @@ export async function GET(req) {
     const ids = [...new Set(porCobrar.map((x) => x.clienteId).filter(Boolean))];
     const fichas = ids.length ? await sb(`/crm_contacts?client_id=in.(${ids.join(",")})&select=id,client_id`).then((r) => r.json()).catch(() => []) : [];
     const fichaDe = Object.fromEntries((Array.isArray(fichas) ? fichas : []).map((c) => [c.client_id, c.id]));
-    // Lo que ya se le liquidó y se le pagó (día y medio), lo más nuevo arriba.
-    const liqs = await sb(`/vendedor_liquidaciones?vendedor_id=eq.${quien}&select=mes,comision_usd,liquidada_at,pagada_at,medio&order=mes.desc&limit=36`).then((r) => r.json()).catch(() => []);
-    const pagos = (Array.isArray(liqs) ? liqs : []).map((l) => ({ mes: l.mes, comision: Number(l.comision_usd || 0), liquidada: l.liquidada_at, pagada: l.pagada_at, medio: l.medio || null }));
-    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses, pagos, esAdmin: u.role === "admin", porCobrar: porCobrar.map(({ clienteId, ...x }) => ({ ...x, ficha: fichaDe[clienteId] || null })) });
+    // Su cuenta: comisiones liquidadas y lo que se le fue pagando (con adelantos), más lo que todavía
+    // no se liquidó (el mes en curso y los terminados sin liquidar de los últimos meses).
+    const [liqs, pagosV] = await Promise.all([
+      sb(`/vendedor_liquidaciones?vendedor_id=eq.${quien}&select=mes,comision_usd,liquidada_at&order=mes.asc&limit=120`).then((r) => r.json()).catch(() => []),
+      sb(`/vendedor_pagos?vendedor_id=eq.${quien}&select=id,fecha,monto_usd,medio,nota&order=fecha.asc&limit=500`).then((r) => r.json()).catch(() => []),
+    ]);
+    const L = Array.isArray(liqs) ? liqs : [];
+    const anioHoy = hoy.slice(0, 4);
+    const recientes = [...(hoy.slice(5, 7) <= "03" ? resumenAnio(armado, String(Number(anioHoy) - 1), hoy, base.escalones) : []), ...resumenAnio(armado, anioHoy, hoy, base.escalones)].slice(-6);
+    const cuenta = armarCuenta(L, Array.isArray(pagosV) ? pagosV : [], recientes.filter((m) => (!desde || m.mes >= desde.slice(0, 7)) && !L.some((l) => l.mes === m.mes)).map((m) => ({ mes: m.mes, comision: m.comision, enCurso: m.enCurso })));
+    return Response.json({ hoy, anio, anios: anios.length ? anios : [hoy.slice(0, 4)], escalones: base.escalones, desde, meses, cuenta, esAdmin: u.role === "admin", porCobrar: porCobrar.map(({ clienteId, ...x }) => ({ ...x, ficha: fichaDe[clienteId] || null })) });
   } catch (e) {
     return Response.json({ error: "No se pudo armar la cuenta" }, { status: 500 });
   }
