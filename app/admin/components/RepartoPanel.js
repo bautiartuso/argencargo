@@ -8,6 +8,9 @@
 // dejar plata. No es una operación: aparece en "Para repartir" junto con los envíos y él lo suma a su ruta.
 // Asignar (15/12/2026): en "Para repartir" se tildan envíos (en la lista o en el mapa del día) y se le dan
 // a un repartidor: desde ahí los ve solo él, ya tildados en su app. Lo que no se asigna lo ven todos.
+// Más control (17/12/2026): la pantalla se parte en Reparto (por día: lo que no tiene viaje y los viajes
+// abiertos) y Pagos (viajes terminados). Desde acá la oficina da un envío de a uno, sube o baja una parada,
+// la pasa a otro repartidor, la marca entregada o no entregada por él y cierra el viaje.
 import { useEffect, useState, useCallback, useRef } from "react";
 import { toast, confirmDialog } from "../../../lib/ui";
 import DatePicker from "../../components/DatePicker";
@@ -241,8 +244,24 @@ function FormRetiro({ inicial, onGuardar, onCancelar, onBorrar, guardando }) {
   );
 }
 
+// Menú que se abre debajo de un botón (no hay controles nativos). El botón y el menú van dentro de un
+// envoltorio con data-rpa-menu: tocar afuera de eso, o Escape, lo cierra.
+function Menu({ abierto, onCerrar, children, ancho = 220 }) {
+  useEffect(() => {
+    if (!abierto) return;
+    const afuera = (e) => { if (!e.target.closest?.("[data-rpa-menu]")) onCerrar(); };
+    const tecla = (e) => { if (e.key === "Escape") onCerrar(); };
+    window.addEventListener("pointerdown", afuera);
+    window.addEventListener("keydown", tecla);
+    return () => { window.removeEventListener("pointerdown", afuera); window.removeEventListener("keydown", tecla); };
+  }, [abierto, onCerrar]);
+  if (!abierto) return null;
+  return <div role="menu" style={{ position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 40, width: ancho, padding: 6, borderRadius: 12, background: "#16264A", border: "1px solid rgba(255,255,255,0.14)", boxShadow: "0 16px 40px rgba(0,0,0,0.55)", textAlign: "left" }}>{children}</div>;
+}
+const Punta = ({ arriba }) => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={arriba ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} /></svg>;
+
 export default function RepartoPanel({ token }) {
-  const ancho = useAncho(), celu = ancho < 760, dosCol = ancho >= 1340;
+  const ancho = useAncho(), celu = ancho < 760, dosCol = ancho >= 1340, filaAncha = ancho >= 1240;
   const [d, setD] = useState(null);
   const [error, setError] = useState("");
   const [form, setForm] = useState(null); // "nuevo" | id del repartidor | "retiro" | "retiro:<id>"
@@ -251,9 +270,15 @@ export default function RepartoPanel({ token }) {
   const [guardando, setGuardando] = useState(false);
   const [pagando, setPagando] = useState(null); // viaje al que se le está eligiendo cómo se pagó
   const [soloSinPagar, setSoloSinPagar] = useState(false);
-  const [sel, setSel] = useState(null); // solapa abierta: id del repartidor (null = todos)
+  const [sel, setSel] = useState(null); // solapa abierta: null = el reparto del día · "pagos" · id del repartidor
   const [eleg, setEleg] = useState(() => new Set()); // envíos tildados para armarle el viaje a un repartidor ("base:id")
-  const reintento = useRef(false);
+  const [diaSel, setDiaSel] = useState(null); // día que se está mirando (null = el primero con algo)
+  const [menu, setMenu] = useState(null); // menú abierto: "dar:<envío>" | "mas:<parada>"
+  const [res, setRes] = useState(null); // parada que la oficina está resolviendo: { id, modo, usd, ars, cajas, dejo, motivo, nota }
+  const [sobre, setSobre] = useState(null); // tablero: columna sobre la que se está arrastrando
+  const [modo] = useState(() => { try { const m = new URLSearchParams(window.location.search).get("rp"); return m === "b" || m === "c" ? m : "a"; } catch { return "a"; } });
+  const reintento = useRef(false), arrastra = useRef(null);
+  const cerrarMenu = useCallback(() => setMenu(null), []);
 
   const pedir = useCallback(async (cuerpo) => {
     const r = await fetch("/api/reparto/admin", { method: cuerpo ? "POST" : "GET", headers: { Authorization: `Bearer ${token}`, ...(cuerpo ? { "Content-Type": "application/json" } : {}) }, body: cuerpo ? JSON.stringify(cuerpo) : undefined, cache: "no-store" });
@@ -272,6 +297,7 @@ export default function RepartoPanel({ token }) {
 
   const reps = d.repartidores, porId = Object.fromEntries(reps.map((r) => [r.id, r]));
   const tonoDe = Object.fromEntries(reps.map((r, i) => [r.id, TONOS[i % TONOS.length]]));
+  const tono = (id) => tonoDe[id] || "#94a3b8";
   const link = (r) => `${window.location.origin.replace("argenmaq.vercel.app", "www.argencargo.com.ar")}/reparto/${r.token}`;
   const enCalle = d.viajes.filter((v) => v.estado === "abierto");
   const terminados = d.viajes.filter((v) => v.estado === "terminado");
@@ -287,19 +313,16 @@ export default function RepartoPanel({ token }) {
     return { rendir: rendirTxt(t), debe: impagos.reduce((a, v) => a + v.pago_final, 0), impagos: impagos.length, ultimo: suyos.filter((v) => v.estado === "terminado").map((v) => String(v.fecha || "")).sort().pop() || "" };
   };
 
-  // Lo coordinado que todavía nadie cargó, por día (lo atrasado primero) y dentro del día por horario.
+  // Los días con algo para repartir. Lo atrasado cuenta como de hoy; un viaje abierto de un día que ya pasó, también.
   const hoy = hoyAR(), maniana = diaSiguiente(hoy);
-  const agrupar = (lista) => {
-    const m = new Map();
-    for (const e of [...lista].sort((a, b) => String(a.dia || "9").localeCompare(String(b.dia || "9")) || String(a.franja || "").localeCompare(String(b.franja || "")))) {
-      const k = e.dia ? String(e.dia).slice(0, 10) : "";
-      if (!m.has(k)) m.set(k, []);
-      m.get(k).push(e);
-    }
-    return m;
-  };
-  const porDia = agrupar(d.sin_cargar);
-  const tituloDia = (k) => { if (!k) return "Sin día"; const dd = deIso(k), largo = `${DIAS[dd.getDay()]} ${dd.getDate()}/${dd.getMonth() + 1}`; return k === hoy ? `Hoy · ${largo}` : k === maniana ? `Mañana · ${largo}` : k < hoy ? `${largo} · atrasado` : largo; };
+  const diaEnvio = (e) => { const k = e.dia ? String(e.dia).slice(0, 10) : ""; return !k ? "sin" : k < hoy ? hoy : k; };
+  const diaViaje = (v) => { const f = String(v.fecha || "").slice(0, 10); return f > hoy ? f : hoy; };
+  const cuentaDia = {};
+  for (const e of d.sin_cargar) cuentaDia[diaEnvio(e)] = (cuentaDia[diaEnvio(e)] || 0) + 1;
+  for (const v of enCalle) cuentaDia[diaViaje(v)] = (cuentaDia[diaViaje(v)] || 0) + v.paradas.filter((p) => p.estado === "cargado").length;
+  const dias = [hoy, ...Object.keys(cuentaDia).filter((k) => k !== hoy && k !== "sin").sort(), ...("sin" in cuentaDia ? ["sin"] : [])];
+  const dia = dias.includes(diaSel) ? diaSel : hoy in cuentaDia ? hoy : dias.find((k) => k in cuentaDia) || hoy;
+  const nombreDia = (k) => (k === "sin" ? "Sin día" : k === hoy ? "Hoy" : k === maniana ? "Mañana" : fecha(k));
 
   const apretado = celu || dosCol; // filas en dos renglones: el celu, o una de las dos columnas de la compu
   const numero = { fontSize: celu ? 19 : 27, fontWeight: 800, letterSpacing: "-0.02em", color: "#fff", fontVariantNumeric: "tabular-nums", lineHeight: 1.1 };
@@ -307,37 +330,89 @@ export default function RepartoPanel({ token }) {
   const dato = (titulo, contenido, extra, primero) => celu
     ? <div style={{ borderTop: LINEA, paddingBottom: extra ? 12 : 0 }}><div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 46 }}><span style={{ fontSize: 12.5, fontWeight: 600, color: TENUE, flexShrink: 0 }}>{titulo}</span><span style={{ textAlign: "right", whiteSpace: "nowrap" }}>{contenido}</span></div>{extra}</div>
     : <div style={{ flex: "1 1 0", minWidth: 0, padding: primero ? "16px 24px 17px 0" : "16px 24px 17px", borderLeft: primero ? "none" : LINEA }}><div style={{ display: "flex", alignItems: "center", gap: 12, minHeight: 36 }}>{contenido}{extra ? <span style={{ marginLeft: "auto", flexShrink: 0 }}>{extra}</span> : null}</div><div style={{ marginTop: 5, fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: TENUE }}>{titulo}</div></div>;
-
-  // Parada de un retiro: cuántas cajas trajo y qué pasó con la plata que llevaba para dejar.
-  const retiroTxt = (p) => {
-    const lleva = llevarTxt(p.datos?.llevar);
-    if (p.estado === "cargado") return [p.datos?.franja, lleva ? `deja ${lleva}` : ""].filter(Boolean).join(" · ");
-    const plataTxt = p.pagos?.length ? `dejó ${cobroTxt(p.pagos)}` : p.cobros?.length ? `vuelve con ${cobroTxt(p.cobros)}` : "";
-    return [p.estado === "no_entregado" ? MOTIVOS[p.motivo] || "no retiró" : p.cajas ? `retiró ${cuantos(p.cajas, "caja", "cajas")}` : "retirado", plataTxt].filter(Boolean).join(" · ");
-  };
-  // angosto: la fila va en dos renglones (el celu, o una columna de las dos de la compu).
-  const paradaFila = (p, angosto) => (
-    <div key={p.id} style={{ display: "flex", flexWrap: angosto ? "wrap" : "nowrap", gap: angosto ? "2px 10px" : 12, alignItems: "baseline", padding: "9px 0", borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 13 }}>
-      <span style={{ width: 14, flexShrink: 0, fontWeight: 800, color: p.estado === "entregado" ? "#4ade80" : p.estado === "no_entregado" ? "#f87171" : APAGADO }}>{p.estado === "entregado" ? "✓" : p.estado === "no_entregado" ? "✕" : "·"}</span>
-      {p.base === "retiro" ? <span style={{ width: angosto ? "auto" : 78, flexShrink: 0 }}><span style={chip(VIOLETA)}>RETIRO</span></span> : <span style={{ ...mono(p.base), width: angosto ? "auto" : 78 }}>{p.operation_code}</span>}
-      <span style={{ flex: angosto ? "1 1 100%" : 1, order: angosto ? 5 : 0, minWidth: 0, paddingLeft: angosto ? 24 : 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.datos?.cliente}<span style={{ color: TENUE, fontWeight: 500 }}> · {p.datos?.calle}{p.datos?.localidad ? `, ${p.datos.localidad}` : ""}</span></span>
-      <span style={{ flexShrink: 0, marginLeft: angosto ? "auto" : 0, textAlign: "right", color: p.estado === "no_entregado" ? "#fca5a5" : p.cobros?.length ? "#fbbf24" : p.pagos?.length || (p.base === "retiro" && p.estado === "cargado" && llevarTxt(p.datos?.llevar)) ? VIOLETA : TENUE, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>
-        {p.base === "retiro" ? retiroTxt(p) : p.estado === "cargado" ? `${p.datos?.franja || ""}` : p.estado === "no_entregado" ? MOTIVOS[p.motivo] || "no entregado" : p.cobros?.length ? `cobró ${cobroTxt(p.cobros)}${p.anotado?.ok && !p.anotado.a_mano ? " ✓" : ""}` : p.datos?.pagado ? "ya paga" : "sin cobrar"}
-        {p.base !== "retiro" && p.anotado?.ok && p.anotado.exceso > 0 ? <span style={{ color: p.anotado.a_favor ? APAGADO : "#fca5a5", fontWeight: 500 }}> · USD {plata(p.anotado.exceso, p.anotado.exceso % 1 ? 2 : 0)} {p.anotado.a_favor ? "a favor" : "de más, sin acreditar"}</span> : null}
-        {p.resuelto_at ? <span style={{ color: APAGADO, fontWeight: 500 }}> · {hora(p.resuelto_at)}</span> : null}
-      </span>
-      {p.base !== "retiro" && p.cobros?.length > 0 && p.anotado && !p.anotado.ok && <span style={{ display: "inline-flex", gap: 12, alignItems: "center", flexShrink: 0, order: angosto ? 6 : 0, paddingLeft: angosto ? 24 : 0 }}>
-        <span style={chip("#f87171")} title={p.anotado.motivo}>SIN ANOTAR</span>
-        <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id }, "Cobro anotado en la operación")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Reintentar</button>
-        <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id, a_mano: true }, "Listo")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Ya lo cargué</button>
-      </span>}
-      {p.estado === "cargado" && <button type="button" disabled={guardando} aria-label={`Sacar ${p.operation_code || p.datos?.cliente || "la parada"} del viaje`} onClick={() => hacer({ accion: "sacar", parada_id: p.id }, "Volvió a Para repartir")} style={{ ...enlace(TENUE), fontSize: 12.5, minHeight: 20, flexShrink: 0, marginLeft: angosto ? 4 : 0 }}>Sacar</button>}
-      {p.foto_path && <button onClick={async () => { try { const j = await pedir({ accion: "foto", parada_id: p.id }); window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message, "error"); } }} style={{ ...enlace(), fontSize: 12.5, minHeight: 24, flexShrink: 0, order: angosto ? 7 : 0 }}>Foto</button>}
+  // Una tira de números grandes con su rótulo abajo, separados por una línea fina.
+  const cifras = (lista) => (
+    <div style={{ display: "flex", flexWrap: celu ? "wrap" : "nowrap", borderBottom: LINEA }}>
+      {lista.map((c, i) => (
+        <div key={c.t} style={{ flex: celu ? "1 1 45%" : "1 1 0", minWidth: 0, padding: celu ? "12px 0 13px" : i === 0 ? "18px 24px 18px 0" : "18px 24px", borderLeft: celu || i === 0 ? "none" : LINEA }}>
+          <div style={{ ...numero, fontSize: celu ? 22 : 30, color: c.color || "#fff", whiteSpace: "nowrap" }}>{c.n}</div>
+          <div style={{ marginTop: 6, fontSize: 11, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: TENUE }}>{c.t}</div>
+        </div>
+      ))}
     </div>
   );
 
-  // ── Repartidores: una solapa por cada uno ──
-  const elegido = sel ? porId[sel] || null : null;
+  // ── Una fila: un envío o un retiro, esté o no en un viaje ──
+  const dirTxt = (x) => [[x.calle, x.localidad].filter(Boolean).join(", "), x.zona].filter(Boolean).join(" · ");
+  const cargaTxt = (x) => (x.base === "retiro" ? (x.bultos ? cuantos(x.bultos, "caja", "cajas") : "") : [x.bultos ? cuantos(x.bultos, "bulto", "bultos") : "", x.kg ? `${plata(x.kg, x.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · "));
+  const usdTxt = (n) => `USD ${plata(n, Number(n) % 1 ? 2 : 0)}`;
+  const renglon = ({ k, x, marca, cuando, cuandoColor, derecha, acciones, panel, angosto, arrastre }) => {
+    const codigo = x.base === "retiro" ? <span style={chip(VIOLETA)}>RETIRO</span> : <span style={mono(x.base)}>{x.codigo}</span>;
+    const dir = dirTxt(x), carga = cargaTxt(x);
+    const corte = { display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+    return (
+      <div key={k} {...(arrastre || {})} style={{ borderTop: "1px solid rgba(255,255,255,0.06)", cursor: arrastre ? "grab" : "default" }}>
+        {angosto ? (
+          <div style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "11px 0" }}>
+            <span style={{ width: 28, flexShrink: 0, display: "flex", justifyContent: "center" }}>{marca}</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 9px", fontSize: 13, fontVariantNumeric: "tabular-nums" }}><span style={{ fontWeight: 700, color: cuandoColor || "#fff" }}>{cuando}</span>{codigo}</div>
+              <div style={{ ...corte, marginTop: 3, fontSize: 14, fontWeight: 700, color: "#fff" }}>{x.cliente}</div>
+              <div style={{ marginTop: 2, fontSize: 12.5, lineHeight: 1.45, color: TENUE, fontVariantNumeric: "tabular-nums" }}>{[dir, carga].filter(Boolean).join(" · ")}</div>
+              {derecha ? <div style={{ marginTop: 4, fontSize: 13, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{derecha}</div> : null}
+            </div>
+            {acciones ? <span style={{ display: "flex", gap: 6, flexShrink: 0, alignItems: "center" }}>{acciones}</span> : null}
+          </div>
+        ) : (
+          <div style={{ display: "flex", alignItems: "center", gap: 14, minHeight: 58, padding: "6px 0" }}>
+            <span style={{ width: 30, flexShrink: 0, display: "flex", justifyContent: "center" }}>{marca}</span>
+            <span style={{ width: 112, flexShrink: 0, fontSize: 13.5, fontWeight: 700, color: cuandoColor || "#fff", fontVariantNumeric: "tabular-nums", lineHeight: 1.3 }}>{cuando}</span>
+            <span style={{ width: 84, flexShrink: 0 }}>{codigo}</span>
+            <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ ...corte, fontSize: 14.5, fontWeight: 700, color: "#fff" }}>{x.cliente}</span>
+              <span style={{ ...corte, marginTop: 2, fontSize: 12.5, color: TENUE }}>{dir}</span>
+            </span>
+            <span style={{ width: 132, flexShrink: 0, textAlign: "right", fontSize: 12.5, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{carga}</span>
+            <span style={{ width: 172, flexShrink: 0, textAlign: "right", fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums", lineHeight: 1.35 }}>{derecha}</span>
+            <span style={{ width: 204, flexShrink: 0, display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>{acciones}</span>
+          </div>
+        )}
+        {panel}
+      </div>
+    );
+  };
+  const chico = (lleno) => ({ ...btn(lleno), height: celu ? 38 : 32, padding: "0 12px", display: "inline-flex", alignItems: "center", gap: 6 });
+  const cuadrado = { width: celu ? 38 : 30, height: celu ? 38 : 32, padding: 0, flexShrink: 0, borderRadius: 9, border: "1px solid rgba(255,255,255,0.12)", background: "rgba(255,255,255,0.03)", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer", fontFamily: "inherit" };
+  const pastilla = (on) => ({ height: 34, padding: "0 13px", borderRadius: 17, border: `1px solid ${on ? "rgba(232,208,152,0.6)" : "rgba(255,255,255,0.12)"}`, background: on ? "rgba(232,208,152,0.14)" : "transparent", color: on ? "#fff" : "rgba(255,255,255,0.7)", fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" });
+  const opcion = (k, contenido, alTocar, color = "#fff") => <button key={k} type="button" role="menuitem" disabled={guardando} onClick={() => { setMenu(null); alTocar(); }} style={{ display: "flex", alignItems: "center", gap: 9, width: "100%", minHeight: celu ? 42 : 36, padding: "0 10px", border: "none", borderRadius: 8, background: "none", color, fontSize: 13.5, fontWeight: 600, textAlign: "left", cursor: "pointer", fontFamily: "inherit" }}>{contenido}</button>;
+  const tituloMenu = (t) => <div style={{ padding: "8px 10px 4px", fontSize: 10.5, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", color: APAGADO }}>{t}</div>;
+  const raya = <div aria-hidden="true" style={{ height: 1, margin: "5px 4px", background: "rgba(255,255,255,0.08)" }} />;
+  // En el tablero las filas se arrastran de una columna a otra.
+  const arrastrable = (dato) => (modo === "b" && !celu ? { draggable: true, onDragStart: (ev) => { arrastra.current = dato; try { ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", "reparto"); } catch {} }, onDragEnd: () => { arrastra.current = null; setSobre(null); } } : null);
+
+  // Parada de un retiro: cuántas cajas trajo y qué pasó con la plata que llevaba para dejar.
+  const retiroTxt = (p) => {
+    const plataTxt = p.pagos?.length ? `dejó ${cobroTxt(p.pagos)}` : p.cobros?.length ? `vuelve con ${cobroTxt(p.cobros)}` : "";
+    return [p.estado === "no_entregado" ? MOTIVOS[p.motivo] || "no retiró" : p.cajas ? `retiró ${cuantos(p.cajas, "caja", "cajas")}` : "retirado", plataTxt].filter(Boolean).join(" · ");
+  };
+  // Lo que se cobra (o se cobró) en la puerta.
+  const cobroDe = (x, p) => {
+    const esRet = x.base === "retiro";
+    if (!p || p.estado === "cargado") {
+      if (esRet) { const l = llevarTxt(x.llevar); return l ? <span style={{ color: VIOLETA }}>deja {l}</span> : null; }
+      return x.pagado || !(Number(x.saldo) > 0) ? <span style={{ color: TENUE, fontWeight: 600 }}>ya paga</span> : <span style={{ color: "#fbbf24" }}>cobra {usdTxt(x.saldo)}</span>;
+    }
+    if (esRet) return <span style={{ color: p.estado === "no_entregado" ? "#fca5a5" : p.pagos?.length || p.cobros?.length ? VIOLETA : TENUE }}>{retiroTxt(p)}</span>;
+    if (p.estado === "no_entregado") return <span style={{ color: "#fca5a5" }}>{MOTIVOS[p.motivo] || "no entregado"}</span>;
+    return <>
+      <span style={{ color: p.cobros?.length ? "#fbbf24" : TENUE, fontWeight: p.cobros?.length ? 700 : 600 }}>{p.cobros?.length ? `cobró ${cobroTxt(p.cobros)}${p.anotado?.ok && !p.anotado.a_mano ? " ✓" : ""}` : x.pagado ? "ya paga" : "sin cobrar"}</span>
+      {p.anotado?.ok && p.anotado.exceso > 0 ? <span style={{ color: p.anotado.a_favor ? APAGADO : "#fca5a5", fontWeight: 500 }}> · {usdTxt(p.anotado.exceso)} {p.anotado.a_favor ? "a favor" : "de más, sin acreditar"}</span> : null}
+    </>;
+  };
+
+  // ── Repartidores ──
+  const elegido = sel && sel !== "pagos" ? porId[sel] || null : null;
+  const activos = reps.filter((r) => r.activo && !r.prueba);
   const info = (r) => { const s = saldo(r), v = enCalle.find((x) => x.repartidor_id === r.id); return { s, v, hechas: v ? v.paradas.filter((p) => p.estado !== "cargado").length : 0 }; };
   const estadoTxt = ({ s, v, hechas }) => (v ? (hechas ? `En la calle · ${hechas} de ${v.paradas.length}` : `Viaje armado · ${cuantos(v.paradas.length, "parada", "paradas")}`) : s.ultimo ? `Último viaje · ${fecha(s.ultimo)}` : "Todavía sin viajes");
   const waLink = (r) => `https://wa.me/${String(r.telefono).replace(/\D/g, "")}?text=${encodeURIComponent(`Hola ${r.nombre}! Este es tu link del reparto: ${link(r)}`)}`;
@@ -350,14 +425,18 @@ export default function RepartoPanel({ token }) {
     <button style={{ ...enlace(), minHeight: alto }} onClick={() => setForm(r.id)}>Editar</button>
   </>); };
   const chips = (r) => <>{r.prueba && <span style={chip("#fbbf24")}>PRUEBA</span>}{!r.activo && <span style={chip("#94a3b8")}>INACTIVO</span>}</>;
-  const borrarViaje = (v) => <button style={{ ...enlace(TENUE), minHeight: 24 }} onClick={async () => { if (await confirmDialog("¿Borrar este viaje? Los envíos vuelven a quedar para cargar.", { title: "Borrar viaje", confirmText: "Borrar" })) hacer({ accion: "borrar_viaje", viaje_id: v.id }, "Viaje borrado"); }}>Borrar viaje</button>;
+  const borrarViaje = (v) => <button style={{ ...enlace(TENUE), minHeight: 24 }} onClick={async () => { if (await confirmDialog("¿Borrar este viaje? Los envíos vuelven a quedar sin viaje.", { title: "Borrar viaje", confirmText: "Borrar" })) hacer({ accion: "borrar_viaje", viaje_id: v.id }, "Viaje borrado"); }}>Borrar viaje</button>;
   const cuentaChica = { marginLeft: 12, color: TENUE, letterSpacing: 0, textTransform: "none", fontSize: 12.5, fontWeight: 600, fontVariantNumeric: "tabular-nums" };
+  const globito = (n, color = GOLD_LIGHT) => <span style={{ minWidth: 20, height: 20, padding: "0 6px", boxSizing: "border-box", borderRadius: 10, display: "inline-flex", alignItems: "center", justifyContent: "center", background: `${color}26`, color, fontSize: 11.5, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{n}</span>;
 
-  const solapa = (id, contenido, apagada) => { const on = (elegido ? sel : null) === id; return <button key={id || "todos"} type="button" aria-pressed={on} onClick={() => { setSel(id); setForm(null); }} style={{ display: "inline-flex", alignItems: "center", gap: 9, flexShrink: 0, height: 42, padding: id ? "0 16px 0 7px" : "0 18px", borderRadius: 21, border: `1px solid ${on ? "rgba(232,208,152,0.55)" : "rgba(255,255,255,0.1)"}`, background: on ? "rgba(232,208,152,0.12)" : "transparent", color: on ? "#fff" : "rgba(255,255,255,0.75)", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", opacity: apagada ? 0.6 : 1 }}>{contenido}</button>; };
+  const marcada = sel === "pagos" ? "pagos" : elegido ? sel : null;
+  const solapa = (id, contenido, apagada) => { const on = marcada === id; return <button key={id || "reparto"} type="button" aria-pressed={on} onClick={() => { setSel(id); setForm(null); setMenu(null); setRes(null); }} style={{ display: "inline-flex", alignItems: "center", gap: 9, flexShrink: 0, height: 42, padding: id && id !== "pagos" ? "0 16px 0 7px" : "0 18px", borderRadius: 21, border: `1px solid ${on ? "rgba(232,208,152,0.55)" : "rgba(255,255,255,0.1)"}`, background: on ? "rgba(232,208,152,0.12)" : "transparent", color: on ? "#fff" : "rgba(255,255,255,0.75)", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", opacity: apagada ? 0.6 : 1 }}>{contenido}</button>; };
   const solapas = (
     <div style={{ display: "flex", flexDirection: celu ? "column-reverse" : "row", alignItems: celu ? "stretch" : "center", gap: celu ? 6 : 16 }}>
       <div style={{ display: "flex", alignItems: "center", gap: celu ? 8 : 10, flex: 1, minWidth: 0, flexWrap: celu ? "nowrap" : "wrap", overflowX: celu ? "auto" : "visible", margin: celu ? "0 -18px" : 0, padding: celu ? "2px 18px" : 0, scrollbarWidth: "none" }}>
-        {solapa(null, "Todos")}
+        {solapa(null, "Reparto")}
+        {solapa("pagos", <>Pagos{sinPagar.length ? globito(sinPagar.length) : null}</>)}
+        {reps.length > 0 && <span aria-hidden="true" style={{ width: 1, height: 22, flexShrink: 0, margin: "0 4px", background: "rgba(255,255,255,0.12)" }} />}
         {reps.map((r) => { const { s, v } = info(r); return solapa(r.id, <>
           <Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={28} />{r.nombre}
           {v ? <span aria-label="En la calle" style={{ width: 8, height: 8, borderRadius: 4, background: "#4ade80" }} /> : null}
@@ -367,26 +446,123 @@ export default function RepartoPanel({ token }) {
       </div>
       <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: celu ? 18 : 22, minHeight: celu ? 36 : 32, flexShrink: 0 }}>
         {!d.mybox && <span style={chip("#f87171")}>MyBox sin conectar</span>}
+        {celu && form !== "retiro" && <button style={enlace()} onClick={() => { setSel(null); setForm("retiro"); }}>+ Retiro</button>}
         {form !== "nuevo" && <button style={enlace()} onClick={() => { setSel(null); setForm("nuevo"); }}>+ Repartidor</button>}
         <button style={enlace(TENUE)} onClick={() => pedir().catch((e) => toast(e.message, "error"))}>Actualizar</button>
       </div>
     </div>
   );
 
-  // La pantalla de un repartidor.
+  // ── Resolver una parada desde la oficina: el repartidor entregó (o no pudo) y no lo marcó en la app ──
+  const abrirRes = (p, m) => { setMenu(null); setRes({ id: p.id, modo: m, usd: "", ars: "", cajas: p.datos?.bultos ? String(p.datos.bultos) : "", dejo: null, motivo: "no_estaba", nota: "" }); };
+  const panelRes = (p, r, angosto) => {
+    const esRet = p.base === "retiro", debe = !esRet && !p.datos?.pagado ? Number(p.datos?.saldo || 0) : 0, lleva = esRet ? llevarTxt(p.datos?.llevar) : "";
+    const set = (k, limpiar) => (e) => { const val = e.target.value; setRes((s) => ({ ...s, [k]: limpiar ? limpiar(val) : val })); };
+    const monto = (t) => t.replace(/[^\d.,]/g, "");
+    const cobros = [{ monto: aNumero(res.usd), moneda: "USD" }, { monto: aNumero(res.ars), moneda: "ARS" }].filter((c) => c.monto > 0);
+    const caja = { margin: `0 0 12px ${angosto ? 0 : 44}px`, padding: "14px 16px", borderRadius: 12, background: "rgba(0,0,0,0.22)", border: "1px solid rgba(255,255,255,0.08)" };
+    const nota = <label style={{ flex: "1 1 200px", minWidth: 0 }}><span style={rot}>Nota</span><input style={inp} value={res.nota} onChange={set("nota")} /></label>;
+    const cancelar = <button type="button" style={{ ...btn(false), height: 42 }} onClick={() => setRes(null)}>Cancelar</button>;
+    if (res.modo === "no") return (
+      <div data-enter-scope style={caja}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>{Object.entries(MOTIVOS).map(([k, t]) => <button key={k} type="button" aria-pressed={res.motivo === k} onClick={() => setRes((s) => ({ ...s, motivo: k }))} style={pastilla(res.motivo === k)}>{t}</button>)}</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px 14px", alignItems: "flex-end" }}>
+          {nota}
+          <button type="button" style={{ ...btn(true), height: 42 }} disabled={guardando} onClick={async () => { if (await hacer({ accion: "no_entregado", parada_id: p.id, motivo: res.motivo, nota: res.nota }, esRet ? "Quedó sin retirar: vuelve a Sin viaje" : "Quedó sin entregar: vuelve a Sin viaje")) setRes(null); }}>{esRet ? "No se retiró" : "No se entregó"}</button>
+          {cancelar}
+        </div>
+      </div>
+    );
+    return (
+      <div data-enter-scope style={{ ...caja, display: "flex", flexWrap: "wrap", gap: "12px 14px", alignItems: "flex-end" }}>
+        {esRet ? <>
+          <label style={{ width: 96 }}><span style={rot}>Cajas</span><input style={inp} inputMode="numeric" value={res.cajas} onChange={set("cajas", (t) => t.replace(/\D/g, "").slice(0, 4))} autoFocus /></label>
+          {lleva ? <div><span style={rot}>Llevaba {lleva}</span><div style={{ display: "flex", gap: 8, height: 42, alignItems: "center" }}><button type="button" aria-pressed={res.dejo === true} onClick={() => setRes((s) => ({ ...s, dejo: true }))} style={pastilla(res.dejo === true)}>Los dejó</button><button type="button" aria-pressed={res.dejo === false} onClick={() => setRes((s) => ({ ...s, dejo: false }))} style={pastilla(res.dejo === false)}>No los dejó</button></div></div> : null}
+        </> : debe > 0 ? <>
+          <label style={{ width: 140 }}><span style={rot}>Cobró en dólares</span><input style={inp} inputMode="decimal" value={res.usd} onChange={set("usd", monto)} autoFocus /></label>
+          <label style={{ width: 140 }}><span style={rot}>Cobró en pesos</span><input style={inp} inputMode="decimal" value={res.ars} onChange={set("ars", monto)} /></label>
+          {!cobros.length && <button type="button" style={{ ...pastilla(false), height: 42, borderRadius: 10 }} onClick={() => setRes((s) => ({ ...s, usd: plata(debe, debe % 1 ? 2 : 0) }))}>Cobró los {usdTxt(debe)}</button>}
+        </> : null}
+        {nota}
+        <button type="button" style={{ ...btn(true), height: 42 }} disabled={guardando || (esRet && !!lleva && res.dejo == null)} onClick={async () => { if (await hacer({ accion: "entregar", parada_id: p.id, cobros, nota: res.nota, cajas: res.cajas, dejo: res.dejo }, esRet ? "Retiro hecho" : `Entregado${r ? ` por ${r.nombre}` : ""}`)) setRes(null); }}>{esRet ? "Marcar retirado" : cobros.length ? `Entregado · cobró ${cobroTxt(cobros)}` : debe > 0 ? "Entregado · sin cobrar" : "Marcar entregado"}</button>
+        {cancelar}
+      </div>
+    );
+  };
+
+  // Una parada de un viaje. Mientras falta: subir, bajar, marcarla, pasarla a otro o sacarla.
+  const filaParada = (p, v, angosto, n) => {
+    const x = { ...(p.datos || {}), base: p.base, codigo: p.operation_code }, r = porId[v.repartidor_id], t = tono(v.repartidor_id), esRet = p.base === "retiro";
+    const falta = p.estado === "cargado" && v.estado === "abierto";
+    const faltan = v.paradas.filter((q) => q.estado === "cargado"), i = faltan.findIndex((q) => q.id === p.id), id = `mas:${p.id}`;
+    const otros = activos.filter((o) => o.id !== v.repartidor_id);
+    const mover = (hacia) => hacer({ accion: "mover", parada_id: p.id, hacia });
+    const bola = (fondo, color, txt) => <span aria-hidden="true" style={{ width: 24, height: 24, borderRadius: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", background: fondo, color, fontSize: 12, fontWeight: 800, fontVariantNumeric: "tabular-nums" }}>{txt}</span>;
+    const sinAnotar = !esRet && p.cobros?.length > 0 && p.anotado && !p.anotado.ok;
+    const acciones = falta ? <>
+      {!angosto && <button type="button" aria-label="Subir en la ruta" disabled={guardando || i <= 0} onClick={() => mover("arriba")} style={{ ...cuadrado, opacity: i <= 0 ? 0.3 : 1 }}><Punta arriba /></button>}
+      {!angosto && <button type="button" aria-label="Bajar en la ruta" disabled={guardando || i >= faltan.length - 1} onClick={() => mover("abajo")} style={{ ...cuadrado, opacity: i >= faltan.length - 1 ? 0.3 : 1 }}><Punta /></button>}
+      {!angosto && <button type="button" disabled={guardando} onClick={() => abrirRes(p, "entregar")} style={chico(true)}>{esRet ? "Retirado" : "Entregado"}</button>}
+      <span data-rpa-menu style={{ position: "relative", display: "inline-flex" }}>
+        <button type="button" aria-label={`Más acciones: ${x.codigo || x.cliente || "parada"}`} aria-haspopup="menu" aria-expanded={menu === id} disabled={guardando} onClick={() => setMenu(menu === id ? null : id)} style={{ ...cuadrado, fontSize: 18, fontWeight: 800, letterSpacing: "0.05em", lineHeight: 1 }}>⋯</button>
+        <Menu abierto={menu === id} onCerrar={cerrarMenu}>
+          {angosto && opcion("ok", esRet ? "Marcar retirado" : "Marcar entregado", () => abrirRes(p, "entregar"), GOLD_LIGHT)}
+          {opcion("no", esRet ? "No se pudo retirar" : "No se pudo entregar", () => abrirRes(p, "no"))}
+          {angosto && i > 0 && opcion("su", "Subir en la ruta", () => mover("arriba"))}
+          {angosto && i < faltan.length - 1 && opcion("ba", "Bajar en la ruta", () => mover("abajo"))}
+          {otros.length > 0 && !r?.prueba && <>{raya}{tituloMenu("Pasar a")}{otros.map((o) => opcion(o.id, <><Cara nombre={o.nombre} tono={tonoDe[o.id]} lado={22} />{o.nombre}</>, () => hacer({ accion: "pasar", parada_id: p.id, repartidor_id: o.id }, `Pasó al viaje de ${o.nombre}`)))}</>}
+          {raya}
+          {opcion("sa", "Sacar del viaje", () => hacer({ accion: "sacar", parada_id: p.id }, "Volvió a Sin viaje"), "#fca5a5")}
+        </Menu>
+      </span>
+    </> : p.foto_path ? <button type="button" onClick={async () => { try { const j = await pedir({ accion: "foto", parada_id: p.id }); window.open(j.url, "_blank", "noopener"); } catch (e) { toast(e.message, "error"); } }} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Foto</button> : null;
+    return renglon({
+      k: p.id, x, angosto, acciones,
+      marca: falta ? bola(`${t}2b`, t, n) : p.estado === "entregado" ? bola("rgba(74,222,128,0.16)", "#4ade80", "✓") : p.estado === "no_entregado" ? bola("rgba(248,113,113,0.16)", "#f87171", "✕") : bola("rgba(255,255,255,0.08)", APAGADO, n),
+      cuando: p.estado === "cargado" ? x.franja || "sin horario" : p.resuelto_at ? hora(p.resuelto_at) : "—",
+      cuandoColor: p.estado === "cargado" ? (x.franja ? "#fff" : APAGADO) : TENUE,
+      derecha: cobroDe(x, p),
+      arrastre: falta && !r?.prueba ? arrastrable({ p, de: v.repartidor_id }) : null,
+      panel: res?.id === p.id && falta ? panelRes(p, r, angosto) : sinAnotar ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", alignItems: "center", margin: `-2px 0 10px ${angosto ? 38 : 44}px` }}>
+          <span style={chip("#f87171")} title={p.anotado.motivo}>SIN ANOTAR</span>
+          <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id }, "Cobro anotado en la operación")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Reintentar</button>
+          <button disabled={guardando} onClick={() => hacer({ accion: "anotar", parada_id: p.id, a_mano: true }, "Listo")} style={{ ...enlace(), fontSize: 12.5, minHeight: 24 }}>Ya lo cargué</button>
+        </div>
+      ) : null,
+    });
+  };
+
   // "2 de 5 · 34 km · para el mié 16/12": cómo va un viaje abierto, lo que mide su ruta y, si no es de hoy, para cuándo.
   const avanceTxt = (v, hechas) => [`${hechas} de ${v.paradas.length}`, v.km_ruta ? `${plata(v.km_ruta, v.km_ruta % 1 ? 1 : 0)} km` : "", v.fecha && String(v.fecha).slice(0, 10) > hoy ? `para el ${fecha(v.fecha)}` : ""].filter(Boolean).join(" · ");
+  // Un viaje abierto: de quién es, cómo va y sus paradas en el orden de la ruta.
+  const bloqueViaje = (v, angosto, sinNombre) => {
+    const r = porId[v.repartidor_id], hechas = v.paradas.filter((p) => p.estado !== "cargado").length, listo = hechas === v.paradas.length;
+    return (
+      <div key={v.id}>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "2px 12px", minHeight: 44 }}>
+          {!sinNombre && <button type="button" onClick={() => { if (r) { setSel(r.id); setForm(null); } }} style={{ ...enlace("#fff"), gap: 10, fontSize: 16, fontWeight: 800, letterSpacing: "-0.01em" }}><Cara nombre={r?.nombre} tono={tono(v.repartidor_id)} lado={28} />{r?.nombre || "—"}</button>}
+          <span style={{ fontSize: 13, fontWeight: 600, color: hechas ? "#4ade80" : TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{avanceTxt(v, hechas)}</span>
+          <span style={{ marginLeft: "auto", display: "flex", gap: 18, alignItems: "center" }}>
+            {listo && <button type="button" style={{ ...btn(true), height: 32, padding: "0 13px" }} disabled={guardando} onClick={() => hacer({ accion: "terminar", viaje_id: v.id }, "Viaje cerrado: quedó en Pagos")}>Cerrar viaje</button>}
+            {(r?.prueba || hechas === 0) && borrarViaje(v)}
+          </span>
+        </div>
+        <div aria-hidden="true" style={{ height: 3, borderRadius: 2, background: "rgba(255,255,255,0.08)", overflow: "hidden", margin: "2px 0 4px" }}><div style={{ width: `${v.paradas.length ? (hechas / v.paradas.length) * 100 : 0}%`, height: "100%", background: tono(v.repartidor_id), transition: "width 200ms" }} /></div>
+        {v.paradas.map((p, i) => filaParada(p, v, angosto, i + 1))}
+      </div>
+    );
+  };
+
+  // La pantalla de un repartidor.
   const pantallaDe = (r) => {
     if (form === r.id) return <div style={{ marginTop: celu ? 18 : 26 }}>{formDe(r)}</div>;
-    const i = info(r), { s, v, hechas } = i;
+    const i = info(r), { s, v } = i;
     const entrego = s.rendir ? <button style={{ ...btn(true), height: celu ? 42 : 32, padding: "0 12px", width: celu ? "100%" : "auto", fontSize: celu ? 13.5 : 12.5 }} disabled={guardando} onClick={async () => { if (await confirmDialog(`¿${r.nombre} te entregó ${s.rendir}?`, { title: "Rendición", confirmText: "Me lo entregó" })) hacer({ accion: "rendido", repartidor_id: r.id }, "Rendición anotada"); }}>Me lo entregó</button> : null;
     const suRuta = (
       <>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
-          <h3 style={rotulo}>Viaje armado{v ? <span style={cuentaChica}>{avanceTxt(v, hechas)}</span> : null}</h3>
-          {v && (r.prueba || hechas === 0) ? borrarViaje(v) : null}
-        </div>
-        {v ? <div style={{ marginTop: 8 }}>{v.paradas.map((p) => paradaFila(p, apretado))}</div> : <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No tiene viaje armado.</div>}
+        <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>Viaje armado</h3></div>
+        {v ? bloqueViaje(v, apretado, true) : <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No tiene viaje armado.</div>}
       </>
     );
     return (
@@ -420,76 +596,67 @@ export default function RepartoPanel({ token }) {
     );
   };
 
-  // En "Todos": los viajes abiertos (armados por la oficina o por el repartidor) y cómo van. El nombre lleva a su pantalla.
-  const enLaCalle = enCalle.length > 0 && (
-    <div style={{ marginBottom: 26 }}>
-      <div style={{ display: "flex", alignItems: "center", minHeight: 32 }}><h3 style={rotulo}>Viajes armados</h3></div>
-      {enCalle.map((v) => { const r = porId[v.repartidor_id], hechas = v.paradas.filter((p) => p.estado !== "cargado").length; return (
-        <div key={v.id} style={{ marginTop: 8 }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, minHeight: 32 }}>
-            <button type="button" onClick={() => { if (r) { setSel(r.id); setForm(null); } }} style={{ ...enlace("#fff"), fontSize: 14.5, fontWeight: 800 }}><span aria-hidden="true" style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, marginRight: 8, background: tonoDe[v.repartidor_id] || APAGADO }} />{r?.nombre || "—"}<span style={{ marginLeft: 10, fontSize: 12.5, fontWeight: 600, color: hechas ? "#4ade80" : TENUE, fontVariantNumeric: "tabular-nums" }}>{avanceTxt(v, hechas)}</span></button>
-            {(r?.prueba || hechas === 0) && borrarViaje(v)}
-          </div>
-          {v.paradas.map((p) => paradaFila(p, apretado))}
-        </div>
-      ); })}
-    </div>
-  );
-
   const filtro = (activo, texto, onClick) => <button type="button" onClick={onClick} aria-pressed={activo} style={{ ...enlace(activo ? "#fff" : TENUE), minHeight: 28, fontSize: 12.5, borderBottom: `2px solid ${activo ? GOLD : "transparent"}`, borderRadius: 0 }}>{texto}</button>;
-  // ── Para repartir: se tilda (en la lista o en el mapa) y se le arma el viaje a un repartidor ──
+
+  // ── El reparto del día: lo que no tiene viaje y los viajes abiertos ──
+  const sinViaje = d.sin_cargar.filter((e) => diaEnvio(e) === dia).sort((a, b) => String(a.dia || "").localeCompare(String(b.dia || "")) || inicioFranja(a.franja) - inicioFranja(b.franja));
+  const viajesDia = enCalle.filter((v) => diaViaje(v) === dia);
+  const cargadasDia = viajesDia.flatMap((v) => v.paradas.filter((p) => p.estado === "cargado"));
+  const hechasDia = [...viajesDia, ...terminados.filter((v) => String(v.fecha || "").slice(0, 10) === dia)].flatMap((v) => v.paradas.filter((p) => p.estado === "entregado")).length;
+  const cobrarDia = [...sinViaje.filter((e) => e.base !== "retiro" && !e.pagado).map((e) => e.saldo), ...cargadasDia.filter((p) => p.base !== "retiro" && !p.datos?.pagado).map((p) => p.datos?.saldo)].reduce((a, n) => a + Number(n || 0), 0);
   const elegidos = d.sin_cargar.filter((e) => eleg.has(kk(e)));
-  const activos = reps.filter((r) => r.activo && !r.prueba);
   const tildar = (e) => setEleg((s0) => { const n = new Set(s0); if (n.has(kk(e))) n.delete(kk(e)); else n.add(kk(e)); return n; });
   const tildarVarios = (lista) => setEleg((s0) => { const n = new Set(s0), todos = lista.every((e) => n.has(kk(e))); for (const e of lista) { if (todos) n.delete(kk(e)); else n.add(kk(e)); } return n; });
   const asignar = async (lista, r) => {
     const yaTiene = enCalle.some((v) => v.repartidor_id === r.id);
     if (await hacer({ accion: "asignar", items: lista.map((e) => ({ base: e.base, id: e.id })), repartidor_id: r.id }, yaTiene ? `${cuenta(lista)} al viaje de ${r.nombre}` : `Viaje armado para ${r.nombre} · ${cuenta(lista)}`)) setEleg(new Set());
   };
+  const soltar = (col) => {
+    const a = arrastra.current;
+    arrastra.current = null;
+    setSobre(null);
+    if (!a || guardando) return;
+    if (a.e && col !== "sin" && porId[col]) asignar([a.e], porId[col]);
+    else if (a.p && col === "sin") hacer({ accion: "sacar", parada_id: a.p.id }, "Volvió a Sin viaje");
+    else if (a.p && col !== "sin" && col !== a.de) hacer({ accion: "pasar", parada_id: a.p.id, repartidor_id: col }, `Pasó al viaje de ${porId[col]?.nombre || ""}`);
+  };
   const casilla = (on, alTocar, etiqueta) => (
-    <button type="button" role="checkbox" aria-checked={on} aria-label={etiqueta} onClick={(ev) => { ev.stopPropagation(); alTocar(); }} style={{ width: celu ? 36 : 28, height: celu ? 36 : 28, margin: celu ? "-8px 0 -8px -8px" : "-4px 0 -4px -4px", flexShrink: 0, padding: 0, border: "none", background: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+    <button type="button" role="checkbox" aria-checked={on} aria-label={etiqueta} onClick={(ev) => { ev.stopPropagation(); alTocar(); }} style={{ width: 28, height: 28, flexShrink: 0, padding: 0, border: "none", background: "none", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
       <span aria-hidden="true" style={{ width: 20, height: 20, borderRadius: 6, boxSizing: "border-box", border: `1.5px solid ${on ? GOLD_LIGHT : "rgba(255,255,255,0.3)"}`, background: on ? GOLD_LIGHT : "transparent", color: "#0F1E3D", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 900, lineHeight: 1 }}>{on ? "✓" : ""}</span>
     </button>
   );
-  // Un envío o un retiro que todavía no está en ningún viaje. Arriba horario, código y cliente; abajo dónde es y qué lleva.
-  const pendFila = (e) => {
-    const esRet = e.base === "retiro";
+  // Un envío o un retiro que todavía no está en ningún viaje: se tilda (para dar varios juntos) o se da de a uno.
+  const filaPend = (e, angosto) => {
+    const esRet = e.base === "retiro", id = `dar:${kk(e)}`;
     if (esRet && form === `retiro:${e.id}` && e.retiro) return (
       <div key={kk(e)} style={{ paddingTop: 12 }}>
         <FormRetiro inicial={e.retiro} guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", id: e.id, ...f }, "Guardado")) setForm(null); }}
           onBorrar={async () => { if (await confirmDialog(`¿Borrar el retiro en ${e.cliente}?`, { title: "Borrar retiro", confirmText: "Borrar" })) { if (await hacer({ accion: "borrar_retiro", id: e.id }, "Retiro borrado")) setForm(null); } }} />
       </div>
     );
-    const on = eleg.has(kk(e));
-    const carga = esRet ? (e.bultos ? cuantos(e.bultos, "caja", "cajas") : "") : [e.bultos ? cuantos(e.bultos, "bulto", "bultos") : "", e.kg ? `${plata(e.kg, e.kg % 1 ? 1 : 0)} kg` : ""].filter(Boolean).join(" · ");
-    const lleva = esRet ? llevarTxt(e.llevar) : "";
-    return (
-      <div key={kk(e)} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "10px 0", borderTop: "1px solid rgba(255,255,255,0.05)", fontSize: 13.5 }}>
-        {casilla(on, () => tildar(e), `Elegir ${e.codigo || e.cliente}`)}
-        <div onClick={() => tildar(e)} style={{ flex: 1, minWidth: 0, cursor: "pointer" }}>
-          <div style={{ display: "flex", flexWrap: celu ? "wrap" : "nowrap", alignItems: "baseline", gap: celu ? "2px 10px" : 12 }}>
-            <span style={{ width: celu ? "auto" : 104, flexShrink: 0, color: e.franja ? "#fff" : APAGADO, fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{e.franja || "sin horario"}</span>
-            {esRet ? <span style={{ flexShrink: 0 }}><span style={chip(VIOLETA)}>RETIRO</span></span> : <span style={mono(e.base)}>{e.codigo}</span>}
-            <span style={{ flex: celu ? "1 1 100%" : 1, order: celu ? 5 : 0, minWidth: 0, color: "#fff", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.cliente}</span>
-            {esRet && <button type="button" aria-label={`Editar el retiro en ${e.cliente}`} onClick={(ev) => { ev.stopPropagation(); setForm(`retiro:${e.id}`); }} style={{ ...enlace(GOLD_LIGHT), minHeight: 24, flexShrink: 0, alignSelf: "center", marginLeft: celu ? "auto" : 0 }}><Lapiz /></button>}
-          </div>
-          <div style={{ marginTop: 3, fontSize: 12.5, lineHeight: 1.45, color: TENUE, fontVariantNumeric: "tabular-nums" }}>
-            {[e.zona, [e.calle, e.localidad].filter(Boolean).join(", "), carga].filter(Boolean).join(" · ")}
-            {esRet ? (lleva ? <span style={{ color: VIOLETA, fontWeight: 700 }}> · deja {lleva}</span> : null) : e.pagado ? " · ya paga" : <span style={{ color: "#fbbf24", fontWeight: 700 }}> · cobra USD {plata(e.saldo, e.saldo % 1 ? 2 : 0)}</span>}
-          </div>
-        </div>
-      </div>
-    );
+    const viejo = e.dia && String(e.dia).slice(0, 10) < hoy;
+    return renglon({
+      k: kk(e), x: e, angosto,
+      marca: casilla(eleg.has(kk(e)), () => tildar(e), `Elegir ${e.codigo || e.cliente}`),
+      cuando: <>{viejo ? <span style={{ display: "block", color: "#fca5a5", fontSize: 12 }}>era del {fecha(e.dia)}</span> : null}{e.franja || "sin horario"}</>,
+      cuandoColor: e.franja ? "#fff" : APAGADO,
+      derecha: cobroDe(e),
+      arrastre: arrastrable({ e }),
+      acciones: (
+        <span data-rpa-menu style={{ position: "relative", display: "inline-flex" }}>
+          <button type="button" aria-haspopup="menu" aria-expanded={menu === id} disabled={guardando} onClick={() => setMenu(menu === id ? null : id)} style={chico(false)}>Dar a<Punta /></button>
+          <Menu abierto={menu === id} onCerrar={cerrarMenu}>
+            {activos.map((r) => opcion(r.id, <><Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={22} />{r.nombre}{enCalle.some((v) => v.repartidor_id === r.id) ? <span style={{ marginLeft: "auto", fontSize: 11.5, fontWeight: 600, color: APAGADO }}>suma al viaje</span> : null}</>, () => asignar([e], r)))}
+            {activos.length === 0 && <div style={{ padding: "8px 10px", fontSize: 12.5, color: TENUE }}>No hay repartidores activos.</div>}
+            {esRet && e.retiro ? <>{raya}{opcion("ed", "Editar el retiro", () => setForm(`retiro:${e.id}`))}</> : null}
+          </Menu>
+        </span>
+      ),
+    });
   };
-  // Lo que suma un día: envíos, kilos y lo que hay que cobrar en la puerta.
-  const resumenDia = (lista) => {
-    const kg = lista.reduce((a, e) => a + Number(e.kg || 0), 0), cobrar = lista.reduce((a, e) => a + (e.base !== "retiro" && !e.pagado ? Number(e.saldo || 0) : 0), 0);
-    return [cuenta(lista), kg > 0 ? `${plata(kg, kg % 1 ? 1 : 0)} kg` : "", cobrar > 0 ? `cobrar USD ${plata(cobrar, cobrar % 1 ? 2 : 0)}` : ""].filter(Boolean).join(" · ");
-  };
-  const tituloDiaEst = (k) => ({ fontSize: celu ? 15 : 16, fontWeight: 800, letterSpacing: "-0.01em", color: k && k < hoy ? "#fca5a5" : "#fff" });
   const kmElegidos = kmAprox(elegidos, d.oficina);
   const barra = elegidos.length > 0 && (
-    <div style={{ display: "flex", alignItems: "center", gap: celu ? 8 : 10, flexWrap: celu ? "nowrap" : "wrap", overflowX: celu ? "auto" : "visible", scrollbarWidth: "none", margin: "12px 0 2px", padding: "9px 12px", borderRadius: 12, background: "rgba(232,208,152,0.09)", border: "1px solid rgba(232,208,152,0.3)" }}>
+    <div style={{ display: "flex", alignItems: "center", gap: celu ? 8 : 10, flexWrap: celu ? "nowrap" : "wrap", overflowX: celu ? "auto" : "visible", scrollbarWidth: "none", margin: "8px 0 10px", padding: "9px 12px", borderRadius: 12, background: "rgba(232,208,152,0.09)", border: "1px solid rgba(232,208,152,0.3)" }}>
       <span style={{ fontSize: 13, fontWeight: 800, color: "#fff", whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>{cuenta(elegidos)}{kmElegidos ? <span style={{ color: TENUE, fontWeight: 600 }}> · ≈ {kmElegidos} km</span> : null}</span>
       <span style={{ fontSize: 12.5, fontWeight: 600, color: TENUE, flexShrink: 0, whiteSpace: "nowrap" }}>armar viaje para</span>
       {activos.map((r) => (
@@ -499,36 +666,90 @@ export default function RepartoPanel({ token }) {
       <button type="button" aria-label="Soltar lo elegido" onClick={() => setEleg(new Set())} style={{ ...enlace(TENUE), flexShrink: 0, marginLeft: "auto", padding: "0 4px", fontSize: 15 }}>✕</button>
     </div>
   );
-  // El mapa del día: lo que ya está en un viaje (color e iniciales del repartidor) y lo que falta repartir (blanco, se puede tildar).
+  // El mapa del día: cada parada de un viaje con su número y el color del repartidor; lo que no tiene viaje, en blanco (se puede tildar).
   const puntosMapa = [
-    ...enCalle.flatMap((v) => v.paradas.filter((p) => p.estado === "cargado").map((p) => ({ id: `calle:${p.id}`, lat: p.lat, lng: p.lng, color: tonoDe[v.repartidor_id] || "#94a3b8", texto: iniciales(porId[v.repartidor_id]?.nombre), titulo: [porId[v.repartidor_id]?.nombre, p.operation_code || "Retiro", p.datos?.cliente, p.datos?.franja].filter(Boolean).join(" · ") }))),
-    ...d.sin_cargar.map((e) => ({ id: kk(e), lat: e.lat, lng: e.lng, on: eleg.has(kk(e)), color: "#fff", texto: eleg.has(kk(e)) ? "✓" : e.base === "retiro" ? "R" : "", titulo: [e.codigo || "Retiro", e.cliente, e.franja].filter(Boolean).join(" · ") })),
+    ...viajesDia.flatMap((v) => v.paradas.map((p, i) => ({ p, i })).filter(({ p }) => p.estado === "cargado").map(({ p, i }) => ({ id: `calle:${p.id}`, lat: p.lat, lng: p.lng, color: tono(v.repartidor_id), texto: String(i + 1), titulo: [porId[v.repartidor_id]?.nombre, p.operation_code || "Retiro", p.datos?.cliente, p.datos?.franja].filter(Boolean).join(" · ") }))),
+    ...sinViaje.map((e) => ({ id: kk(e), lat: e.lat, lng: e.lng, on: eleg.has(kk(e)), color: "#fff", texto: eleg.has(kk(e)) ? "✓" : e.base === "retiro" ? "R" : "", titulo: [e.codigo || "Retiro", e.cliente, e.franja].filter(Boolean).join(" · ") })),
   ].filter((p) => p.lat != null && p.lng != null);
+  const mapa = (alto) => puntosMapa.length > 0 && <MapaDia puntos={puntosMapa} oficina={d.oficina} alto={alto} onTocar={(id) => { const e = d.sin_cargar.find((x) => kk(x) === id); if (e) tildar(e); }} />;
 
-  const paraRepartir = (
-    <>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 32 }}>
-        <h3 style={rotulo}>Para repartir{d.sin_cargar.length > 0 && <span style={cuentaChica}>{cuenta(d.sin_cargar)}</span>}</h3>
-        {form !== "retiro" && <button style={{ ...btn(true), height: 32, padding: "0 13px" }} onClick={() => setForm("retiro")}>+ Retiro</button>}
-      </div>
-      {form === "retiro" && <div style={{ marginTop: 12 }}><FormRetiro guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", ...f }, "Retiro cargado")) setForm(null); }} /></div>}
+  const tiraDias = (
+    <div style={{ display: "flex", alignItems: "flex-end", gap: celu ? 20 : 30, borderBottom: LINEA, marginTop: celu ? 18 : 26, overflowX: celu ? "auto" : "visible", scrollbarWidth: "none" }}>
+      {dias.map((k) => { const on = k === dia; return (
+        <button key={k} type="button" aria-pressed={on} onClick={() => { setDiaSel(k); setEleg(new Set()); setMenu(null); setRes(null); }} style={{ ...enlace(on ? "#fff" : TENUE), gap: 8, flexShrink: 0, minHeight: 40, marginBottom: -1, padding: "0 0 9px", borderRadius: 0, borderBottom: `2px solid ${on ? GOLD : "transparent"}`, fontSize: celu ? 15 : 16, fontWeight: 800, letterSpacing: "-0.01em" }}>
+          {nombreDia(k)}{k === hoy || k === maniana ? <span style={{ fontSize: 12.5, fontWeight: 600, color: on ? TENUE : APAGADO }}>{fecha(k)}</span> : null}{cuentaDia[k] ? globito(cuentaDia[k], on ? GOLD_LIGHT : "#9ca3af") : null}
+        </button>
+      ); })}
+      {!celu && <span style={{ marginLeft: "auto", flexShrink: 0, paddingBottom: 7 }}>{form !== "retiro" && <button type="button" style={{ ...btn(true), height: 32, padding: "0 13px" }} onClick={() => setForm("retiro")}>+ Retiro</button>}</span>}
+    </div>
+  );
+  const cifrasDia = cifras([
+    { n: sinViaje.length + cargadasDia.length, t: "Faltan" },
+    { n: sinViaje.length, t: "Sin viaje", color: sinViaje.length ? "#fbbf24" : APAGADO },
+    { n: hechasDia, t: "Entregadas", color: hechasDia ? "#4ade80" : APAGADO },
+    { n: cobrarDia > 0 ? usdTxt(cobrarDia) : "—", t: "A cobrar", color: cobrarDia > 0 ? "#fff" : APAGADO },
+  ]);
+  const tituloSinViaje = (
+    <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 36 }}>
+      {sinViaje.length > 1 && casilla(sinViaje.every((e) => eleg.has(kk(e))), () => tildarVarios(sinViaje), "Elegir todo lo que no tiene viaje")}
+      <h3 style={rotulo}>Sin viaje{sinViaje.length > 0 && <span style={cuentaChica}>{cuenta(sinViaje)}</span>}</h3>
+    </div>
+  );
+  const nada = sinViaje.length === 0 && viajesDia.length === 0;
+  const listaSinViaje = (angosto) => (nada ? <div style={{ color: TENUE, fontSize: 14, padding: "22px 0" }}>No hay nada para repartir.</div> : (
+    <div>
+      {tituloSinViaje}
       {barra}
-      {puntosMapa.length > 0 && <MapaDia puntos={puntosMapa} oficina={d.oficina} alto={celu ? 210 : 270} onTocar={(id) => { const e = d.sin_cargar.find((x) => kk(x) === id); if (e) tildar(e); }} />}
-      {d.sin_cargar.length === 0 && <div style={{ color: TENUE, fontSize: 13.5, padding: "12px 0 14px" }}>No queda nada coordinado sin viaje.</div>}
-      {[...porDia.entries()].map(([k, lista]) => (
-        <div key={k || "sin"} style={{ margin: "14px 0 18px" }}>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", marginBottom: 6 }}>
-            {casilla(lista.every((e) => eleg.has(kk(e))), () => tildarVarios(lista), `Elegir todo: ${tituloDia(k)}`)}
-            <span style={tituloDiaEst(k)}>{tituloDia(k)}</span>
-            <span style={{ marginLeft: "auto", fontSize: 12.5, fontWeight: 600, color: TENUE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{resumenDia(lista)}</span>
-          </div>
-          {lista.map((e) => pendFila(e))}
-        </div>
-      ))}
+      {sinViaje.length === 0 ? <div style={{ color: TENUE, fontSize: 13.5, padding: "6px 0 10px" }}>Todo está en un viaje.</div> : sinViaje.map((e) => filaPend(e, angosto))}
+    </div>
+  ));
+  // Tablero: una columna por repartidor; las filas se arrastran de una a otra.
+  const columna = (id, cabeza, cuerpo, color) => (
+    <div key={id} onDragOver={(ev) => { if (arrastra.current) { ev.preventDefault(); if (sobre !== id) setSobre(id); } }} onDrop={(ev) => { ev.preventDefault(); soltar(id); }} style={{ flex: "1 1 240px", minWidth: 0, borderTop: `2px solid ${color}`, paddingTop: 8, borderRadius: 2, background: sobre === id ? "rgba(232,208,152,0.07)" : "transparent", transition: "background 120ms" }}>
+      {cabeza}
+      {cuerpo}
+    </div>
+  );
+  const repsTablero = [...activos, ...viajesDia.map((v) => porId[v.repartidor_id]).filter((r) => r && !activos.includes(r))];
+  const tablero = (
+    <>
+      {barra}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: "28px 26px", marginTop: 22 }}>
+        {columna("sin", tituloSinViaje, sinViaje.length === 0 ? <div style={{ color: APAGADO, fontSize: 13, padding: "8px 0" }}>Nada sin viaje.</div> : sinViaje.map((e) => filaPend(e, true)), "rgba(255,255,255,0.28)")}
+        {repsTablero.map((r) => { const v = viajesDia.find((x) => x.repartidor_id === r.id); return columna(r.id, v ? null : (
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 44 }}><button type="button" onClick={() => { setSel(r.id); setForm(null); }} style={{ ...enlace("#fff"), gap: 10, fontSize: 16, fontWeight: 800, letterSpacing: "-0.01em" }}><Cara nombre={r.nombre} tono={tonoDe[r.id]} lado={28} />{r.nombre}</button></div>
+        ), v ? bloqueViaje(v, true) : <div style={{ color: APAGADO, fontSize: 13, padding: "8px 0" }}>Sin viaje armado.</div>, tonoDe[r.id]); })}
+      </div>
+      {mapa(260)}
     </>
   );
+  const reparto = (
+    <>
+      {tiraDias}
+      {form === "retiro" && <div style={{ marginTop: 16 }}><FormRetiro guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "retiro", ...f }, "Retiro cargado")) setForm(null); }} /></div>}
+      {cifrasDia}
+      {modo === "b" && !celu ? tablero : modo === "c" && !celu ? (
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 34, marginTop: 6 }}>
+          <div style={{ flex: "1.2 1 0", minWidth: 0 }}>{mapa(620)}</div>
+          <div style={{ flex: "1 1 0", minWidth: 0, paddingTop: 12 }}>
+            {listaSinViaje(true)}
+            {viajesDia.map((v) => <div key={v.id} style={{ marginTop: 26 }}>{bloqueViaje(v, true)}</div>)}
+          </div>
+        </div>
+      ) : (
+        <>
+          {mapa(celu ? 210 : 240)}
+          <div style={{ marginTop: 16 }}>{listaSinViaje(!filaAncha)}</div>
+          {viajesDia.map((v) => <div key={v.id} style={{ marginTop: 28 }}>{bloqueViaje(v, !filaAncha)}</div>)}
+        </>
+      )}
+    </>
+  );
+
+  // ── Pagos: los viajes terminados, lo que se le debe a cada uno y el efectivo que falta rendir ──
   const losViajes = (repId) => {
     const base = repId ? terminados.filter((v) => v.repartidor_id === repId) : terminados, sp = base.filter((v) => !v.pagado_at), viajes = soloSinPagar ? sp : base;
+    const angosto = repId ? apretado : !filaAncha;
     return (
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", minHeight: 32 }}>
@@ -566,7 +787,7 @@ export default function RepartoPanel({ token }) {
               </div>
               {on && (
                 <div style={{ margin: "12px 0 6px", paddingLeft: celu ? 12 : 16, borderLeft: "2px solid rgba(232,208,152,0.22)" }}>
-                  {v.paradas.map((p) => paradaFila(p, apretado))}
+                  {v.paradas.map((p, n) => filaParada(p, v, angosto, n + 1))}
                   <div data-enter-scope style={{ display: "flex", flexWrap: "wrap", gap: "10px 20px", alignItems: "flex-end", marginTop: 14 }}>
                     <label style={{ width: 130 }}><span style={rot}>Km del viaje</span><input style={{ ...inp, height: 36 }} inputMode="decimal" value={km[v.id] ?? String(v.km_final).replace(".", ",")} onChange={(e) => setKm((p) => ({ ...p, [v.id]: e.target.value.replace(/[^\d.,]/g, "") }))} /></label>
                     <button style={btn(false)} disabled={guardando || km[v.id] == null} onClick={async () => { if (await hacer({ accion: "km", viaje_id: v.id, km: km[v.id] }, "Kilómetros corregidos")) setKm((p) => { const n = { ...p }; delete n[v.id]; return n; }); }}>Guardar km</button>
@@ -586,24 +807,26 @@ export default function RepartoPanel({ token }) {
     </>
     );
   };
-
-  const todos = dosCol ? (
-    <div style={{ display: "flex", alignItems: "flex-start", marginTop: 30 }}>
-      <div style={{ flex: "1 1 0", minWidth: 0, paddingRight: 36 }}>{paraRepartir}</div>
-      <div style={{ flex: "1.12 1 0", minWidth: 0, paddingLeft: 36, borderLeft: LINEA }}>{enLaCalle}{losViajes()}</div>
+  const rendirTodo = { USD: 0, ARS: 0 };
+  for (const v of d.viajes) { const x = rendirDe(v); rendirTodo.USD += x.USD; rendirTodo.ARS += x.ARS; }
+  const debeTodo = sinPagar.reduce((a, v) => a + v.pago_final, 0);
+  const pagos = (
+    <div style={{ marginTop: celu ? 10 : 14 }}>
+      {cifras([
+        { n: `$ ${plata(debeTodo)}`, t: `Sin pagar${sinPagar.length ? ` · ${cuantos(sinPagar.length, "viaje", "viajes")}` : ""}`, color: debeTodo > 0 ? GOLD_LIGHT : APAGADO },
+        { n: rendirTxt(rendirTodo) || "—", t: "Efectivo sin rendir", color: rendirTxt(rendirTodo) ? "#fbbf24" : APAGADO },
+        { n: terminados.length, t: "Viajes en 60 días" },
+      ])}
+      <div style={{ marginTop: celu ? 20 : 26 }}>{losViajes()}</div>
     </div>
-  ) : (
-    <>
-      <div style={{ marginTop: celu ? 22 : 30 }}>{paraRepartir}</div>
-      <div style={{ borderTop: LINEA, marginTop: 6, paddingTop: celu ? 20 : 26 }}>{enLaCalle}{losViajes()}</div>
-    </>
   );
+
   return (
     <div>
       {solapas}
       {form === "nuevo" && <div style={{ marginTop: 16 }}><FormRepartidor guardando={guardando} onCancelar={() => setForm(null)} onGuardar={async (f) => { if (await hacer({ accion: "repartidor", ...f }, "Repartidor creado")) setForm(null); }} /></div>}
       {reps.length === 0 && form !== "nuevo" && <div style={{ color: TENUE, fontSize: 14, padding: "14px 0 0" }}>Todavía no hay repartidores.</div>}
-      <div key={elegido ? elegido.id : "todos"}>{elegido ? pantallaDe(elegido) : todos}</div>
+      <div key={marcada || "reparto"}>{elegido ? pantallaDe(elegido) : sel === "pagos" ? pagos : reparto}</div>
     </div>
   );
 }

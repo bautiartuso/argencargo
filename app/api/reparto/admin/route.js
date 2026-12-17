@@ -5,13 +5,16 @@
 //        rendido (la plata del viaje ya se rindió; reintenta anotar los cobros que faltaban) · borrar_viaje ·
 //        retiro (alta/corrección de un retiro: ir a buscar cajas y/o dejar plata) · borrar_retiro ·
 //        asignar (armarle el viaje a un repartidor con envíos o retiros: le aparecen directo en la ruta) ·
-//        sacar (sacar una parada sin entregar de un viaje abierto: vuelve a Para repartir).
+//        sacar (sacar una parada sin entregar de un viaje abierto: vuelve a Para repartir) ·
+//        entregar / no_entregado (la oficina resuelve una parada por el repartidor) · mover (subir o bajar
+//        una parada en la ruta) · pasar (darle la parada a otro repartidor) · terminar (cerrar el viaje).
 import { usuarioConRol } from "../../../../lib/auth-server";
 import { ac, hayMyBox, cargarEnvios, nuevoToken, linkFoto, pagoViaje, claveEnvio, ubicar, origenOficina, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
 import { hoyAR } from "../../../../lib/fecha-ar";
 import { anotarCobro, anotarCostoViaje, quitarCostoViaje } from "../../../../lib/reparto-plata";
 import { cerrarEntregadas } from "../../../../lib/autocierre";
+import { resolverParada, terminarViaje } from "../../../../lib/reparto-entrega";
 import { waitUntil } from "@vercel/functions";
 
 export const dynamic = "force-dynamic";
@@ -81,6 +84,18 @@ async function panel() {
       ...(e.base === "retiro" ? { llevar: e.llevar, retiro: retiro[e.id] || null } : {}),
     })),
   };
+}
+
+// Una parada sin resolver de un viaje abierto, con su viaje entero y su repartidor.
+async function deParada(id) {
+  if (!esId(id)) return {};
+  const fila = filas(await ac(`/reparto_paradas?id=eq.${id}&estado=eq.cargado&select=id,reparto_viajes(estado,repartidor_id)`))[0];
+  if (!fila || fila.reparto_viajes?.estado !== "abierto") return {};
+  const rep = filas(await ac(`/repartidores?id=eq.${fila.reparto_viajes.repartidor_id}&select=*`))[0];
+  if (!rep) return {};
+  const viaje = await viajeAbierto(rep);
+  const p = viaje?.paradas.find((x) => x.id === id && x.estado === "cargado");
+  return p ? { rep, viaje, p } : {};
 }
 
 export async function GET(req) {
@@ -250,6 +265,61 @@ export async function POST(req) {
       if (!v.paradas.length) await ac(`/reparto_viajes?id=eq.${v.id}`, { method: "DELETE" });
       else await replanificar(v, { reordenar: true });
     }
+  } else if (b.accion === "entregar" || b.accion === "no_entregado") {
+    // La oficina resuelve la parada por el repartidor (entregó y no lo marcó en la app). Hace lo mismo que
+    // cuando lo marca él: la operación queda entregada, el cobro se anota y el efectivo queda a su nombre
+    // hasta que lo rinda.
+    const { rep, viaje, p } = await deParada(b.parada_id);
+    if (!p) return error("Esa parada ya no está en un viaje abierto");
+    const cobros = (Array.isArray(b.cobros) ? b.cobros : []).map((c) => ({ monto: typeof c?.monto === "number" ? c.monto : num(c?.monto), moneda: c?.moneda }));
+    const r = await resolverParada({ viaje, rep, p, entregado: b.accion === "entregar", b: { cobros, motivo: b.motivo, nota: b.nota, cajas: b.cajas, dejo: b.dejo }, oficina: true });
+    if (r.error) return error(r.error, r.status || 400);
+  } else if (b.accion === "mover") {
+    // Subir o bajar una parada entre las que faltan.
+    const { viaje, p } = await deParada(b.parada_id);
+    if (!p) return error("Esa parada ya no está en un viaje abierto");
+    const faltan = viaje.paradas.filter((x) => x.estado === "cargado");
+    const i = faltan.findIndex((x) => x.id === p.id), j = i + (b.hacia === "arriba" ? -1 : 1);
+    if (j >= 0 && j < faltan.length) {
+      [faltan[i], faltan[j]] = [faltan[j], faltan[i]];
+      viaje.paradas = [...viaje.paradas.filter((x) => x.estado !== "cargado"), ...faltan];
+      faltan.forEach((x) => { x.orden = -1; }); // fuerza a renumerar
+      await replanificar(viaje, { reordenar: false });
+    }
+  } else if (b.accion === "pasar") {
+    // La parada pasa al viaje de otro repartidor (se le abre uno si no tiene). El que la tenía conserva su
+    // orden; al que la recibe se le reacomoda la ruta.
+    const { rep, viaje, p } = await deParada(b.parada_id);
+    if (!p) return error("Esa parada ya no está en un viaje abierto");
+    if (!esId(b.repartidor_id) || b.repartidor_id === rep.id) return error("Elegí otro repartidor");
+    const otro = filas(await ac(`/repartidores?id=eq.${b.repartidor_id}&select=*`))[0];
+    if (!otro || !otro.activo) return error("Ese repartidor no está activo");
+    if (otro.prueba || rep.prueba) return error("Con un repartidor de prueba no se pasan paradas");
+    let destino = await viajeAbierto(otro);
+    const eraNuevo = !destino;
+    if (!destino) {
+      destino = filas(await ac("/reparto_viajes", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ repartidor_id: otro.id, fecha: viaje.fecha || hoyAR() }) }))[0];
+      if (!destino) return error("No se pudo armar el viaje", 500);
+      destino.paradas = [];
+    }
+    const mov = filas(await ac(`/reparto_paradas?id=eq.${p.id}&estado=eq.cargado`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ viaje_id: destino.id, orden: 999 }) }))[0];
+    if (!mov) { if (eraNuevo) await ac(`/reparto_viajes?id=eq.${destino.id}`, { method: "DELETE" }); return error("No se pudo pasar", 500); }
+    destino.paradas.push(mov);
+    viaje.paradas = viaje.paradas.filter((x) => x.id !== p.id);
+    await Promise.all([
+      replanificar(destino, { reordenar: true }),
+      viaje.paradas.length ? replanificar(viaje, { reordenar: false }) : ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "DELETE" }),
+    ]);
+    waitUntil(avisarViaje(otro, [{ base: p.base }], eraNuevo).catch((e) => console.error("[reparto] aviso de viaje", e)));
+  } else if (b.accion === "terminar") {
+    // Cerrar el viaje desde la oficina: pasa a Pagos con los km medidos.
+    if (!esId(b.viaje_id)) return error("Falta el viaje");
+    const v = filas(await ac(`/reparto_viajes?id=eq.${b.viaje_id}&estado=eq.abierto&select=id,repartidor_id`))[0];
+    const rep = v ? filas(await ac(`/repartidores?id=eq.${v.repartidor_id}&select=*`))[0] : null;
+    const viaje = rep ? await viajeAbierto(rep) : null;
+    if (!viaje || viaje.id !== b.viaje_id) return error("Ese viaje ya no está abierto");
+    const r = await terminarViaje(viaje, rep);
+    if (r.error) return error(r.faltan === 1 ? "Queda 1 parada sin resolver" : `Quedan ${r.faltan} paradas sin resolver`);
   } else if (b.accion === "borrar_retiro") {
     // Si alguna vez estuvo en un viaje queda cancelado (para no dejar paradas huérfanas); si no, se borra.
     if (!esId(b.id)) return error("Falta el retiro");

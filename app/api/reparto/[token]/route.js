@@ -9,12 +9,10 @@
 // plata). Al confirmarlo se guarda cuántas cajas trajo y si dejó la plata; no se toca ninguna operación.
 // Desde el 15/12/2026 la oficina también puede armarle el viaje a un repartidor (Admin → Reparto): le
 // aparece directo en la ruta, igual que si lo hubiera cargado él.
-import { ac, mb, hayMyBox, cargarEnvios, ubicar, origenOficina, medir, subirFoto, pagoViaje, claveEnvio, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
+import { ac, hayMyBox, cargarEnvios, ubicar, origenOficina, pagoViaje, claveEnvio, viajeAbierto, replanificar, subirAlViaje } from "../../../../lib/reparto";
 import { hoyAR } from "../../../../lib/fecha-ar";
-import { anotarCobro } from "../../../../lib/reparto-plata";
 import { enviarPush, hayPush } from "../../../../lib/push-web";
-import { cerrarEntregadas } from "../../../../lib/autocierre";
-import { waitUntil } from "@vercel/functions";
+import { MOTIVOS, alDia, resolverParada, terminarViaje } from "../../../../lib/reparto-entrega";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -24,32 +22,10 @@ export const maxDuration = 30;
 
 const filas = (r) => (Array.isArray(r?.body) ? r.body : []);
 const json = (o, status = 200) => Response.json(o, { status, headers: { "Cache-Control": "no-store" } });
-const EN_CAMINO = ["pendiente", "en_deposito_origen", "en_preparacion", "en_transito", "arribo_argentina", "en_aduana"];
-const MOTIVOS = { no_estaba: "no había nadie", direccion: "la dirección está mal", rechazo: "no lo quiso recibir", sin_pago: "no tenía el pago", sin_carga: "no tenían la carga lista", otro: "otro motivo" };
 
 async function repartidorDe(token) {
   if (!/^[a-f0-9]{16,64}$/.test(String(token || ""))) return null;
   return filas(await ac(`/repartidores?token=eq.${token}&activo=eq.true&select=*&limit=1`))[0] || null;
-}
-
-// Estado al día de lo que está cargado: si el cliente pagó por transferencia mientras el auto está en la
-// calle, el repartidor lo tiene que ver como pago. `cambio` avisa que la oficina la sacó del reparto.
-async function alDia(viaje, rep) {
-  if (!viaje || rep.prueba) return;
-  const carg = viaje.paradas.filter((p) => p.estado === "cargado");
-  if (!carg.length) return;
-  const de = (base) => carg.filter((p) => p.base === base).map((p) => p.operation_id);
-  const vivos = await cargarEnvios({ ids: { argencargo: de("argencargo"), mybox: de("mybox"), retiro: de("retiro") } });
-  for (const p of carg) {
-    const e = vivos.find((x) => x.base === p.base && x.id === p.operation_id);
-    if (!e) continue;
-    if (p.base === "retiro") {
-      // Un retiro lo puede corregir la oficina con el auto ya en la calle: se muestra lo último que cargó.
-      const { id, base, codigo, vigente, ...vivo } = e;
-      p.datos = { ...p.datos, ...vivo };
-    } else p.datos = { ...p.datos, saldo: e.saldo, pagado: e.pagado, metodo: e.metodo, telefono: e.telefono || p.datos.telefono, llega_con: e.llega_con, franja: e.franja || p.datos.franja };
-    p.cambio = !e.vigente;
-  }
 }
 
 const sumaRendir = (paradas) => {
@@ -177,67 +153,15 @@ export async function POST(req, { params }) {
   if (b.accion === "entregar" || b.accion === "no_entregado") {
     const p = parada();
     if (!p) return error("Esa parada ya no está");
-    // Si es la próxima de la lista, el recorrido no cambia y no hace falta volver a medirlo.
-    const eraLaProxima = viaje.paradas.filter((x) => x.estado === "cargado")[0]?.id === p.id;
-    await alDia(viaje, rep);
-    const ahora = new Date().toISOString();
-    const entregado = b.accion === "entregar";
-    const esRetiro = p.base === "retiro";
-    // Retiro: la plata que llevaba para dejar ahí se la dio la oficina. Si la dejó queda en `pagos`; si no
-    // la dejó (o no pudo retirar) la sigue teniendo él: va en `cobros` con devuelve y entra en lo que
-    // tiene para rendir. No hay nada que cobrar.
-    const llevaba = esRetiro ? ["USD", "ARS"].map((moneda) => ({ monto: Math.round(Number(p.datos?.llevar?.[moneda] || 0) * 100) / 100, moneda })).filter((c) => c.monto > 0) : [];
-    if (esRetiro && entregado && llevaba.length && typeof b.dejo !== "boolean") return error("Marcá si dejaste la plata");
-    const dejo = esRetiro && entregado && llevaba.length > 0 && b.dejo === true;
-    const cobros = esRetiro ? (dejo ? [] : llevaba.map((c) => ({ ...c, metodo: "efectivo", devuelve: true })))
-      : entregado ? (Array.isArray(b.cobros) ? b.cobros : []).map((c) => ({ monto: Math.round(Number(String(c.monto).replace(",", ".")) * 100) / 100, moneda: c.moneda === "ARS" ? "ARS" : "USD", metodo: "efectivo" })).filter((c) => c.monto > 0).slice(0, 4) : [];
-    const cajas = esRetiro && entregado ? Math.max(0, Math.min(9999, Math.round(Number(String(b.cajas ?? "").replace(/\D/g, "")) || 0))) : null;
-    const motivo = entregado ? null : MOTIVOS[b.motivo] ? b.motivo : "otro";
-    const nota = String(b.nota || "").trim().slice(0, 300) || null;
-    const foto_path = entregado && b.foto ? await subirFoto(`${viaje.id}/${p.id}.jpg`, b.foto) : null;
-    const upd = await ac(`/reparto_paradas?id=eq.${p.id}&estado=eq.cargado`, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ estado: entregado ? "entregado" : "no_entregado", cobros: cobros.length ? cobros : null, pagos: dejo ? llevaba : null, cajas, motivo, nota, resuelto_at: ahora, datos: p.datos, foto_path }) });
-    if (!filas(upd)[0]) return error("No se pudo guardar", 500);
-    Object.assign(p, filas(upd)[0]);
-    if (!rep.prueba && esRetiro) {
-      // El retiro queda hecho; si no se pudo, sigue pendiente y vuelve a aparecer para cargar.
-      if (entregado) await ac(`/reparto_retiros?id=eq.${p.operation_id}&estado=eq.pendiente`, { method: "PATCH", body: JSON.stringify({ estado: "hecho", hecho_at: ahora }) });
-    } else if (!rep.prueba) {
-      const cobroTxt = cobros.length ? `Cobró en efectivo ${cobros.map((c) => `${c.moneda} ${c.monto.toLocaleString("es-AR")}`).join(" + ")}` : p.datos?.pagado ? "Ya estaba paga" : "No cobró nada";
-      // 1) La operación queda entregada en su sistema.
-      if (entregado && p.base === "argencargo") {
-        const op = filas(await ac(`/operations?id=eq.${p.operation_id}&select=status,delivered_at,delivery_completed_at`))[0];
-        if (op && !op.delivery_completed_at) await ac(`/operations?id=eq.${p.operation_id}`, { method: "PATCH", body: JSON.stringify({ delivery_completed_at: ahora, ...(EN_CAMINO.includes(op.status) ? { status: "entregada", delivered_at: op.delivered_at || ahora } : {}) }) });
-      } else if (entregado) {
-        const op = filas(await mb(`/operations?id=eq.${p.operation_id}&select=paid_at,delivered_at`))[0];
-        if (op && !op.delivered_at) await mb(`/operations?id=eq.${p.operation_id}`, { method: "PATCH", body: JSON.stringify({ delivered_at: ahora, ...(op.paid_at ? { status: "cerrada" } : {}) }) });
-      }
-      // 2) Lo que cobró se anota como cobro de la operación (si pagó de más, lo que sobra va a su saldo a
-      //    favor). Si no se puede anotar, queda el motivo para revisarlo en Admin → Reparto.
-      const anotado = entregado ? await anotarCobro({ base: p.base, opId: p.operation_id, cobros, quien: rep.nombre }) : null;
-      if (anotado) await ac(`/reparto_paradas?id=eq.${p.id}`, { method: "PATCH", body: JSON.stringify({ anotado }) });
-      // 3) Nota en la operación (Argencargo).
-      if (p.base === "argencargo") {
-        const anotTxt = !anotado ? "" : anotado.ok ? `\nAnotado como cobro: USD ${anotado.usd.toLocaleString("es-AR")}${anotado.cubre ? " (queda cobrada)" : " (queda saldo)"}.${anotado.exceso > 0 ? ` Pagó USD ${anotado.exceso.toLocaleString("es-AR")} de más${anotado.a_favor ? ": quedó como saldo a favor" : ": falta dejarlo como saldo a favor"}.` : ""} El efectivo lo tiene ${rep.nombre} hasta que lo rinda.` : `\n⚠️ El cobro NO se anotó: ${anotado.motivo}. Revisar en Admin → Reparto.`;
-        await ac("/op_communications", { method: "POST", body: JSON.stringify({ operation_id: p.operation_id, type: "note", direction: "in", content: entregado ? `🚚 ${rep.nombre} entregó el envío.\n${cobroTxt}${anotTxt}${foto_path ? "\nCon foto de la entrega (Admin → Reparto)" : ""}${nota ? `\nNota: ${nota}` : ""}` : `🚚 ${rep.nombre} no pudo entregar: ${MOTIVOS[motivo]}${nota ? `\nNota: ${nota}` : ""}` }) });
-      }
-      // 4) Entregada y cobrada completa: se cierra en el momento, sin esperar la pasada de cada hora.
-      //    Va después de responder, para que el repartidor no espere el mail de cierre.
-      if (entregado && p.base === "argencargo") waitUntil(cerrarEntregadas({ soloId: p.operation_id }).catch((e) => console.error("[reparto] cierre", e)));
-    }
-    if (!eraLaProxima) await replanificar(viaje, { reordenar: false });
+    const r = await resolverParada({ viaje, rep, p, entregado: b.accion === "entregar", b });
+    if (r.error) return error(r.error, r.status || 400);
     return json(await estado(rep));
   }
 
   if (b.accion === "terminar") {
-    const faltan = viaje.paradas.filter((p) => p.estado === "cargado").length;
-    if (faltan) return error(`Te ${faltan === 1 ? "queda 1 parada" : `quedan ${faltan} paradas`} sin resolver`);
-    const oficina = await origenOficina();
-    const visitadas = viaje.paradas.filter((p) => p.lat != null).sort((a, b2) => String(a.resuelto_at).localeCompare(String(b2.resuelto_at)));
-    const m = await medir([oficina, ...visitadas, ...(rep.cuenta_vuelta ? [oficina] : [])]);
-    const km = Math.round(m.metros / 100) / 10;
-    const tarifa = Number(rep.tarifa_km_ars || 0);
-    await ac(`/reparto_viajes?id=eq.${viaje.id}`, { method: "PATCH", body: JSON.stringify({ estado: "terminado", km, tarifa_km_ars: tarifa, pago_ars: Math.round(km * tarifa), terminado_at: new Date().toISOString() }) });
-    return json({ ...(await estado(rep)), cierre: { km, pago: Math.round(km * tarifa) } });
+    const r = await terminarViaje(viaje, rep);
+    if (r.error) return error(r.faltan === 1 ? "Te queda 1 parada sin resolver" : `Te quedan ${r.faltan} paradas sin resolver`);
+    return json({ ...(await estado(rep)), cierre: { km: r.km, pago: r.pago } });
   }
 
   return error("Acción desconocida");
