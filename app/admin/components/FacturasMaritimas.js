@@ -18,7 +18,8 @@ const LOGO = "/brand/logo-factura-azul.png";
 let logoP = null;
 const logoArgencargo = () => (logoP = logoP || fetch(LOGO).then((r) => { if (!r.ok) throw new Error("logo"); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)).catch((e) => { logoP = null; throw e; }));
 
-export default function FacturasMaritimas({ token, op, docs = [], onCambio }) {
+// plano: sin caja (para la ficha de la operación, que es de líneas finas).
+export default function FacturasMaritimas({ token, op, docs = [], onCambio, plano = false }) {
   const inp = useRef(null);
   const [subiendo, setSubiendo] = useState(null);
   const [errores, setErrores] = useState([]);
@@ -54,7 +55,8 @@ export default function FacturasMaritimas({ token, op, docs = [], onCambio }) {
 
   const LINK = { background: "none", border: "none", padding: 0, fontFamily: "inherit", fontSize: 12.5, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" };
   return <div onDragOver={(e) => { e.preventDefault(); setSobre(true); }} onDragLeave={() => setSobre(false)} onDrop={(e) => { e.preventDefault(); setSobre(false); subir(e.dataTransfer?.files); }}
-    style={{ padding: "12px 14px", borderRadius: 12, background: sobre ? "rgba(140,200,245,0.08)" : "rgba(255,255,255,0.025)", border: `1px ${sobre ? "dashed rgba(140,200,245,0.6)" : "solid rgba(255,255,255,0.06)"}` }}>
+    style={plano ? { borderRadius: 8, outline: sobre ? "1px dashed rgba(140,200,245,0.6)" : "none", outlineOffset: 6, background: sobre ? "rgba(140,200,245,0.06)" : "transparent" }
+      : { padding: "12px 14px", borderRadius: 12, background: sobre ? "rgba(140,200,245,0.08)" : "rgba(255,255,255,0.025)", border: `1px ${sobre ? "dashed rgba(140,200,245,0.6)" : "solid rgba(255,255,255,0.06)"}` }}>
     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: docs.length || subiendo || errores.length ? 8 : 0 }}>
       <p style={{ margin: 0, fontSize: 10, fontWeight: 800, letterSpacing: "0.09em", textTransform: "uppercase", color: "rgba(255,255,255,0.4)" }}>Facturas</p>
       <button type="button" disabled={!!subiendo} onClick={() => inp.current?.click()} style={{ ...LINK, color: subiendo ? "rgba(255,255,255,0.4)" : "#8CC8F5", cursor: subiendo ? "wait" : "pointer" }}>{subiendo ? "Cambiando el logo…" : "＋ Subir factura"}</button>
