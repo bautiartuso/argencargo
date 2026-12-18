@@ -3,7 +3,7 @@
 //   GET ?cuenta=1      → solo cuántas esperan (el globo del menú del CRM)
 //   GET ?op=AC-0000    → una operación LCL/FCL cualquiera, para etiquetarla aunque no esté en la lista
 //   GET ?zip=<op_id>   → el zip: «Outside labels.pdf» + la guía para el proveedor, en chino + el PDF de la dirección de envío
-//   POST {accion}      → guardar | generar | descartar | leer (packing con IA) | subir_direccion | quitar_direccion
+//   POST {accion}      → guardar | generar | descartar | leer (packing con IA) | subir_direccion | quitar_direccion | cuadro
 // Para etiquetar aparecen solas las operaciones LCL/FCL en su primera etapa, creadas desde que existe
 // esta pantalla, y las que alguien abrió por código y dejó guardadas a medias; salen de la lista al
 // generar, al marcar «No lleva» o, las que entraron solas, cuando la operación avanza.
@@ -41,6 +41,31 @@ async function bajarDireccion(nombre) {
 }
 
 // ── Productos y cajas ──
+// Cuadro de etiquetas con QR del embarcador marítimo (18/12/2026). El embarcador da un cuadro para
+// incrustar: sus etiquetas llevan un QR por caja atado a la orden de ellos. Acá solo se guarda la
+// dirección del cuadro (trae la llave, que vale únicamente dentro de nuestro dominio) en el bucket privado.
+// Se incrusta con su dirección propia, NO con un rewrite a /etiquetas: con el rewrite el cuadro pasaría
+// a ser «de nuestro dominio» y podría leer la sesión abierta del CRM.
+const CUADRO = `${SB_URL}/storage/v1/object/etiquetado/config/cuadro.json`;
+async function cuadro() {
+  const r = await fetch(CUADRO, { headers: sbh(), cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) return "";
+  const d = await r.json().catch(() => ({}));
+  return direccionCuadro(d.url) || "";
+}
+// Saca la dirección del cuadro de lo que se pegue (la dirección sola o el código entero del panel).
+function direccionCuadro(texto) {
+  const m = String(texto || "").match(/https:\/\/[^\s"'<>`)]+/g) || [];
+  for (const x of m) {
+    try {
+      const u = new URL(x);
+      if (u.protocol !== "https:" || !u.searchParams.get("k") || /(^|\.)argencargo\.com\.ar$/i.test(u.hostname)) continue;
+      return u.toString();
+    } catch {}
+  }
+  return null;
+}
+
 const entero = (v, max) => { const n = Math.round(Number(v)); return isFinite(n) && n > 0 ? Math.min(n, max) : 0; };
 const dec = (v) => { const n = Number(v); return isFinite(n) && n > 0 ? Math.min(Math.round(n * 100) / 100, 99999) : 0; };
 const limpiar = (ps) => (Array.isArray(ps) ? ps : []).slice(0, 80).map((p) => ({
@@ -103,10 +128,11 @@ async function precarga(ids) {
 }
 
 async function listado() {
-  const [ops, filas, dirs] = await Promise.all([
+  const [ops, filas, dirs, cq] = await Promise.all([
     leer(`/operations?channel=eq.maritimo_blanco&select=${OP_SELECT}&order=created_at.desc&limit=500`),
     leer(`/lcl_etiquetas?select=*&order=generated_at.desc.nullslast&limit=500`),
     direcciones(),
+    cuadro(),
   ]);
   const porOp = new Map(filas.map((f) => [f.operation_id, f]));
   const esperan = ops.filter((o) => espera(o, porOp.get(o.id)));
@@ -115,7 +141,7 @@ async function listado() {
   const pendientes = esperan.map((o) => { const f = porOp.get(o.id); return vista(o, f, f?.productos?.length ? f.productos : pre[o.id] || []); });
   const opPorId = new Map(ops.map((o) => [o.id, o]));
   const generadas = filas.filter((f) => f.generated_at && opPorId.has(f.operation_id)).slice(0, 80).map((f) => vista(opPorId.get(f.operation_id), f, f.productos || []));
-  return { pendientes, generadas, direcciones: dirs };
+  return { pendientes, generadas, direcciones: dirs, cuadro: cq };
 }
 
 export async function GET(req) {
@@ -210,6 +236,18 @@ export async function POST(req) {
     if (buf.length > 3.2 * 1024 * 1024) return mal("El PDF pesa más de 3 MB");
     const r = await fetch(obj(`${nombre}.pdf`), { method: "POST", headers: sbh({ "Content-Type": "application/pdf", "x-upsert": "true" }), body: buf }).catch(() => null);
     return r && r.ok ? Response.json({ ok: true, nombre: `${nombre}.pdf` }) : mal("No se pudo guardar la dirección", 502);
+  }
+
+  if (accion === "cuadro") {
+    if (u.role !== "admin") return mal("Solo el administrador conecta el cuadro de etiquetas", 403);
+    if (!String(b.url || "").trim()) {
+      await fetch(CUADRO, { method: "DELETE", headers: sbh() }).catch(() => null);
+      return Response.json({ ok: true, cuadro: "" });
+    }
+    const url = direccionCuadro(b.url);
+    if (!url) return mal("Pegá la dirección completa del cuadro, con https:// y la llave (k=…)");
+    const r = await fetch(CUADRO, { method: "POST", headers: sbh({ "Content-Type": "application/json", "x-upsert": "true" }), body: JSON.stringify({ url, desde: new Date().toISOString() }) }).catch(() => null);
+    return r && r.ok ? Response.json({ ok: true, cuadro: url }) : mal("No se pudo guardar", 502);
   }
 
   if (!esUuid(b.operation_id)) return mal("Falta la operación");

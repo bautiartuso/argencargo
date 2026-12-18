@@ -148,6 +148,29 @@ function Editor({ op, direcciones, movil, onVolver, onCambio }) {
   </>;
 }
 
+// Cuadro de etiquetas con QR del embarcador (18/12/2026): se incrusta con su propia dirección, aislado
+// de esta página (no puede leer la sesión del CRM ni llevarse la pestaña a otro sitio).
+const hostDe = (url) => { try { return new URL(url).host; } catch { return ""; } };
+function CuadroQr({ url, onVolver }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    let origen = ""; try { origen = new URL(url).origin; } catch {}
+    const alto = (e) => {
+      if (!origen || e.origin !== origen || e.data?.tipo !== "etq-alto") return;
+      const h = Number(e.data.h);
+      if (ref.current && h > 0 && h < 20000) ref.current.style.height = `${h}px`;
+    };
+    window.addEventListener("message", alto);
+    return () => window.removeEventListener("message", alto);
+  }, [url]);
+  return <>
+    <Volver onClick={onVolver} />
+    <iframe ref={ref} src={url} title="Etiquetas con QR" allow="clipboard-write" referrerPolicy="strict-origin-when-cross-origin"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
+      style={{ width: "100%", border: 0, height: 900, minHeight: 900, borderRadius: 12, background: "#fff", marginTop: 10 }} />
+  </>;
+}
+
 export default function Etiquetas({ ctx, onPendientes }) {
   const { movil, admin } = ctx;
   const [d, setD] = useState(null);
@@ -183,12 +206,26 @@ export default function Etiquetas({ ctx, onPendientes }) {
   };
   const quitarDireccion = async (n) => { if (!(await confirmDialog(`¿Quitar «${n}»?`))) return; const r = await api(RUTA, { accion: "quitar_direccion", nombre: n }); if (r.error) { toast(r.error, "error"); return; } cargar(); };
 
+  const [verQr, setVerQr] = useState(false);
+  const [pegado, setPegado] = useState("");
+  const guardarCuadro = async (url) => {
+    if (ocupado) return;
+    if (!url && !(await confirmDialog("¿Desconectar las etiquetas con QR?"))) return;
+    setOcupado("cuadro");
+    const r = await api(RUTA, { accion: "cuadro", url });
+    setOcupado("");
+    if (r.error) { toast(r.error, "error"); return; }
+    setPegado(""); toast(url ? "Etiquetas con QR conectadas" : "Desconectado", "success"); cargar();
+  };
+
   if (!d) return <><Titulo>Etiquetado LCL</Titulo><Cargando /></>;
   if (d.error) return <><Titulo>Etiquetado LCL</Titulo><p style={{ color: C.sub, fontSize: 14 }}>{d.error}</p></>;
   if (abierta) {
     const op = [...d.pendientes, ...d.generadas, otra].find((o) => o?.id === abierta);
     if (op) return <Editor key={op.id} op={op} direcciones={d.direcciones} movil={movil} onVolver={() => { setAbierta(null); cargar(); }} onCambio={cargar} />;
   }
+
+  if (verQr && d.cuadro) return <><Titulo>Etiquetas con QR</Titulo><CuadroQr url={d.cuadro} onVolver={() => setVerQr(false)} /></>;
 
   const renglon = (o, lista) => <Fila key={o.id} onClick={() => setAbierta(o.id)} style={{ marginBottom: 6, flexWrap: movil ? "wrap" : "nowrap" }}>
     <Codigo>{o.code}</Codigo>
@@ -202,6 +239,7 @@ export default function Etiquetas({ ctx, onPendientes }) {
 
   return <>
     <Titulo right={<input value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") buscar(); }} placeholder="Otra operación · AC-0000" aria-label="Abrir otra operación por su número" disabled={ocupado === "buscar"} style={{ ...inp, width: movil ? "100%" : 220, fontSize: 13.5 }} />}>Etiquetado LCL</Titulo>
+    {d.cuadro && <div style={{ marginBottom: 22 }}><Btn onClick={() => setVerQr(true)}>Etiquetas con QR</Btn></div>}
     <p style={seccion}>Para etiquetar</p>
     {d.pendientes.length ? d.pendientes.map((o) => renglon(o, "p")) : <Vacio>No hay operaciones esperando etiquetas</Vacio>}
     {d.generadas.length > 0 && <>
@@ -215,6 +253,16 @@ export default function Etiquetas({ ctx, onPendientes }) {
         <Accion c={C.sub} onClick={() => quitarDireccion(n)}>Quitar</Accion>
       </div>)}
       <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 12 }}><Subir small accept="application/pdf,.pdf" onArchivo={subirDireccion} disabled={ocupado === "dir"}>{ocupado === "dir" ? "Subiendo…" : "Subir PDF"}</Subir></div>
+      <p style={{ ...seccion, marginTop: 28 }}>Etiquetas con QR</p>
+      {d.cuadro
+        ? <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, fontSize: 13.5 }}>
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Conectado · {hostDe(d.cuadro)}</span>
+          <Accion c={C.sub} onClick={() => guardarCuadro("")}>Desconectar</Accion>
+        </div>
+        : <div style={{ display: "flex", gap: 8, flexWrap: movil ? "wrap" : "nowrap", borderTop: `1px solid ${C.line}`, paddingTop: 12 }}>
+          <input value={pegado} onChange={(e) => setPegado(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && pegado.trim()) guardarCuadro(pegado.trim()); }} placeholder="Dirección del cuadro · https://…?k=…" aria-label="Dirección del cuadro de etiquetas con QR" autoComplete="off" spellCheck={false} data-enter-libre style={{ ...inp, flex: 1, minWidth: 0, fontSize: 13.5 }} />
+          <Btn small disabled={!pegado.trim() || ocupado === "cuadro"} onClick={() => guardarCuadro(pegado.trim())}>{ocupado === "cuadro" ? "Conectando…" : "Conectar"}</Btn>
+        </div>}
     </>}
   </>;
 }
