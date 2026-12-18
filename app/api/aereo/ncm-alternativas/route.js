@@ -141,6 +141,10 @@ const REGLAS_FIJAS = [
   // Corrector de empuñadura / grip de paleta de pádel (03/12/2026): accesorio de la raqueta, 9506.59.00
   // (derechos 20 %), no 3926.90.90 manufacturas de plástico (35 %).
   { si: (d) => /p[aá]del|paddle/.test(d) && /corrector/.test(d) && /grip|empu[ñn]adura|mango/.test(d), ncm: "9506.59.00", motivo: "Regla fija: el corrector de empuñadura de pádel es accesorio de la paleta y va por esta posición." },
+  // Cortadoras de césped, robots incluidos (18/12/2026): el courier las saca por 8433.90.10 (derechos 16 %).
+  // Al cliente se le sigue presupuestando por 8433.11.00 (35 %): la posición del producto en la operación
+  // no se toca, esto solo cambia la del vuelo.
+  { si: (d) => /corta(dor|dora|doras)?s?\s*(de\s+)?(c[eé]sped|pasto)|lawn\s*mower/.test(d), ncm: "8433.90.10", motivo: "Regla fija: las cortadoras de césped salen por esta posición en el courier." },
 ];
 const reglaFija = (d) => REGLAS_FIJAS.find((r) => r.si(d)) || null;
 
