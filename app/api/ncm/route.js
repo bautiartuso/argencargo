@@ -331,6 +331,15 @@ async function checkOverride(description) {
 // especialmente en productos médicos disfrazados de wellness).
 // Si la IA marcó algo más fuerte (más tipos), respetamos lo suyo + agregamos.
 const NCM_INTERVENTION_RULES = [
+  // Anteojos (18/12/2026). Los de sol sin graduación tienen régimen propio de ANMAT (Disp. 562/2019:
+  // importador inscripto + autorización de importación); los correctores y pregraduados y las lentes son
+  // producto médico (Disp. 2318/02). Antiparras de esquí/deporte y de protección laboral quedan afuera:
+  // en el resto de la 9004 y en los armazones (9003) decide la descripción, más abajo.
+  { prefix: "9004.10", types: ["ANMAT"], reason: "Anteojos de sol — inscripción y autorización de importación de ANMAT (Disp. 562/2019)" },
+  { prefix: "9004.90.10", types: ["ANMAT"], reason: "Anteojos correctores o pregraduados — producto médico, ANMAT (Disp. 2318/02)" },
+  { prefix: "9001.30", types: ["ANMAT"], reason: "Lentes de contacto — producto médico, ANMAT (Disp. 2318/02)" },
+  { prefix: "9001.40", types: ["ANMAT"], reason: "Lentes para anteojos — producto médico, ANMAT (Disp. 2318/02)" },
+  { prefix: "9001.50", types: ["ANMAT"], reason: "Lentes para anteojos — producto médico, ANMAT (Disp. 2318/02)" },
   // Capítulo 90 — Instrumentos y aparatos médicos: TODOS llevan ANMAT.
   { prefix: "9018", types: ["ANMAT"], reason: "Instrumental médico-quirúrgico (Cap. 9018) — registro ANMAT obligatorio (Disp. 2318/02)" },
   { prefix: "9019", types: ["ANMAT"], reason: "Aparatos de mecanoterapia / masaje / respiración médica (Cap. 9019) — registro ANMAT obligatorio" },
@@ -373,6 +382,19 @@ const NCM_INTERVENTION_RULES = [
   { prefix: "8525.60", types: ["ENACOM"], reason: "Aparatos transmisores con receptor incorporado — homologación ENACOM" },
 ];
 
+// Anteojos fuera de las posiciones de arriba (resto de la 9004 y armazones 9003): llevan ANMAT si la
+// descripción dice que son de sol o con graduación. Los de esquí, deporte o protección laboral no.
+const ANTEOJO_SOL = /\b(sun ?glass(es)?|de sol|para sol|solar(es)?|polari[sz]ad[oa]s?|polari[sz]ed|uv ?400)\b/;
+const ANTEOJO_GRADUADO = /\b((pre)?graduad[oa]s?|con aumento|de lectura|para leer|reading glasses|readers|presbi[a-z]+|recetad[oa]s?|prescription|dioptr[a-z]+|correctiv[a-z]+|correctores?|oftalmic[oa]s?|ophthalmic)\b/;
+const ANTEOJO_NO = /\b(ski|esqui|snow(board)?|nieve|goggles?|antiparras?|natacion|swim(ming)?|moto(cross)?|ciclismo|cycling|seguridad|safety|proteccion laboral|soldar|welding|juguete|toy|disfraz|cotillon)\b/;
+function anteojos(code, description) {
+  if (!/^900[34]/.test(code)) return null;
+  const d = String(description || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (ANTEOJO_GRADUADO.test(d)) return { types: ["ANMAT"], reason: "Anteojos con graduación — producto médico, ANMAT (Disp. 2318/02)" };
+  if (ANTEOJO_SOL.test(d) && !ANTEOJO_NO.test(d)) return { types: ["ANMAT"], reason: "Anteojos de sol — inscripción y autorización de importación de ANMAT (Disp. 562/2019)" };
+  return null;
+}
+
 function enforceInterventionByNcm(ncm_code, currentIntervention, description) {
   if (!ncm_code) return currentIntervention;
   const code = String(ncm_code).replace(/\s/g, "");
@@ -384,6 +406,12 @@ function enforceInterventionByNcm(ncm_code, currentIntervention, description) {
       const reason = prevReason && !prevReason.includes(rule.reason) ? `${rule.reason} · ${prevReason}` : rule.reason;
       return { required: true, types: merged, reason };
     }
+  }
+  const an = anteojos(code, description);
+  if (an) {
+    const prevTypes = Array.isArray(currentIntervention?.types) ? currentIntervention.types : [];
+    const prevReason = currentIntervention?.reason?.trim();
+    return { required: true, types: Array.from(new Set([...prevTypes, ...an.types])), reason: prevReason && !prevTypes.includes("ANMAT") ? `${an.reason} · ${prevReason}` : (prevTypes.includes("ANMAT") && prevReason) || an.reason };
   }
   // Envases, vajilla y utensilios que tocan alimentos o bebidas: INAL (posición + descripción).
   const ca = contactoAlimentos(code, description);
