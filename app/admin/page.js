@@ -40,6 +40,8 @@ const MktStudio=dynamic(()=>import("../crm/_marketing").then(m=>m.StudioPanel),{
 const MktHistorias=dynamic(()=>import("../crm/_marketing").then(m=>m.HistoriasPanel),{ssr:false});
 const MktBlog=dynamic(()=>import("../crm/_marketing").then(m=>m.BlogPanel),{ssr:false});
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
+import FacturasMaritimas from "./components/FacturasMaritimas";
+import { listarFacturasMaritimas } from "../../lib/legajo";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
 import { DOLARIZACION_EMBED, difCambioCobro, dolarizacionDe, faltaDolarizar } from "../../lib/cobro-dolarizado";
@@ -21134,25 +21136,26 @@ const presuManualMaritimo=(ships,importeDe)=>{
 // tarjeta por operación con el riel de avance, la fecha que importa, la carga y la plata.
 function LclFclPanel({token,onSelectOp,onNew}){
   const celu=useEsCelu();
-  const [ops,setOps]=useState([]);const [items,setItems]=useState([]);const [pkgs,setPkgs]=useState([]);const [eventos,setEventos]=useState([]);const [conts,setConts]=useState([]);
+  const [ops,setOps]=useState([]);const [items,setItems]=useState([]);const [pkgs,setPkgs]=useState([]);const [eventos,setEventos]=useState([]);const [conts,setConts]=useState([]);const [facts,setFacts]=useState([]);
   const [lo,setLo]=useState(true);const [filtro,setFiltro]=useState("curso");const [abierta,setAbierta]=useState(null);const [q,setQ]=useState("");
   const load=async(silencioso)=>{
     if(!silencioso)setLo(true);
-    const o=await dq("operations",{token,filters:"?channel=eq.maritimo_blanco&select=*,clients(client_code,first_name,last_name,tax_condition,whatsapp)&order=created_at.desc&limit=300"});
+    const o=await dq("operations",{token,filters:"?channel=eq.maritimo_blanco&select=*,clients(client_code,first_name,last_name,tax_condition,whatsapp,cuit)&order=created_at.desc&limit=300"});
     const lista=Array.isArray(o)?o:[];setOps(lista);
     const ids=lista.filter(x=>!["operacion_cerrada","cancelada"].includes(x.status)).map(x=>x.id);
     const idsCerr=lista.filter(x=>x.status==="operacion_cerrada").slice(0,30).map(x=>x.id);
     const todos=[...ids,...idsCerr];
     if(todos.length){
       const f=`?operation_id=in.(${todos.join(",")})`;
-      const [it,pk,ev,ct]=await Promise.all([
+      const [it,pk,ev,ct,fa]=await Promise.all([
         dq("operation_items",{token,filters:`${f}&select=id,operation_id,description,ncm_code,quantity,unit_price_usd,import_duty_rate,statistics_rate,iva_rate,iva_additional_rate,iigg_rate,iibb_rate&order=created_at.asc`}),
         dq("operation_packages",{token,filters:`${f}&select=id,operation_id,length_cm,width_cm,height_cm,gross_weight_kg,quantity`}),
         dq("tracking_events",{token,filters:`${f}&select=operation_id,title,description,occurred_at,source&order=occurred_at.desc&limit=400`}),
         dq("operation_containers",{token,filters:`${f}&select=*&order=created_at.asc`}).catch(()=>[]),
+        listarFacturasMaritimas(token,todos).catch(()=>[]),
       ]);
-      setItems(Array.isArray(it)?it:[]);setPkgs(Array.isArray(pk)?pk:[]);setEventos(Array.isArray(ev)?ev:[]);setConts(Array.isArray(ct)?ct:[]);
-    } else {setItems([]);setPkgs([]);setEventos([]);setConts([]);}
+      setItems(Array.isArray(it)?it:[]);setPkgs(Array.isArray(pk)?pk:[]);setEventos(Array.isArray(ev)?ev:[]);setConts(Array.isArray(ct)?ct:[]);setFacts(Array.isArray(fa)?fa:[]);
+    } else {setItems([]);setPkgs([]);setEventos([]);setConts([]);setFacts([]);}
     setLo(false);
   };
   useEffect(()=>{load();},[token]);
@@ -21168,6 +21171,9 @@ function LclFclPanel({token,onSelectOp,onNew}){
   const itemsDe=id=>items.filter(i=>i.operation_id===id);
   const pkgsDe=id=>pkgs.filter(p=>p.operation_id===id);
   const contsDe=id=>conts.filter(c=>c.operation_id===id);
+  const factsDe=id=>facts.filter(c=>c.operation_id===id);
+  // Solo las facturas, sin recargar todo el panel (después de subir o quitar una).
+  const recargarFacts=async()=>{const ids=ops.map(x=>x.id);const fa=await listarFacturasMaritimas(token,ids).catch(()=>null);if(Array.isArray(fa))setFacts(fa);};
   const cbmDe=(o)=>{const ps=pkgsDe(o.id);const c=ps.reduce((s,p)=>s+(p.length_cm&&p.width_cm&&p.height_cm?(p.length_cm*p.width_cm*p.height_cm/1e6)*Number(p.quantity||1):0),0);return c>0?c:Number(o.cbm||0);};
   const kgDe=(o)=>pkgsDe(o.id).reduce((s,p)=>s+Number(p.gross_weight_kg||0)*Number(p.quantity||1),0);
   const fobDe=(o)=>{const f=itemsDe(o.id).reduce((s,i)=>s+Number(i.unit_price_usd||0)*Number(i.quantity||1),0);return f>0?f:Number(o.declared_value_usd||o.merchandise_value_usd||0);};
@@ -21239,6 +21245,7 @@ function LclFclPanel({token,onSelectOp,onNew}){
         {imp>0&&<div style={{display:"flex",gap:14,flexWrap:"wrap",marginTop:10,fontSize:11.5,color:"rgba(255,255,255,0.55)"}}>{[["Derechos",det.derechos],["Tasa est.",det.tasaE],["IVA",det.iva],["IVA adic.",det.ivaAdic],["IIGG",det.iigg],["IIBB",det.iibb]].map(([l,v])=><span key={l}>{l} <b style={{color:"rgba(255,255,255,0.85)"}}>{usd0(v)}</b></span>)}</div>}
       </div>
       <div style={{display:"flex",flexDirection:"column",gap:10}}>
+        <FacturasMaritimas token={token} op={o} docs={factsDe(o.id)} onCambio={recargarFacts}/>
         <div style={{padding:"12px 14px",borderRadius:12,background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)"}}>
           <p style={{margin:"0 0 8px",fontSize:10,fontWeight:800,letterSpacing:"0.09em",textTransform:"uppercase",color:"rgba(255,255,255,0.4)"}}>Despacho</p>
           {(()=>{const rd=Number(o.despacho_die_usd||0)+Number(o.despacho_iva_usd||0)+Number(o.despacho_estadistica_usd||0);const dif=rd>0?rd-imp:null;return <p style={{margin:0,fontSize:12.5,color:"rgba(255,255,255,0.8)",lineHeight:1.7}}>
@@ -21287,7 +21294,7 @@ function LclFclPanel({token,onSelectOp,onNew}){
     const cobro=o.is_collected?["Cobrada","#4ade80"]:Number(o.total_anticipos||0)>0?[`Anticipo ${usd0(o.total_anticipos)}`,"#8CC8F5"]:["A cobrar","rgba(255,255,255,0.5)"];
     const abrir=btn("Abrir →",()=>onSelectOp(o),{color:"#0A1628",bg:GOLD_GRADIENT,border:"transparent",h:32});
     const quien=<div style={{minWidth:0}}>
-      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Tx mono color={GOLD_LIGHT} size={13} w={800}>{o.operation_code}</Tx><Tx size={13.5} w={800}>{`${c.first_name||""} ${c.last_name||""}`.trim()||c.client_code||"—"}</Tx>{COND[c.tax_condition]&&pill(COND[c.tax_condition],"rgba(255,255,255,0.55)")}{o.maritime_mode==="fcl"&&pill("FCL","#8CC8F5")}{o.lost_in_customs_at&&pill("Retenida","#f87171")}</div>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Tx mono color={GOLD_LIGHT} size={13} w={800}>{o.operation_code}</Tx><Tx size={13.5} w={800}>{`${c.first_name||""} ${c.last_name||""}`.trim()||c.client_code||"—"}</Tx>{COND[c.tax_condition]&&pill(COND[c.tax_condition],"rgba(255,255,255,0.55)")}{o.maritime_mode==="fcl"&&pill("FCL","#8CC8F5")}{o.lost_in_customs_at&&pill("Retenida","#f87171")}{factsDe(o.id).length>0&&pill(factsDe(o.id).length>1?`${factsDe(o.id).length} facturas`:"Factura","#4ade80")}</div>
       <Sub>{o.description||"Sin descripción"}{its.length?` · ${its.length} prod. · ${ncms.length} NCM`:""}</Sub>
       {contsDe(o.id).length>0&&<div style={{marginTop:5}}><FclResumen conts={contsDe(o.id)}/></div>}
     </div>;
