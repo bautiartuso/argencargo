@@ -11214,7 +11214,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   useEffect(()=>{(async()=>{
     const opIds=flightOps.map(fo=>fo.operation_id).filter(Boolean);
     if(opIds.length===0){setFlightOpsData([]);return;}
-    const r=await dq("operations",{token,filters:`?id=in.(${opIds.join(",")})&select=id,operation_code,description,client_id,clients(id,client_code,first_name,last_name,tax_condition,company_name,cuit,dni,whatsapp,email,street,floor_apt,city,province,postal_code),budget_total,budget_taxes,budget_flete,budget_seguro,cost_flete,cost_seguro,cost_impuestos_reales,cost_gasto_documental,cost_flete_local,cost_otros,collected_amount,collection_currency,collection_exchange_rate,collection_fee_pct,collection_method,credit_applied_usd,debt_applied_usd,is_collected,ri_argencargo_collects_taxes,channel,has_battery`});
+    const r=await dq("operations",{token,filters:`?id=in.(${opIds.join(",")})&select=id,operation_code,description,client_id,clients(id,client_code,first_name,last_name,tax_condition,company_name,cuit,dni,whatsapp,email,street,floor_apt,city,province,postal_code),budget_total,budget_taxes,budget_flete,budget_seguro,cost_flete,cost_seguro,cost_impuestos_reales,cost_gasto_documental,cost_flete_local,cost_otros,collected_amount,collection_currency,collection_exchange_rate,collection_fee_pct,collection_method,credit_applied_usd,debt_applied_usd,is_collected,ri_argencargo_collects_taxes,ri_entrega_directa,delivery_completed_at,delivery_confirmed_at,budget_mode,channel,has_battery`});
     setFlightOpsData(Array.isArray(r)?r:[]);
     // Cobros de las ops del vuelo: hacen falta para descontar la comision real de cada transferencia
     // al calcular lo cobrado NETO en el detalle financiero.
@@ -11245,6 +11245,34 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
     // Lo que la op ya tiene de OTROS vuelos: se suma, no se reemplaza.
     return {arsPagado,tcUsado,...c,reparto:c.reparto.map(r=>({...r,otros:Math.round((otrosVuelos[r.op.id]||0)*100)/100}))};
   };
+  // Entrega e impuestos del RI desde el vuelo (18/12/2026): los mismos dos ajustes que tiene la operación,
+  // para no tener que entrar a cada una. Hacen lo mismo que ahí: Oficina borra la marca de "entregada al
+  // cliente" que deja el flujo directo; cambiar quién paga los impuestos recalcula el presupuesto (salvo
+  // que esté fijado a mano o la entrega ya esté coordinada).
+  const [riGuardando,setRiGuardando]=useState(null);
+  const riMerge=(id,body)=>setFlightOpsData(p=>p.map(x=>x.id===id?{...x,...body}:x));
+  const riSetEntrega=async(o,v)=>{if(riGuardando)return;setRiGuardando(o.id);
+    try{const body={ri_entrega_directa:v};if(!v&&o.delivery_completed_at&&!o.delivery_confirmed_at&&!o.is_collected)body.delivery_completed_at=null;
+      const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body});
+      if(r?.code){onFlash("No se pudo guardar");return;}
+      riMerge(o.id,body);onFlash(`${o.operation_code}: ${v?"el courier entrega en el domicilio":"la carga viene a la oficina"}`);
+    }finally{setRiGuardando(null);}};
+  const riSetImpuestos=async(o,v)=>{if(riGuardando)return;setRiGuardando(o.id);
+    try{const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body:{ri_argencargo_collects_taxes:v}});
+      if(r?.code){onFlash("No se pudo guardar");return;}
+      riMerge(o.id,{ri_argencargo_collects_taxes:v});
+      let extra="";
+      if(o.budget_mode!=="manual"){
+        const j=await fetch("/api/admin/presupuesto-reempaque",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({op_ids:[o.id],motivo:"impuestos"})}).then(x=>x.json()).catch(()=>null);
+        const x=j?.res?.[0];
+        if(x&&!x.omitido&&!x.igual){extra=` · presupuesto ${usd(x.antes)} → ${usd(x.ahora)}`;
+          const f=await dq("operations",{token,filters:`?id=eq.${o.id}&select=budget_total,budget_taxes,budget_flete,budget_seguro`}).catch(()=>null);
+          if(Array.isArray(f)&&f[0])riMerge(o.id,f[0]);}
+        else if(x?.omitido)extra=` · el presupuesto no cambió (${x.omitido})`;
+        else if(!x)extra=" · no se pudo recalcular el presupuesto: revisalo en la operación";
+      }else extra=" · presupuesto a mano, no se tocó";
+      onFlash(`${o.operation_code}: los impuestos los paga ${v?"Argencargo":"el cliente"}${extra}`);
+    }finally{setRiGuardando(null);}};
   const stColors={preparando:"#fbbf24",despachado:"#60a5fa",recibido:"#22c55e"};
   // updateFlight: versión completa (con reload). Usar sólo cuando cambia algo estructural (status, ops, etc.)
   const updateFlight=async(body)=>{await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body});onReload();};
@@ -12050,6 +12078,16 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
                 {!esEmpleado()&&fo?.cost_share_usd?<span title="Parte del costo del vuelo que le toca a esta op">flete <strong style={{color:"#4ade80"}}>{usd(fo.cost_share_usd)}</strong></span>:null}
               </span>
             </div>
+            {o.channel==="aereo_blanco"&&esRI(o.clients)&&(()=>{
+              const dir=o.ri_entrega_directa!==false;const cobra=!!o.ri_argencargo_collects_taxes;const ocupado=riGuardando===o.id;
+              const seg=(t,val,opts,fn)=><div style={{display:"flex",alignItems:"center",gap:8}}>
+                <span style={{...FE_LBL,fontSize:9.5}}>{t}</span>
+                <div style={{display:"flex",padding:2,borderRadius:8,background:"rgba(0,0,0,0.3)",border:"1px solid rgba(255,255,255,0.07)"}}>{opts.map(([v,l,c])=>{const on=val===v;return <button key={String(v)} type="button" disabled={!!riGuardando} onClick={()=>{if(!on)fn(v);}} style={{height:24,padding:"0 11px",borderRadius:6,border:"none",fontSize:11.5,fontWeight:800,cursor:riGuardando?"wait":"pointer",fontFamily:"inherit",background:on?`${c}26`:"transparent",color:on?c:"rgba(255,255,255,0.45)",boxShadow:on?`inset 0 0 0 1px ${c}66`:"none",opacity:ocupado?0.6:1,transition:"all 140ms"}}>{l}</button>;})}</div>
+              </div>;
+              return <div style={{display:"flex",gap:18,flexWrap:"wrap",padding:"0 14px 10px 36px",background:abierta?"rgba(255,255,255,0.05)":"rgba(255,255,255,0.025)"}}>
+                {seg("Entrega",dir,[[true,"Domicilio","#60a5fa"],[false,"Oficina","#E8D098"]],v=>riSetEntrega(o,v))}
+                {seg("Impuestos",cobra,[[false,"Cliente","#60a5fa"],[true,"Argencargo","#E8D098"]],v=>riSetImpuestos(o,v))}
+              </div>;})()}
             {abierta&&pkgs.length>0&&<table style={{width:"100%",borderCollapse:"collapse"}}>
               <thead><tr>
                 <th style={{...th,textAlign:"left",width:44}}>#</th><th style={{...th,textAlign:"left"}}>Tracking</th><th style={{...th,textAlign:"left"}}>Medidas</th><th style={th}>Bruto</th><th style={th}>Vol.</th><th style={th}>Facturable</th><th style={th}>Agente ↑</th><th style={th}>/6000 ↑</th>
