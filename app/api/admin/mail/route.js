@@ -57,7 +57,10 @@ const firmar = (v) => crypto.createHmac("sha256", CSECRET || "x").update(v).dige
 // leídos, para que en "DHL" queden solo los mails de personas y no se pierdan entre los avisos.
 // 23/10/2026: también van a "DHL avisos" (ya leídos) las respuestas de los pedidos de DSI (las ve Facu
 // desde Aéreos), el mail "DESPACHOS" de FedEx y las alertas de pago de derechos de DHL.
-const DHL_AVISOS = ['subject:"Documentación de soporte para AWB"', 'subject:"Recibo de pago de DHL"', 'subject:"On Demand Delivery"', 'subject:"Solicitud DSI"', 'subject:"Alerta de Pago de Derechos"', "subject:DESPACHOS"];
+// 18/12/2026: también los avisos de FedEx que manda María Fernández por cada guía ("INFORME AWB <guía>" y
+// "DESPACHO AWB <guía>"): llenaban la carpeta FedEx. El despacho igual se toma desde el vuelo (pedido de DSI).
+const AVISOS_23_10 = ['subject:"Documentación de soporte para AWB"', 'subject:"Recibo de pago de DHL"', 'subject:"On Demand Delivery"', 'subject:"Solicitud DSI"', 'subject:"Alerta de Pago de Derechos"', "subject:DESPACHOS"];
+const DHL_AVISOS = [...AVISOS_23_10, 'subject:"INFORME AWB"', "(from:fedex subject:DESPACHO)"];
 const sinAvisos = DHL_AVISOS.map((x) => `-${x}`).join(" ");
 const AUTO = [
   { nombre: "DHL", q: `from:dhl ${sinAvisos}` },
@@ -84,7 +87,10 @@ const AUTO = [
 const OCULTAS = AUTO.filter((a) => a.oculta).map((a) => a.nombre.toLowerCase());
 // Filtros viejos que se reemplazaron (se borran al ordenar).
 const AVISOS_15_10 = ['subject:"Documentación de soporte para AWB"', 'subject:"Recibo de pago de DHL"', 'subject:"On Demand Delivery"'];
-const FILTROS_VIEJOS = ["from:dhl", `from:dhl ${AVISOS_15_10.map((x) => `-${x}`).join(" ")}`, `from:dhl {${AVISOS_15_10.join(" ")}}`, "from:fedex OR subject:875399955921", "from:ups"];
+const sin23 = AVISOS_23_10.map((x) => `-${x}`).join(" ");
+const FILTROS_VIEJOS = ["from:dhl", `from:dhl ${AVISOS_15_10.map((x) => `-${x}`).join(" ")}`, `from:dhl {${AVISOS_15_10.join(" ")}}`, "from:fedex OR subject:875399955921", "from:ups",
+  // Los del 23/10/2026, reemplazados el 18/12/2026 al sumar los avisos de FedEx por guía.
+  `from:dhl ${sin23}`, `{from:dhl from:fedex from:ups} {${AVISOS_23_10.join(" ")}}`, `{from:fedex subject:875399955921} ${sin23}`, `from:ups ${sin23}`];
 // Lo que cuenta para el globo del Email (23/10/2026): bandeja + DHL, FedEx y UPS. Avisos, DMARC y
 // WhatsApp no.
 const Q_NO_LEIDOS = 'is:unread {in:inbox in:spam label:DHL label:FedEx label:UPS} -label:DHL-avisos -label:DMARC -label:WhatsApp';
