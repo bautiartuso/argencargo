@@ -301,9 +301,12 @@ export async function POST(req) {
         // Etiquetas de las que estos mails tienen que salir (los avisos de DHL estaban en "DHL").
         const sacarIds = (a.sacar || []).map((n) => labels.find((x) => x.name.toLowerCase() === n.toLowerCase())?.id).filter(Boolean);
         const ex = await gm(`/messages?maxResults=500&includeSpamTrash=true&q=${encodeURIComponent(sacarIds.length ? `(${a.q}) -label:${etiquetaQ(a.nombre)}` : `(${a.q}) ${a.soloBandeja ? "in:inbox" : "{in:inbox in:spam}"}`)}`).catch(() => ({}));
+        // Avisos que ya tienen su etiqueta pero siguen además en DHL / FedEx / UPS (18/12/2026: los "DESPACHOS"
+        // de FedEx quedaban en las dos carpetas): se les saca la del courier.
+        const dobles = sacarIds.length ? await gm(`/messages?maxResults=500&includeSpamTrash=true&q=${encodeURIComponent(`(${a.q}) {${a.sacar.map((n) => `label:${etiquetaQ(n)}`).join(" ")}}`)}`).catch(() => ({})) : { messages: [] };
         const hilos = sacarIds.length ? { messages: [] } : await gm(`/messages?maxResults=500&q=${encodeURIComponent(a.q)}`).catch(() => ({}));
         const deHilo = new Set((hilos.messages || []).map((m) => m.threadId));
-        const ids = [...new Set([...(ex.messages || []).map((m) => m.id), ...enBandeja.filter((m) => deHilo.has(m.threadId)).map((m) => m.id)])];
+        const ids = [...new Set([...(ex.messages || []).map((m) => m.id), ...(dobles.messages || []).map((m) => m.id), ...enBandeja.filter((m) => deHilo.has(m.threadId)).map((m) => m.id)])];
         if (ids.length) { await gm("/messages/batchModify", { method: "POST", body: JSON.stringify({ ids, addLabelIds: [label.id], removeLabelIds: [...quitar, ...(a.soloBandeja ? [] : ["SPAM"]), ...sacarIds] }) }).catch(() => {}); movidos += ids.length; }
       }
       return json({ ok: true, movidos });
