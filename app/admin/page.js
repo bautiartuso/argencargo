@@ -21305,7 +21305,7 @@ function LclFclPanel({token,onSelectOp,onNew}){
         </div>
         <div style={{flex:"1 1 0",minWidth:0,width:celu?"100%":undefined}}>
           <p style={H5}>Papeles</p>
-          {ren("Documentos",o.docs_confirmed_at?col("#4ade80",`confirmados ${fd(o.docs_confirmed_at)}`):col("#fbbf24","sin confirmar"))}
+          {ren("Documentos",o.docs_confirmed_at?col("#4ade80",`confirmados ${fd(o.docs_confirmed_at)}`):p===0?col("#fbbf24","sin confirmar"):tenue("—"))}
           {ren("Despacho",o.cleared_customs_at?col("#4ade80",`liberada ${fdY(o.cleared_customs_at)}`):p===2?col(dAd!=null&&dAd>7?"#f87171":"#fff",dAd!=null?`${dAd} d en aduana`:"en aduana"):tenue("—"))}
           {cts.length>0&&<div style={{padding:"9px 0",borderTop:"1px solid rgba(255,255,255,0.06)"}}><FclResumen conts={cts}/></div>}
           <div style={{borderTop:"1px solid rgba(255,255,255,0.06)",paddingTop:9}}><FacturasMaritimas plano token={token} op={o} docs={factsDe(o.id)} onCambio={recargarFacts}/></div>
