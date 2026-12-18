@@ -13495,8 +13495,11 @@ function BotonesPresupuesto({o,items,pkgs,token,onAereo,aereoBusy}){
       const full=Array.isArray(opR)&&opR[0]?{...o,...opR[0]}:o;
       const base={o:full,items,pkgs,tarifas:Array.isArray(tar)?tar:[],config,overrides:Array.isArray(ovr)?ovr:[],client:Array.isArray(cl)?cl[0]:null};
       const sinNcm=items.some(it=>!isValidNcmCode(it.ncm_code));
-      const claves=["aereo_a_china",...(!(cbm>0)?[]:o.origin==="USA"||cbm<0.5?["maritimo_b"]:["maritimo_a_china","maritimo_b"])];
-      const out=claves.map(clave=>{try{return clave==="maritimo_a_china"&&sinNcm?{clave,corto:VIAS_COTIZAR[clave].corto,falta:"falta la NCM"}:cotizarOpPorVia({...base,clave});}catch(e){console.error("cotizar",clave,e);return clave==="aereo_a_china"?{clave,corto:VIAS_COTIZAR[clave].corto,total:null}:null;}}).filter(Boolean);
+      // LCL/FCL se ofrece desde 0,5 m³: con menos igual se muestra, apagado y con el volumen, para que se
+      // vea por qué no está (18/12/2026). Desde USA no existe.
+      const pocoVol=cbm>0&&cbm<0.5&&o.origin!=="USA";
+      const claves=["aereo_a_china",...(!(cbm>0)?[]:o.origin==="USA"?["maritimo_b"]:pocoVol?["maritimo_b","maritimo_a_china"]:["maritimo_a_china","maritimo_b"])];
+      const out=claves.map(clave=>{try{return clave==="maritimo_a_china"&&pocoVol?{clave,corto:VIAS_COTIZAR[clave].corto,falta:`${cbm.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} m³, va desde 0,5`,porque:"LCL/FCL se ofrece desde 0,5 m³"}:clave==="maritimo_a_china"&&sinNcm?{clave,corto:VIAS_COTIZAR[clave].corto,falta:"falta la NCM"}:cotizarOpPorVia({...base,clave});}catch(e){console.error("cotizar",clave,e);return clave==="aereo_a_china"?{clave,corto:VIAS_COTIZAR[clave].corto,total:null}:null;}}).filter(Boolean);
       if(vivo)setVias(out);
     }catch(e){console.error("cotizar vías",e);if(vivo)setVias([{clave:"aereo_a_china",corto:"Presupuesto",total:null}]);}
   })();return()=>{vivo=false;};},[firma,token]);
@@ -13505,7 +13508,7 @@ function BotonesPresupuesto({o,items,pkgs,token,onAereo,aereoBusy}){
   return <>{lista.map(v=>{
     const aereo=v.clave==="aereo_a_china";const ocupado=aereo&&aereoBusy;
     const monto=v.cargando?"…":v.falta||(v.total==null?"PDF":usdT(v.total));
-    return <button key={v.clave} type="button" disabled={!!v.falta||ocupado} onClick={(e)=>{e.stopPropagation();if(aereo)onAereo?.();else if(v.datos)abrirCotizacionPdf(v.datos);}} title={v.falta?"Clasificá la NCM de todos los productos para cotizar esta vía":aereo?"Abrir el PDF del presupuesto aéreo (clasifica la NCM que falte)":"Abrir el PDF de la cotización por esta vía"} style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:`1px solid ${aereo?"rgba(184,149,106,0.4)":"rgba(96,165,250,0.45)"}`,background:aereo?"rgba(184,149,106,0.1)":"rgba(96,165,250,0.1)",color:aereo?GOLD_LIGHT:"#93c5fd",cursor:v.falta?"not-allowed":ocupado?"wait":"pointer",opacity:v.falta||ocupado?0.55:1,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{aereo?"✈️":"🚢"} {ocupado?"Clasificando y generando…":<>{v.corto} · {monto}</>}</button>;})}</>;
+    return <button key={v.clave} type="button" disabled={!!v.falta||ocupado} onClick={(e)=>{e.stopPropagation();if(aereo)onAereo?.();else if(v.datos)abrirCotizacionPdf(v.datos);}} title={v.falta?(v.porque||"Clasificá la NCM de todos los productos para cotizar esta vía"):aereo?"Abrir el PDF del presupuesto aéreo (clasifica la NCM que falte)":"Abrir el PDF de la cotización por esta vía"} style={{padding:"6px 12px",fontSize:11,fontWeight:700,borderRadius:6,border:`1px solid ${aereo?"rgba(184,149,106,0.4)":"rgba(96,165,250,0.45)"}`,background:aereo?"rgba(184,149,106,0.1)":"rgba(96,165,250,0.1)",color:aereo?GOLD_LIGHT:"#93c5fd",cursor:v.falta?"not-allowed":ocupado?"wait":"pointer",opacity:v.falta||ocupado?0.55:1,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{aereo?"✈️":"🚢"} {ocupado?"Clasificando y generando…":aereo?monto:<>{v.corto} · {monto}</>}</button>;})}</>;
 }
 function AgentsPanel({token}){
   // Persistimos también la sub-tab (depósito/vuelos/cc agentes/...) y el vuelo seleccionado
