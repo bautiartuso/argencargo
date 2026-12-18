@@ -498,7 +498,11 @@ export async function GET(req) {
       try {
         await fetch(`${BASE_URL}/api/notify`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.CRON_SECRET}` }, body: JSON.stringify({ op_id: op.id, trigger: "cerrada" }) });
       } catch (e) { console.error("[bot-entregas] notify cerrada", op.operation_code, e.message); }
-      await sb(`/operations?id=eq.${op.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sent_notifications: { ...(op.sent_notifications || {}), auto_close_notified: new Date().toISOString() } }) });
+      // Se vuelve a leer: /api/notify acaba de anotar email_cerrada y con la copia de antes se lo pisaba
+      // (el mail salía pero la op quedaba como si nunca se hubiera avisado el cierre).
+      const fresca = await sb(`/operations?id=eq.${op.id}&select=sent_notifications`);
+      const sn = (Array.isArray(fresca.body) && fresca.body[0]?.sent_notifications) || op.sent_notifications || {};
+      await sb(`/operations?id=eq.${op.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ sent_notifications: { ...sn, auto_close_notified: new Date().toISOString() } }) });
     }
   } catch (e) { console.error("[bot-entregas] auto-cerradas", e.message); }
 
