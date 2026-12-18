@@ -290,6 +290,13 @@ export async function POST(req) {
       return Response.json({ skipped: "ri_entrega_directa" });
     }
 
+    // Marítimo LCL/FCL (18/12/2026): el mail de depósito le pide al cliente que cargue la mercadería en el
+    // portal, que es el circuito del aéreo. En LCL/FCL la carga la arma Argencargo: no se manda solo.
+    // Desde la op se puede mandar igual a mano (force).
+    if (trigger === "deposito" && op.channel === "maritimo_blanco" && !force) {
+      return Response.json({ skipped: "maritimo_lclfcl" });
+    }
+
     // Presupuesto en USD 0: el cliente vería "total 0" en el link y el bot le diría que no debe
     // nada (AC-0039, 08/09: aéreo A sin productos cargados). Se frena salvo que el admin lo
     // confirme (allow_zero) — ej. BAUART, que a veces va gratis.

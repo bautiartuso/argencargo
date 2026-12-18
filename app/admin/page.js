@@ -41,7 +41,8 @@ const MktHistorias=dynamic(()=>import("../crm/_marketing").then(m=>m.HistoriasPa
 const MktBlog=dynamic(()=>import("../crm/_marketing").then(m=>m.BlogPanel),{ssr:false});
 import FclContenedoresTab, { FclResumen } from "./components/FclContenedores";
 import FacturasMaritimas from "./components/FacturasMaritimas";
-import { listarFacturasMaritimas } from "../../lib/legajo";
+import PapelesProveedor from "./components/PapelesProveedor";
+import { listarPapelesMaritimos, TIPOS_PROVEEDOR } from "../../lib/legajo";
 import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
 import { DOLARIZACION_EMBED, difCambioCobro, dolarizacionDe, faltaDolarizar } from "../../lib/cobro-dolarizado";
@@ -21138,7 +21139,7 @@ const presuManualMaritimo=(ships,importeDe)=>{
 // tarjeta por operación con el riel de avance, la fecha que importa, la carga y la plata.
 function LclFclPanel({token,onSelectOp,onNew}){
   const celu=useEsCelu();
-  const [ops,setOps]=useState([]);const [items,setItems]=useState([]);const [pkgs,setPkgs]=useState([]);const [eventos,setEventos]=useState([]);const [conts,setConts]=useState([]);const [facts,setFacts]=useState([]);const [pagos,setPagos]=useState({});const [sel,setSel]=useState(null);
+  const [ops,setOps]=useState([]);const [items,setItems]=useState([]);const [pkgs,setPkgs]=useState([]);const [eventos,setEventos]=useState([]);const [conts,setConts]=useState([]);const [facts,setFacts]=useState([]);const [pagos,setPagos]=useState({});const [etqs,setEtqs]=useState({});const [sel,setSel]=useState(null);
   const [lo,setLo]=useState(true);const [filtro,setFiltro]=useState("curso");const [abierta,setAbierta]=useState(null);const [q,setQ]=useState("");
   const load=async(silencioso)=>{
     if(!silencioso)setLo(true);
@@ -21149,17 +21150,19 @@ function LclFclPanel({token,onSelectOp,onNew}){
     const todos=[...ids,...idsCerr];
     if(todos.length){
       const f=`?operation_id=in.(${todos.join(",")})`;
-      const [it,pk,ev,ct,fa,pg]=await Promise.all([
+      const [it,pk,ev,ct,fa,pg,eq]=await Promise.all([
         dq("operation_items",{token,filters:`${f}&select=id,operation_id,description,ncm_code,quantity,unit_price_usd,import_duty_rate,statistics_rate,iva_rate,iva_additional_rate,iigg_rate,iibb_rate&order=created_at.asc`}),
         dq("operation_packages",{token,filters:`${f}&select=id,operation_id,length_cm,width_cm,height_cm,gross_weight_kg,quantity`}),
         dq("tracking_events",{token,filters:`${f}&select=operation_id,title,description,occurred_at,source&order=occurred_at.desc&limit=400`}),
         dq("operation_containers",{token,filters:`${f}&select=*&order=created_at.asc`}).catch(()=>[]),
-        listarFacturasMaritimas(token,todos).catch(()=>[]),
+        listarPapelesMaritimos(token,todos).catch(()=>[]),
         dq("operation_client_payments",{token,filters:`${f}&select=operation_id,amount_usd`}).catch(()=>[]),
+        dq("lcl_etiquetas",{token,filters:`${f}&descartada_at=is.null&select=operation_id,generated_at`}).catch(()=>[]),
       ]);
+      const eqs={};for(const x of (Array.isArray(eq)?eq:[]))if(x.generated_at)eqs[x.operation_id]=x.generated_at;setEtqs(eqs);
       const sumas={};for(const x of (Array.isArray(pg)?pg:[]))sumas[x.operation_id]=(sumas[x.operation_id]||0)+Number(x.amount_usd||0);setPagos(sumas);
       setItems(Array.isArray(it)?it:[]);setPkgs(Array.isArray(pk)?pk:[]);setEventos(Array.isArray(ev)?ev:[]);setConts(Array.isArray(ct)?ct:[]);setFacts(Array.isArray(fa)?fa:[]);
-    } else {setItems([]);setPkgs([]);setEventos([]);setConts([]);setFacts([]);setPagos({});}
+    } else {setItems([]);setPkgs([]);setEventos([]);setConts([]);setFacts([]);setPagos({});setEtqs({});}
     setLo(false);
   };
   useEffect(()=>{load();},[token]);
@@ -21175,22 +21178,29 @@ function LclFclPanel({token,onSelectOp,onNew}){
   const itemsDe=id=>items.filter(i=>i.operation_id===id);
   const pkgsDe=id=>pkgs.filter(p=>p.operation_id===id);
   const contsDe=id=>conts.filter(c=>c.operation_id===id);
-  const factsDe=id=>facts.filter(c=>c.operation_id===id);
+  const factsDe=id=>facts.filter(c=>c.operation_id===id&&c.tipo==="factura_maritima");
+  // Papeles del proveedor chino (factura y packing list): hacen falta para embarcar.
+  const provDe=id=>facts.filter(c=>c.operation_id===id&&TIPOS_PROVEEDOR[c.tipo]);
+  const faltaProv=id=>{const d=provDe(id);return Object.keys(TIPOS_PROVEEDOR).filter(t=>!d.some(x=>x.tipo===t));};
   // Solo las facturas, sin recargar todo el panel (después de subir o quitar una).
-  const recargarFacts=async()=>{const ids=ops.map(x=>x.id);const fa=await listarFacturasMaritimas(token,ids).catch(()=>null);if(Array.isArray(fa))setFacts(fa);};
+  const recargarFacts=async()=>{const ids=ops.map(x=>x.id);const fa=await listarPapelesMaritimos(token,ids).catch(()=>null);if(Array.isArray(fa))setFacts(fa);};
   const cbmDe=(o)=>{const ps=pkgsDe(o.id);const c=ps.reduce((s,p)=>s+(p.length_cm&&p.width_cm&&p.height_cm?(p.length_cm*p.width_cm*p.height_cm/1e6)*Number(p.quantity||1):0),0);return c>0?c:Number(o.cbm||0);};
   const kgDe=(o)=>pkgsDe(o.id).reduce((s,p)=>s+Number(p.gross_weight_kg||0)*Number(p.quantity||1),0);
   const fobDe=(o)=>{const f=itemsDe(o.id).reduce((s,i)=>s+Number(i.unit_price_usd||0)*Number(i.quantity||1),0);return f>0?f:Number(o.declared_value_usd||o.merchandise_value_usd||0);};
   const ultimoEv=(id)=>eventos.find(e=>e.operation_id===id&&!(e.source==="internal"&&/^Estado actualizado/.test(e.title||"")));
   const costoReal=(o)=>Number(o.cost_flete||0)+Number(o.cost_impuestos_reales||0)+Number(o.cost_gasto_documental||0)+Number(o.cost_flete_local||0)+Number(o.cost_otros||0)+Number(o.cost_seguro||0);
 
-  // Riel de avance: 4 pasos. Cada op está en uno; los anteriores quedan "hechos". El arribo
+  // Riel de avance: 5 pasos. Cada op está en uno; los anteriores quedan "hechos". El arribo
   // (status arribo_argentina) cuenta como aduana: para marítimo no hay "arribó sin despachar".
-  const PASOS=[{k:"prep",l:"Preparación"},{k:"agua",l:"En el agua"},{k:"aduana",l:"Aduana"},{k:"entrega",l:"Entrega"}];
-  const pasoDe=(o)=>o.status==="operacion_cerrada"?4:o.status==="entregada"?3:(o.status==="en_aduana"||o.status==="arribo_argentina")?2:o.status==="en_transito"?1:0;
-  const fechaPaso=(o,i)=>[o.docs_confirmed_at||o.created_at,o.dispatched_at,o.arrived_in_argentina_at||o.cleared_customs_at,o.delivery_completed_at||o.closed_at][i];
+  // Preparación = se armó el etiquetado y la carga todavía está en el proveedor (status pendiente).
+  // En depósito (18/12/2026) = llegó al depósito de China (en_deposito_origen / en_preparacion): ahí se
+  // adjuntan la factura y el packing list del proveedor.
+  const PASOS=[{k:"prep",l:"Preparación"},{k:"dep",l:"En depósito"},{k:"agua",l:"En el agua"},{k:"aduana",l:"Aduana"},{k:"entrega",l:"Entrega"}];
+  const pasoDe=(o)=>o.status==="operacion_cerrada"?5:o.status==="entregada"?4:(o.status==="en_aduana"||o.status==="arribo_argentina")?3:o.status==="en_transito"?2:(o.status==="en_deposito_origen"||o.status==="en_preparacion")?1:0;
+  const fechaDep=(o)=>(eventos.find(e=>e.operation_id===o.id&&e.title==="Estado actualizado a en_deposito_origen")||eventos.find(e=>e.operation_id===o.id&&e.title==="Estado actualizado a en_preparacion"))?.occurred_at||null;
+  const fechaPaso=(o,i)=>[o.docs_confirmed_at||o.created_at,fechaDep(o),o.dispatched_at,o.arrived_in_argentina_at||o.cleared_customs_at,o.delivery_completed_at||o.closed_at][i];
   const activa=o=>!["operacion_cerrada","cancelada"].includes(o.status);
-  const COLS_PASO={0:"#a78bfa",1:"#60a5fa",2:"#fb923c",3:"#22c55e",4:"#10b981"};
+  const COLS_PASO={0:"#a78bfa",1:"#2dd4bf",2:"#60a5fa",3:"#fb923c",4:"#22c55e",5:"#10b981"};
   const enFiltro=(o,k)=>k==="curso"?activa(o):k==="cerrada"?o.status==="operacion_cerrada":activa(o)&&pasoDe(o)===Number(k);
   const qn=q.trim().toLowerCase();
   const enCurso=ops.filter(activa);
@@ -21201,7 +21211,8 @@ function LclFclPanel({token,onSelectOp,onNew}){
     if(pasoDe(o)===0&&!o.docs_confirmed_at)l.push(["Docs sin confirmar","#fbbf24"]);
     if(cbmDe(o)===0)l.push(["Sin medidas","#fbbf24"]);
     if(activa(o)&&Number(o.budget_total||0)===0)l.push(["Sin presupuesto","#f87171"]);
-    if(pasoDe(o)>=3&&!o.is_collected)l.push(["Falta cobrar","#fbbf24"]);
+    if(pasoDe(o)>=1&&pasoDe(o)<=3){const fp=faltaProv(o.id);if(fp.length===2)l.push(["Faltan factura y packing","#fbbf24"]);else if(fp.length)l.push([fp[0]==="factura_proveedor"?"Falta la factura del proveedor":"Falta el packing list","#fbbf24"]);}
+    if(pasoDe(o)>=4&&!o.is_collected)l.push(["Falta cobrar","#fbbf24"]);
     return l;};
 
   const pill=(txt,color,extra={})=><span style={{fontSize:10,fontWeight:800,letterSpacing:"0.05em",textTransform:"uppercase",padding:"2px 8px",borderRadius:999,color,background:`${color}1f`,border:`1px solid ${color}55`,whiteSpace:"nowrap",...extra}}>{txt}</span>;
@@ -21209,7 +21220,7 @@ function LclFclPanel({token,onSelectOp,onNew}){
 
   // Riel de avance de una op
   const Riel=({o})=>{const p=pasoDe(o);const col=COLS_PASO[p];return <div style={{display:"flex",alignItems:"flex-start",gap:0,minWidth:0}}>
-    {PASOS.map((s,i)=>{const hecho=i<p||p===4;const actual=i===p;const f=fechaPaso(o,i);return <div key={s.k} style={{flex:"1 1 0",minWidth:0,display:"flex",flexDirection:"column",alignItems:i===0?"flex-start":i===PASOS.length-1?"flex-end":"center",position:"relative"}}>
+    {PASOS.map((s,i)=>{const hecho=i<p||p===5;const actual=i===p;const f=fechaPaso(o,i);return <div key={s.k} style={{flex:"1 1 0",minWidth:0,display:"flex",flexDirection:"column",alignItems:i===0?"flex-start":i===PASOS.length-1?"flex-end":"center",position:"relative"}}>
       <div style={{display:"flex",alignItems:"center",width:"100%"}}>
         {i>0&&<div style={{flex:1,height:2,background:hecho||actual?col:"rgba(255,255,255,0.1)",opacity:hecho||actual?0.9:1}}/>}
         <div style={{width:actual?14:10,height:actual?14:10,borderRadius:"50%",background:hecho?col:actual?col:"rgba(255,255,255,0.12)",boxShadow:actual?`0 0 0 4px ${col}33`:"none",flexShrink:0}}/>
@@ -21219,6 +21230,20 @@ function LclFclPanel({token,onSelectOp,onNew}){
     </div>;})}
   </div>;};
 
+  // «Llegó al depósito»: pasa de Preparación a En depósito. No le avisa nada al cliente (el mail de
+  // depósito es del aéreo: /api/notify lo saltea en LCL/FCL).
+  const [pasando,setPasando]=useState(null);
+  const llegoDeposito=async(o)=>{
+    if(pasando||o.status!=="pendiente")return;
+    if(!await confirmDialog(`¿${o.operation_code} llegó al depósito?`))return;
+    setPasando(o.id);
+    const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}&status=eq.pendiente`,body:{status:"en_deposito_origen"}});
+    setPasando(null);
+    if(!Array.isArray(r)||r.length===0){toast("No se pudo guardar","error");return;}
+    setOps(p=>p.map(x=>x.id===o.id?{...x,status:"en_deposito_origen"}:x));
+    load(true);
+  };
+
   // Guardar la ETA desde la fila (sin abrir la op).
   const guardarEta=async(o,v)=>{const eta=v||null;setOps(p=>p.map(x=>x.id===o.id?{...x,eta}:x));await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body:{eta}});};
 
@@ -21227,13 +21252,14 @@ function LclFclPanel({token,onSelectOp,onNew}){
   // Sin cajas: líneas finas. En el celular la lista ocupa la pantalla y la ficha se abre encima.
   // Las etapas van de la más urgente a la menos; las vacías no se muestran.
   const SECCIONES=[
-    {k:2,l:"Aduana",c:"#fb923c",ord:(a,b)=>String(a.arrived_in_argentina_at||"").localeCompare(String(b.arrived_in_argentina_at||""))},
-    {k:1,l:"En el agua",c:"#60a5fa",ord:(a,b)=>String(a.eta||"9999").localeCompare(String(b.eta||"9999"))},
+    {k:3,l:"Aduana",c:"#fb923c",ord:(a,b)=>String(a.arrived_in_argentina_at||"").localeCompare(String(b.arrived_in_argentina_at||""))},
+    {k:2,l:"En el agua",c:"#60a5fa",ord:(a,b)=>String(a.eta||"9999").localeCompare(String(b.eta||"9999"))},
+    {k:1,l:"En depósito",c:"#2dd4bf",ord:(a,b)=>String(fechaDep(a)||"").localeCompare(String(fechaDep(b)||""))},
     {k:0,l:"Preparación",c:"#a78bfa",ord:(a,b)=>String(b.created_at||"").localeCompare(String(a.created_at||""))},
-    {k:3,l:"Entrega",c:"#22c55e",ord:(a,b)=>String(b.delivery_completed_at||"").localeCompare(String(a.delivery_completed_at||""))},
+    {k:4,l:"Entrega",c:"#22c55e",ord:(a,b)=>String(b.delivery_completed_at||"").localeCompare(String(a.delivery_completed_at||""))},
   ];
-  const CERRADA={k:4,l:"Cerrada",c:"#10b981"};
-  const secDe=(o)=>o.status==="operacion_cerrada"?CERRADA:(SECCIONES.find(s=>s.k===pasoDe(o))||SECCIONES[2]);
+  const CERRADA={k:5,l:"Cerrada",c:"#10b981"};
+  const secDe=(o)=>o.status==="operacion_cerrada"?CERRADA:(SECCIONES.find(s=>s.k===pasoDe(o))||SECCIONES.find(s=>s.k===0));
   const Tx=({children,color="#fff",size=13,w=700,mono,style={}})=><span style={{fontSize:size,fontWeight:w,color,fontFamily:mono?"'JetBrains Mono',monospace":undefined,fontVariantNumeric:"tabular-nums",...style}}>{children}</span>;
   const Sub=({children,color="rgba(255,255,255,0.45)"})=><span style={{display:"block",fontSize:11.5,color,marginTop:2,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{children}</span>;
   const nombre=(o)=>{const c=o.clients||{};return `${c.first_name||""} ${c.last_name||""}`.trim()||c.client_code||"—";};
@@ -21243,11 +21269,14 @@ function LclFclPanel({token,onSelectOp,onNew}){
   const faltaDe=(o)=>o.is_collected?0:Math.round(Math.max(0,Number(o.budget_total||0)+Number(o.debt_applied_usd||0)-Number(o.total_anticipos||0)-Number(o.credit_applied_usd||0)-Number(o.discount_applied_usd||0)-pagadoDe(o))*100)/100;
   // Lo que se lee en la lista debajo del nombre: lo que falta, o la fecha que importa en esa etapa.
   const clave=(o)=>{const p=pasoDe(o);
-    if(p===4)return [o.closed_at?`Cerrada ${fdY(o.closed_at)}`:"Cerrada",null];
-    if(p===3)return o.is_collected?["Cerrar","#4ade80"]:[`Cobrar ${usd0(faltaDe(o))}`,"#fbbf24"];
-    if(p===2){const d=dias(o.arrived_in_argentina_at);return [d!=null?`${d} d en aduana`:"En aduana",d!=null&&d>7?"#f87171":null];}
-    if(p===1){const e=etaDias(o);return e==null?["Falta la ETA","#fbbf24"]:e<0?[`Atrasada ${-e} d`,"#f87171"]:[e===0?"Llega hoy":`Llega en ${e} d`,null];}
-    const al=alertas(o);return al.length?[al[0][0],al[0][1]]:[`Creada ${fd(o.created_at)}`,null];};
+    if(p===5)return [o.closed_at?`Cerrada ${fdY(o.closed_at)}`:"Cerrada",null];
+    if(p===4)return o.is_collected?["Cerrar","#4ade80"]:[`Cobrar ${usd0(faltaDe(o))}`,"#fbbf24"];
+    if(p===3){const d=dias(o.arrived_in_argentina_at);return [d!=null?`${d} d en aduana`:"En aduana",d!=null&&d>7?"#f87171":null];}
+    if(p===2){const e=etaDias(o);return e==null?["Falta la ETA","#fbbf24"]:e<0?[`Atrasada ${-e} d`,"#f87171"]:[e===0?"Llega hoy":`Llega en ${e} d`,null];}
+    const al=alertas(o);
+    if(p===1){const fp=al.find(x=>/^Falta(n)? (la factura|el packing|factura)/.test(x[0]));const fdp=fechaDep(o);return fp?[fp[0],fp[1]]:al.length?[al[0][0],al[0][1]]:[fdp?`En depósito desde ${fd(fdp)}`:"En depósito",null];}
+    if(!etqs[o.id])return ["Sin etiquetas","#fbbf24"];
+    return al.length?[al[0][0],al[0][1]]:[`Etiquetas ${fd(etqs[o.id])}`,null];};
 
   const cerradas=ops.filter(o=>o.status==="operacion_cerrada").sort((a,b)=>String(b.closed_at||"").localeCompare(String(a.closed_at||""))).slice(0,30);
   const buscadas=qn?ops.filter(o=>`${o.operation_code} ${o.clients?.client_code||""} ${o.clients?.first_name||""} ${o.clients?.last_name||""} ${o.description||""}`.toLowerCase().includes(qn)):null;
@@ -21284,11 +21313,14 @@ function LclFclPanel({token,onSelectOp,onNew}){
       {celu&&<div style={{marginBottom:14}}>{linkTxt("← Volver",()=>setSel(null),"rgba(255,255,255,0.7)")}</div>}
       <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:16,flexWrap:"wrap"}}>
         <div style={{minWidth:0,flex:"1 1 260px"}}>
-          <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Tx mono color={GOLD_LIGHT} size={13} w={800}>{o.operation_code}</Tx>{COND[c.tax_condition]&&pill(COND[c.tax_condition],"rgba(255,255,255,0.55)")}{o.maritime_mode==="fcl"&&pill("FCL","#8CC8F5")}{o.lost_in_customs_at&&pill("Retenida","#f87171")}{p===4&&pill("Cerrada","#10b981")}</div>
+          <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}><Tx mono color={GOLD_LIGHT} size={13} w={800}>{o.operation_code}</Tx>{COND[c.tax_condition]&&pill(COND[c.tax_condition],"rgba(255,255,255,0.55)")}{o.maritime_mode==="fcl"&&pill("FCL","#8CC8F5")}{o.lost_in_customs_at&&pill("Retenida","#f87171")}{p===5&&pill("Cerrada","#10b981")}</div>
           <h2 style={{margin:"6px 0 0",fontSize:celu?20:22,fontWeight:800,color:"#fff",letterSpacing:"-0.01em"}}>{nombre(o)}</h2>
           <p style={{margin:"3px 0 0",fontSize:13,color:"rgba(255,255,255,0.5)"}}>{o.description||"Sin descripción"}{its.length?` · ${its.length} producto${its.length!==1?"s":""} · ${ncms.length} ${ncms.length!==1?"posiciones":"posición"}`:""}</p>
         </div>
-        {btn("Abrir la operación →",()=>onSelectOp(o),{color:"#0A1628",bg:GOLD_GRADIENT,border:"transparent",h:36})}
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
+          {p===0&&btn(pasando===o.id?"Guardando…":"Llegó al depósito",()=>llegoDeposito(o),{color:"#5eead4",bg:"rgba(45,212,191,0.08)",border:"rgba(45,212,191,0.4)",h:36})}
+          {btn("Abrir la operación →",()=>onSelectOp(o),{color:"#0A1628",bg:GOLD_GRADIENT,border:"transparent",h:36})}
+        </div>
       </div>
       <div style={{margin:"22px 0 4px"}}><Riel o={o}/></div>
       {al.length>0&&<div style={{display:"flex",gap:14,flexWrap:"wrap",marginTop:14}}>{al.map(([t,c2],i)=><span key={i} style={{fontSize:12.5,fontWeight:700,color:c2,display:"inline-flex",alignItems:"center",gap:6}}>{punto(c2,6)}{t}</span>)}</div>}
@@ -21299,14 +21331,17 @@ function LclFclPanel({token,onSelectOp,onNew}){
           {ren("Bultos",ps.length?`${ps.reduce((s,x)=>s+Number(x.quantity||1),0)}${kg>0?` · ${n0(kg)} kg`:""}`:tenue("sin bultos"))}
           {ren("Valor FOB",fob>0?usd0(fob):tenue("—"))}
           {o.dispatched_at&&ren("Embarcó",fdY(o.dispatched_at))}
-          {p<=1?ren("ETA",<span style={{display:"inline-flex",alignItems:"center",gap:10}}>{etaTxt&&<span style={{fontSize:11.5,fontWeight:600,color:"#8CC8F5"}}>{etaTxt}</span>}<span style={{width:124,display:"inline-block"}}><DatePicker small value={o.eta?String(o.eta).slice(0,10):""} onChange={v=>guardarEta(o,v)} placeholder="sin ETA"/></span></span>)
+          {p>=1&&ren("En depósito",fechaDep(o)?fdY(fechaDep(o)):p===1?"sí":tenue("—"))}
+          {p<=2?ren("ETA",<span style={{display:"inline-flex",alignItems:"center",gap:10}}>{etaTxt&&<span style={{fontSize:11.5,fontWeight:600,color:"#8CC8F5"}}>{etaTxt}</span>}<span style={{width:124,display:"inline-block"}}><DatePicker small value={o.eta?String(o.eta).slice(0,10):""} onChange={v=>guardarEta(o,v)} placeholder="sin ETA"/></span></span>)
             :o.arrived_in_argentina_at?ren("Arribó",fdY(o.arrived_in_argentina_at)):o.eta?ren("ETA",fdY(o.eta)):null}
-          {p>=3&&ren("Entregada",o.delivery_completed_at?fdY(o.delivery_completed_at):tenue("—"))}
+          {p>=4&&ren("Entregada",o.delivery_completed_at?fdY(o.delivery_completed_at):tenue("—"))}
         </div>
         <div style={{flex:"1 1 0",minWidth:0,width:celu?"100%":undefined}}>
           <p style={H5}>Papeles</p>
+          {p<=1&&ren("Etiquetas",etqs[o.id]?col("#4ade80",`generadas ${fd(etqs[o.id])}`):col("#fbbf24","sin generar"))}
+          <PapelesProveedor token={token} op={o} docs={provDe(o.id)} avisar={p>=1&&p<=3} onCambio={recargarFacts}/>
           {ren("Documentos",o.docs_confirmed_at?col("#4ade80",`confirmados ${fd(o.docs_confirmed_at)}`):p===0?col("#fbbf24","sin confirmar"):tenue("—"))}
-          {ren("Despacho",o.cleared_customs_at?col("#4ade80",`liberada ${fdY(o.cleared_customs_at)}`):p===2?col(dAd!=null&&dAd>7?"#f87171":"#fff",dAd!=null?`${dAd} d en aduana`:"en aduana"):tenue("—"))}
+          {ren("Despacho",o.cleared_customs_at?col("#4ade80",`liberada ${fdY(o.cleared_customs_at)}`):p===3?col(dAd!=null&&dAd>7?"#f87171":"#fff",dAd!=null?`${dAd} d en aduana`:"en aduana"):tenue("—"))}
           {cts.length>0&&<div style={{padding:"9px 0",borderTop:"1px solid rgba(255,255,255,0.06)"}}><FclResumen conts={cts}/></div>}
           <div style={{borderTop:"1px solid rgba(255,255,255,0.06)",paddingTop:9}}><FacturasMaritimas plano token={token} op={o} docs={factsDe(o.id)} onCambio={recargarFacts}/></div>
         </div>

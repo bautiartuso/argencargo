@@ -129,9 +129,9 @@ async function runReminders(req) {
   const threeDaysAgo = new Date(Date.now() - 3 * 86400000).toISOString();
   const results = { reminder_consolidation: [], reminder_docs: [] };
 
-  // 1) Consolidación pendiente
+  // 1) Consolidación pendiente (el LCL/FCL queda afuera: su etapa «En depósito» no pasa por el portal)
   const ops1 = await sb(
-    `/rest/v1/operations?status=eq.en_deposito_origen&consolidation_confirmed=eq.false&updated_at=lte.${threeDaysAgo}&select=id,operation_code,description,sent_notifications,clients(first_name,email)`
+    `/rest/v1/operations?status=eq.en_deposito_origen&channel=neq.maritimo_blanco&consolidation_confirmed=eq.false&updated_at=lte.${threeDaysAgo}&select=id,operation_code,description,sent_notifications,clients(first_name,email)`
   );
   if (Array.isArray(ops1)) {
     for (const op of ops1) {
@@ -143,7 +143,7 @@ async function runReminders(req) {
 
   // 2) Docs pendientes
   const ops2 = await sb(
-    `/rest/v1/operations?status=eq.en_preparacion&updated_at=lte.${threeDaysAgo}&select=id,operation_code,description,sent_notifications,clients(first_name,email),operation_items(id)`
+    `/rest/v1/operations?status=eq.en_preparacion&channel=neq.maritimo_blanco&updated_at=lte.${threeDaysAgo}&select=id,operation_code,description,sent_notifications,clients(first_name,email),operation_items(id)`
   );
   if (Array.isArray(ops2)) {
     for (const op of ops2) {
