@@ -321,6 +321,8 @@ export default function PresupuestoPage({ params }) {
         setState({ loading: false, error: null, data: d });
         setOperacion(d.operacion || null); setCuenta(d.cuenta || null);
         if (d.quote.selected) setElegido(d.quote.selected);
+        // El número también en la pestaña: con varias cotizaciones abiertas se distinguen.
+        if (d.quote.numero) document.title = `${d.quote.numero} · Argencargo`;
       })
       .catch((e) => setState({ loading: false, error: e.message, data: null }));
   }, [token]);
@@ -415,14 +417,18 @@ export default function PresupuestoPage({ params }) {
         <div className="pz-head">
           <div className="pz-head-top">
             <img src={LOGO} alt="Argencargo" style={{ height: 34, width: "auto" }} />
-            {q.expires_at && !yaAceptada && (
-              <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: vencida ? "#fca5a5" : "rgba(232,208,152,0.75)" }}>
-                {vencida ? "Vencida" : `Válida hasta ${fmtDate(q.expires_at)}`}
-              </span>
-            )}
+            {/* Número de la cotización (18/12/2026): es con lo que se la busca después en el panel. */}
+            <div style={{ textAlign: "right", minWidth: 0 }}>
+              {q.numero && <div style={{ fontFamily: "'JetBrains Mono','SF Mono',ui-monospace,monospace", fontSize: 15, fontWeight: 800, letterSpacing: "0.05em", color: "#fff", lineHeight: 1.2 }}>{q.numero}</div>}
+              {q.expires_at && !yaAceptada && (
+                <span style={{ display: "block", marginTop: q.numero ? 4 : 0, fontSize: 10.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: vencida ? "#fca5a5" : "rgba(232,208,152,0.75)" }}>
+                  {vencida ? "Vencida" : `Válida hasta ${fmtDate(q.expires_at)}`}
+                </span>
+              )}
+            </div>
           </div>
           <h1>{alts.length > 1 ? <>Tenés <em>{alts.length} formas</em> de traer tu carga</> : "Tu cotización"}</h1>
-          <p className="sub">{q.client_name ? `Preparada para ${q.client_name}` : "Cotización preparada a tu medida"}</p>
+          <p className="sub">{/[\p{L}\p{N}]/u.test(q.client_name || "") ? `Preparada para ${q.client_name}` : "Cotización preparada a tu medida"}</p>
           <div className="pz-rule" />
         </div>
 

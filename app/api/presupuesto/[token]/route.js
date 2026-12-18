@@ -64,6 +64,7 @@ export async function GET(_req, { params }) {
     pide,
     quote: {
       id: quote.id,
+      numero: quote.quote_number ? `AGC-${String(quote.quote_number).padStart(5, "0")}` : null,
       client_name: quote.client_name,
       client_code: quote.client_code,
       origin: quote.origin,
