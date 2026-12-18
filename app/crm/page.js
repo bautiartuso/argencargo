@@ -187,7 +187,7 @@ function Shell({ sesion, perfil, onLogout }) {
 
   let cuerpo;
   if (nav.p === "contactos") cuerpo = <Contactos ctx={ctx} />;
-  else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} />;
+  else if (nav.p === "seguimiento") cuerpo = <SeguimientoPanel token={token} ir={ir} perfil={perfil} />;
   // Calculadora y Cotizaciones: las mismas pantallas del panel, mostradas acá adentro (sin salir del CRM).
   else if (nav.p === "calculadora") cuerpo = <Marco movil={movil} titulo="Calculadora" src={`/admin?embed=calc${nav.cotizar ? `#cotizar=${nav.cotizar}` : ""}`} />;
   else if (nav.p === "cotizaciones") cuerpo = <Marco movil={movil} titulo="Cotizaciones" src={`/admin?embed=quotes${nav.cotizacion ? `&cotizacion=${nav.cotizacion}` : ""}`} />;

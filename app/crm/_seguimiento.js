@@ -9,12 +9,15 @@
 //  - El mensaje es el que escribió la IA con el análisis; si no hay uno que sirva para ese motivo, el
 //    armado con la voz de Bauti (lib/crm-mensaje.js). Se puede corregir antes de mandarlo.
 //  - "Sin contestar" abre el chat del CRM con el borrador; el resto abre WhatsApp con el texto puesto.
+//  - Primer contacto desde el número del vendedor (18/12/2026): a quien todavía no tiene chat en su
+//    línea el mensaje le sale con la presentación ("Juani de Argencargo por aca, estabas hablando con
+//    Bauti por…") y se abre WhatsApp aunque sea un "sin contestar": ese chat no está en su bandeja.
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { apodoDe } from "../../lib/apodos";
 import { toast } from "../../lib/ui";
 import DatePicker from "../components/DatePicker";
 import { hoyAR } from "../../lib/fecha-ar";
-import { mensajeBase, mensajeCola } from "../../lib/crm-mensaje";
+import { mensajeBase, mensajeCola, mensajePrimerContacto } from "../../lib/crm-mensaje";
 import { dq, dqPage, useEsCelu } from "./_compat";
 import { api, fmtTel, VISTA } from "./_comun";
 import { C, GOLD_GRADIENT, MONO } from "../gi/_base";
@@ -134,7 +137,7 @@ const CSS = `
   .sg-bus{width:100%}
 }`;
 
-function SeguimientoPanelBase({ token, ir }) {
+function SeguimientoPanelBase({ token, ir, perfil }) {
   const celu = useEsCelu();
   const [rows, setRows] = useState([]); const [lo, setLo] = useState(true); const [err, setErr] = useState("");
   const [tab, setTab] = useState("hoy"); const [q, setQ] = useState(""); const [ver, setVer] = useState(TANDA); const [verZz, setVerZz] = useState(false);
@@ -168,6 +171,30 @@ function SeguimientoPanelBase({ token, ir }) {
     if (!(margen > 0)) return { v: m.monto, t: m.montoTxt };
     return { v: m.monto * margen, t: "ganancia estimada", est: true, total: m.monto };
   };
+
+  // Quiénes ya tienen chat en el número del vendedor (los demás reciben la presentación).
+  const esVendedor = perfil?.role === "empleado" && !!perfil?.is_vendedor;
+  const [mias, setMias] = useState(null);
+  useEffect(() => {
+    if (!esVendedor) return;
+    let vivo = true;
+    (async () => {
+      const s = await api("/api/crm/conectar").catch(() => null);
+      const ids = (Array.isArray(s?.numeros) ? s.numeros : []).map((x) => String(x.phone_number_id)).filter((x) => /^[0-9]+$/.test(x));
+      const k = new Set(); const cl = new Set();
+      for (let desde = 0; ids.length; desde += 1000) {
+        const r = await dqPage("crm_contacts", { token, filters: `?phone_number_id=in.(${ids.join(",")})&select=id,client_id&order=id.asc`, desde, hasta: desde + 999 });
+        if (r.error) return;
+        for (const x of r.rows) { k.add(x.id); if (x.client_id) cl.add(x.client_id); }
+        if (r.rows.length < 1000) break;
+      }
+      if (vivo) setMias({ k, cl });
+    })();
+    return () => { vivo = false; };
+  }, [esVendedor, token]);
+  const primer = (c) => esVendedor && !!mias && c.m.tab !== "perdidos" && !(c.contact_id && mias.k.has(c.contact_id)) && !(c.id && mias.cl.has(c.id));
+  const firma = String(perfil?.apodo || "").trim() || String(perfil?.nombre || "").trim().split(/\s+/)[0] || "";
+  const mensajePara = (c) => (primer(c) ? mensajePrimerContacto({ clave: c.clave, pila: pilaDe(c), vendedor: firma, hablaba: !!c.last_msg_at || !!c.uq?.enviada, producto: c.extra?.producto || "", coti: c.m.tab === "cotizaciones", base: mensajeDe(c), vuelta: n(c.contactos) }) : mensajeDe(c));
 
   const hoy = hoyAR();
   const { por, cuenta, hechos } = useMemo(() => armarCola(rows, hoy), [rows, hoy]);
@@ -210,11 +237,11 @@ function SeguimientoPanelBase({ token, ir }) {
     return true;
   };
 
-  const textoDe = (c) => (borr[c.clave] ?? mensajeDe(c)).trim();
+  const textoDe = (c) => (borr[c.clave] ?? mensajePara(c)).trim();
   const escribir = async (c) => {
     const t = textoDe(c);
     // Lo que hay que contestar se contesta en el chat, con la conversación a la vista.
-    if (c.m.contestar && c.contact_id && ir) { ir("chats", { id: c.contact_id, borrador: t }); return; }
+    if (c.m.contestar && c.contact_id && ir && !primer(c)) { ir("chats", { id: c.contact_id, borrador: t }); return; }
     const num = waNum(c); if (!num) { toast("No tiene WhatsApp cargado", "warn"); return; }
     window.open(`https://wa.me/${num}${t ? `?text=${encodeURIComponent(t)}` : ""}`, "_blank", "noopener");
     setAbierto(null); setAcc(null);
@@ -256,7 +283,7 @@ function SeguimientoPanelBase({ token, ir }) {
       <div>
         {!perdido && <>
           <div className="sg-lb"><span>{c.m.contestar ? "Respuesta sugerida" : "Mensaje listo"}</span>{textoDe(c) && <button type="button" className="sg-lk" onClick={() => copiar(c)}>Copiar</button>}</div>
-          <textarea className="sg-msg" data-enter-libre="1" value={borr[c.clave] ?? mensajeDe(c)} onChange={(e) => setBorr((b) => ({ ...b, [c.clave]: e.target.value }))} placeholder={c.m.contestar ? "Abrí el chat para contestarle" : "Escribí el mensaje"} />
+          <textarea className="sg-msg" data-enter-libre="1" value={borr[c.clave] ?? mensajePara(c)} onChange={(e) => setBorr((b) => ({ ...b, [c.clave]: e.target.value }))} placeholder={c.m.contestar ? "Abrí el chat para contestarle" : "Escribí el mensaje"} />
         </>}
         <div className="sg-acts" style={perdido ? { marginTop: 0 } : null}>
           {c.contact_id && c.last_msg_at && ir && <button type="button" className="sg-act" onClick={() => ir("chats", { id: c.contact_id })}>Abrir el chat</button>}
@@ -352,6 +379,6 @@ function SeguimientoPanelBase({ token, ir }) {
   </div>;
 }
 
-export function SeguimientoPanel({ token, ir }) {
-  return <SeguimientoPanelBase token={token} ir={ir} />;
+export function SeguimientoPanel({ token, ir, perfil }) {
+  return <SeguimientoPanelBase token={token} ir={ir} perfil={perfil} />;
 }
