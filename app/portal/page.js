@@ -122,11 +122,11 @@ const avisarAdmin=async(token,{title,body,url="/admin"})=>{
     ]));
   }catch(e){console.error("avisar admin",e);}
 };
-const dq=async(t,{method="GET",body,token,filters=""})=>{
+const dq=async(t,{method="GET",body,token,filters="",headers})=>{
   const fresh=await ensureFreshToken(token);
   const doReq=async(tk)=>{
     // El cliente lee sin costos: select=* pasa a la lista de columnas seguras (lib/columnas-seguras).
-    const r=await fetch(`${SB_URL}/rest/v1/${t}${filtrosSeguros(t,filters,method)}`,{method,body:body?JSON.stringify(body):undefined,headers:{apikey:SB_KEY,"Content-Type":"application/json",Authorization:`Bearer ${tk}`,...(method==="POST"?{Prefer:"return=representation"}:{})}});
+    const r=await fetch(`${SB_URL}/rest/v1/${t}${filtrosSeguros(t,filters,method)}`,{method,body:body?JSON.stringify(body):undefined,headers:{apikey:SB_KEY,"Content-Type":"application/json",Authorization:`Bearer ${tk}`,...(method==="POST"?{Prefer:"return=representation"}:{}),...(headers||{})}});
     const body2=await r.json().catch(()=>null);
     return {status:r.status,body:body2};
   };
@@ -1687,7 +1687,7 @@ function printPortalCalcPdf({ch,products,pkgs,origin,client,delivCost=0,codigo})
 
 // Marítimo Carga LCL/FCL (15/12/2026): al avanzar, la operación se crea sola en el servidor con los productos y
 // bultos de la cotización. keepalive: el pedido termina aunque se abra WhatsApp encima. Las otras vías no hacen nada.
-const avanzarCotizacion=async(token,quoteId,key)=>{if(!quoteId||key!=="maritimo_a_china")return;
+const avanzarCotizacion=async(token,quoteId,key)=>{if(!quoteId||!key)return;
   try{await fetch("/api/portal/avanzar",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json",Authorization:`Bearer ${await ensureFreshToken(token)}`},body:JSON.stringify({quote_id:quoteId,channel_key:key})});}catch(e){console.error("[cotizaciones] avanzar:",e?.message||e);}};
 function CalculatorPage({token,client,preset}){
   const {t}=useT();
@@ -2002,7 +2002,7 @@ function CalculatorPage({token,client,preset}){
     saveChainRef.current=saveChainRef.current.then(async()=>{
       try{
         if(savedQuoteIdRef.current){
-          const r=await dq("quotes",{method:"PATCH",token,filters:`?id=eq.${savedQuoteIdRef.current}`,body});
+          const r=await dq("quotes",{method:"PATCH",token,filters:`?id=eq.${savedQuoteIdRef.current}&select=id`,body,headers:{Prefer:"return=representation"}});
           const err=errorDeApi(r);if(err)throw new Error(err);
           // Un PATCH que no toca ninguna fila (RLS sin permiso de update, o la fila borrada)
           // vuelve como [] y no como error: el 18/10/2026 GABMIR recalculó y el WhatsApp
