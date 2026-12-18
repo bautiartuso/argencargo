@@ -12,8 +12,11 @@ const pesos = (v) => `$ ${Number(v || 0).toLocaleString("es-AR", { minimumFracti
 const fecha = (d) => { if (!d) return ""; const [y, m, dd] = String(d).slice(0, 10).split("-"); return `${dd}/${m}/${y.slice(2)}`; };
 export const tituloFactura = (d) => { const x = d?.datos || {}; return x.numero ? `Factura ${x.letra || ""} ${x.numero}`.replace(/\s+/g, " ") : (d?.file_name || "Factura").replace(/\.pdf$/i, ""); };
 
+// Logo de un solo color, en el azul que ya usa la factura (18/12/2026: chico y sobrio, que se vea natural).
+// Hay una versión en negro al lado: /brand/logo-factura-negro.png.
+const LOGO = "/brand/logo-factura-azul.png";
 let logoP = null;
-const logoArgencargo = () => (logoP = logoP || fetch("/brand/logo-factura.png").then((r) => { if (!r.ok) throw new Error("logo"); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)).catch((e) => { logoP = null; throw e; }));
+const logoArgencargo = () => (logoP = logoP || fetch(LOGO).then((r) => { if (!r.ok) throw new Error("logo"); return r.arrayBuffer(); }).then((b) => new Uint8Array(b)).catch((e) => { logoP = null; throw e; }));
 
 export default function FacturasMaritimas({ token, op, docs = [], onCambio }) {
   const inp = useRef(null);
