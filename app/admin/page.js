@@ -13607,7 +13607,7 @@ function AgentsPanel({token}){
       dq("unassigned_packages",{token,filters:"?select=*&assigned_to_op_id=is.null&order=created_at.desc"}),
       dq("operations",{token,filters:"?select=id,operation_code,description,channel,client_id,created_by_agent_id,status,consolidation_confirmed,origin,deposit_notified,deposit_notified_at,has_battery,budget_total,clients(client_code,first_name,last_name,whatsapp,tax_condition,company_name,cuit)&channel=eq.aereo_blanco&status=in.(en_deposito_origen,en_preparacion)&order=created_at.desc"}),
       dq("flights",{token,filters:"?select=*&order=created_at.desc"}),
-      dq("flight_operations",{token,filters:"?select=*,operations(client_id,eta,status,channel,ri_argencargo_collects_taxes,budget_total,budget_taxes,budget_flete,budget_seguro,is_collected,cost_flete,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_flete_local,cost_otros,clients(tax_condition,client_code),operation_packages(quantity))"}),
+      dq("flight_operations",{token,filters:"?select=*,operations(client_id,eta,status,channel,ri_argencargo_collects_taxes,budget_total,budget_taxes,budget_flete,budget_seguro,is_collected,cost_flete,cost_impuestos_reales,cost_gasto_documental,cost_seguro,cost_flete_local,cost_otros,clients(tax_condition,client_code),operation_packages(quantity,gross_weight_kg,length_cm,width_cm,height_cm,flight_id))"}),
       cargarItemsVuelo(selFlightRef.current),
       dq("agent_account_movements",{token,filters:"?select=*&order=date.desc,created_at.desc"}),
       dq("repack_requests",{token,filters:"?select=*&order=requested_at.desc"}),
@@ -14738,7 +14738,13 @@ function AgentsPanel({token}){
         </div>}
         {hayFiltro&&<span style={{fontSize:12,color:"rgba(255,255,255,0.5)"}}>{shownFlights.length} vuelo{shownFlights.length!==1?"s":""}</span>}
       </div>;
-      const tot=shownFlights.reduce((acc,f)=>{const fops=flightOps.filter(fo=>fo.flight_id===f.id);acc.bultos+=fops.reduce((s2,fo)=>s2+((fo.operations?.operation_packages)||[]).reduce((a2,pk)=>a2+Number(pk.quantity||1),0),0);acc.peso+=fops.reduce((s2,fo)=>s2+Number(fo.weight_kg||0),0);acc.kgVuelo+=Number(f.total_weight_kg||0);return acc;},{bultos:0,peso:0,kgVuelo:0});
+      // Kilos que le corresponde cobrar al agente por un vuelo (21/12/2026): al cliente se le factura ÷5000, pero
+      // al agente se le paga con el divisor del courier pedido (÷6000 en varios) y cada bulto al medio kilo para
+      // arriba. Contra eso se chequea lo que declaró el agente, no contra el facturable del cliente.
+      const kgAgenteDe=(f,fops)=>{const div=parsePedido(f.requested_carrier)?.div||5000;let kg=0;
+        fops.forEach(fo=>((fo.operations?.operation_packages)||[]).forEach(pk=>{if(pk.flight_id&&pk.flight_id!==f.id)return;const q=Number(pk.quantity||1),br=Number(pk.gross_weight_kg||0)*q,l=Number(pk.length_cm||0),w=Number(pk.width_cm||0),h=Number(pk.height_cm||0);const fact=Math.max(br,l&&w&&h?(l*w*h)/div*q:0);kg+=Math.ceil(fact*2-1e-9)/2;}));
+        return {kg:kg>0?kg:fops.reduce((s2,fo)=>s2+Number(fo.weight_kg||0),0),div,medido:kg>0};};
+      const tot=shownFlights.reduce((acc,f)=>{const fops=flightOps.filter(fo=>fo.flight_id===f.id);acc.bultos+=fops.reduce((s2,fo)=>s2+((fo.operations?.operation_packages)||[]).reduce((a2,pk)=>a2+Number(pk.quantity||1),0),0);acc.peso+=kgAgenteDe(f,fops).kg;acc.kgVuelo+=Number(f.total_weight_kg||0);return acc;},{bultos:0,peso:0,kgVuelo:0});
       return <div>
       {/* Banners de pagos pendientes (Alibaba / Alipay) — el agente despachó pero falta cargar cómo se pagó */}
       {(()=>{const aliPend=flights.filter(f=>f.awaiting_alibaba_payment);const aliPay=flights.filter(f=>f.awaiting_alipay_payment);return <>
@@ -14787,9 +14793,11 @@ function AgentsPanel({token}){
             // Columnas nuevas (16/08): bultos, peso facturable, USD/kg, ETA, a cobrar y ganancia
             // estimada — la ganancia se recalcula sola a medida que se cargan costos en las ops.
             const bultos=ops.reduce((s,fo)=>s+((fo.operations?.operation_packages)||[]).reduce((a,pk)=>a+Number(pk.quantity||1),0),0);
-            const pesoFact=ops.reduce((s,fo)=>s+Number(fo.weight_kg||0),0); // lo que suma el sistema (facturable de las ops)
+            const pesoCliente=ops.reduce((s,fo)=>s+Number(fo.weight_kg||0),0); // facturable de las ops: lo que se le cobra al cliente (÷5000)
+            const kgAg=kgAgenteDe(f,ops);
+            const pesoFact=kgAg.kg; // lo que le corresponde cobrar al agente con el divisor del courier
             const kgVuelo=Number(f.total_weight_kg||0);                  // lo que declaró el agente al despachar
-            // Peso sistema vs kg del agente: si el agente declara MÁS de lo que se factura, se pierde plata.
+            // Kilos del courier vs kg del agente: si el agente declara MÁS de lo que dan los bultos, cobra de más.
             // Rojo o verde solo con más de 1 kg de diferencia (26/11/2026): el courier redondea al kilo y por
             // medio kilo todo salía en rojo. Hasta 1 kg, un amarillo apagado; igual, gris.
             const difKg=kgVuelo>0&&pesoFact>0?kgVuelo-pesoFact:0;
@@ -14853,7 +14861,7 @@ function AgentsPanel({token}){
             <td style={{padding:"10px 8px",fontSize:11.5,color:"rgba(255,255,255,0.7)",fontFamily:"monospace",letterSpacing:"0.02em",textAlign:"center"}} title={clientCodes.join(" / ")}>{clientCodes.length>0?clientCodes.join(" / "):"—"}</td>
             <td title={[f.dest_name,f.dest_tax_id].filter(Boolean).join(" · ")} style={{padding:"10px 8px",fontSize:12,color:f.dest_name?"rgba(255,255,255,0.8)":"rgba(255,255,255,0.3)",textAlign:"center",maxWidth:170,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.dest_name||"—"}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",textAlign:"center",fontVariantNumeric:"tabular-nums"}}>{bultos||"—"}</td>
-            <td style={{padding:"10px 8px",color:pierdo?"#ff5252":gano?"#4ade80":casiIgual?"rgba(251,191,36,0.62)":"rgba(255,255,255,0.6)",fontWeight:(pierdo||gano)?800:400,textShadow:pierdo?"0 0 10px rgba(255,82,82,0.55)":"none",whiteSpace:"nowrap",textAlign:"center"}} title={pierdo?`El agente declaró ${kgVuelo.toLocaleString("es-AR",{maximumFractionDigits:2})} kg y el sistema factura ${pesoFact.toLocaleString("es-AR",{maximumFractionDigits:2})} kg — estás pagando más kg de los que cobrás`:gano?"El facturable supera el kg declarado por el agente":casiIgual?"Menos de 1 kg de diferencia con el kg del vuelo":""}>{pesoFact>0?`${pesoFact.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</td>
+            <td style={{padding:"10px 8px",color:pierdo?"#ff5252":gano?"#4ade80":casiIgual?"rgba(251,191,36,0.62)":"rgba(255,255,255,0.6)",fontWeight:(pierdo||gano)?800:400,textShadow:pierdo?"0 0 10px rgba(255,82,82,0.55)":"none",whiteSpace:"nowrap",textAlign:"center"}} title={`${kgAg.medido?`Bultos a ÷${kgAg.div}, cada uno al medio kilo para arriba`:"Sin medidas de los bultos: facturable de las operaciones"} · al cliente se le facturan ${pesoCliente.toLocaleString("es-AR",{maximumFractionDigits:2})} kg${pierdo?` · el agente declaró ${kgVuelo.toLocaleString("es-AR",{maximumFractionDigits:2})} kg: cobra ${difKg.toLocaleString("es-AR",{maximumFractionDigits:2})} kg de más`:gano?` · el agente declaró ${(-difKg).toLocaleString("es-AR",{maximumFractionDigits:2})} kg menos`:casiIgual?" · hasta 1 kg de diferencia con lo que declaró el agente":""}`}>{pesoFact>0?`${pesoFact.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}{pesoFact>0&&kgAg.medido&&kgAg.div!==5000&&<span style={{display:"block",fontSize:9.5,fontWeight:700,letterSpacing:"0.06em",color:"rgba(255,255,255,0.38)",textShadow:"none"}}>÷{kgAg.div}</span>}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",whiteSpace:"nowrap",textAlign:"center"}}>{kgVuelo>0?`${kgVuelo.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} kg`:"—"}</td>
             <td style={{padding:"10px 8px",color:"rgba(255,255,255,0.6)",whiteSpace:"nowrap",textAlign:"center"}} title={esEmpleado()?"":f.total_cost_usd?(finR>0?`Costo agente ${usd(f.total_cost_usd)} + comisión financiera ${(finR*100).toFixed(2).replace(".",",")}% (${usd(costoEf-Number(f.total_cost_usd))}) = ${usd(costoEf)} efectivo`:`Costo total: ${usd(f.total_cost_usd)}`):""}>{esEmpleado()?"—":costoKg!=null?`${usd(costoKg)}/kg`:"—"}</td>
             <td style={{padding:"10px 8px",fontSize:11,color:"rgba(255,255,255,0.5)",lineHeight:1.35,textAlign:"center"}}>{f.international_tracking?<><span style={{fontFamily:"monospace"}}>{f.international_tracking}</span>{f.international_carrier&&<><br/><span style={{fontSize:9,fontWeight:700,color:IC,letterSpacing:"0.04em",textTransform:"uppercase"}}>{courierConServicio(f)}</span></>}</>:"—"}</td>
