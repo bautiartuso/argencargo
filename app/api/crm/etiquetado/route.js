@@ -3,7 +3,7 @@
 //   GET ?cuenta=1      → solo cuántas esperan (el globo del menú del CRM)
 //   GET ?op=AC-0000    → una operación LCL/FCL cualquiera, para etiquetarla aunque no esté en la lista
 //   GET ?zip=<op_id>   → el zip: «Outside labels.pdf» + la guía para el proveedor, en chino + el PDF de la dirección de envío
-//   POST {accion}      → guardar | generar | descartar | leer (packing con IA) | subir_direccion | quitar_direccion | cuadro
+//   POST {accion}      → guardar | generar | hecha | descartar | leer (packing con IA) | subir_direccion | quitar_direccion | cuadro
 // Para etiquetar aparecen solas las operaciones LCL/FCL en su primera etapa, creadas desde que existe
 // esta pantalla, y las que alguien abrió por código y dejó guardadas a medias; salen de la lista al
 // generar, al marcar «No lleva» o, las que entraron solas, cuando la operación avanza.
@@ -107,9 +107,10 @@ const contar = (ps) => (ps || []).reduce((s, p) => s + (p.cajas || []).reduce((t
 const rangoSkus = (ps) => { const s = (ps || []).map((p) => p.sku).filter(Boolean); return s.length > 1 ? `${s[0]} a ${s[s.length - 1]}` : s[0] || ""; };
 const resumenDe = (ps, op) => (ps || []).map((p) => p.descripcion).filter(Boolean).join(" · ") || op.description || "";
 
-const OP_SELECT = "id,operation_code,status,created_at,description,client_id,clients(client_code,first_name,last_name)";
+const OP_SELECT = "id,operation_code,status,created_at,description,client_id,clients(client_code,first_name,last_name,whatsapp)";
 const vista = (op, fila, productos) => ({
   id: op.id, code: op.operation_code, cliente: op.clients?.client_code || "", creada: op.created_at,
+  nombre: `${op.clients?.first_name || ""} ${op.clients?.last_name || ""}`.trim(), whatsapp: op.clients?.whatsapp || "",
   productos, direccion: fila?.direccion || "", resumen: resumenDe(productos, op),
   generada_at: fila?.generated_at || null, skus: rangoSkus(productos), etiquetas: contar(productos),
 });
@@ -291,6 +292,12 @@ export async function POST(req) {
 
   if (accion === "descartar") {
     const f = await guardarFila({ descartada_at: new Date().toISOString() });
+    return f ? Response.json({ ok: true }) : mal("No se pudo guardar", 502);
+  }
+
+  // Hechas en el cuadro del embarcador (con su QR): acá solo queda anotado que la operación ya tiene etiquetas.
+  if (accion === "hecha") {
+    const f = await guardarFila({ generated_at: new Date().toISOString(), generated_by: u.id, descartada_at: null });
     return f ? Response.json({ ok: true }) : mal("No se pudo guardar", 502);
   }
 

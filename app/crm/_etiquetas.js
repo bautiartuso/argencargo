@@ -151,8 +151,9 @@ function Editor({ op, direcciones, movil, onVolver, onCambio }) {
 // Cuadro de etiquetas con QR del embarcador (18/12/2026): se incrusta con su propia dirección, aislado
 // de esta página (no puede leer la sesión del CRM ni llevarse la pestaña a otro sitio).
 const hostDe = (url) => { try { return new URL(url).host; } catch { return ""; } };
-function CuadroQr({ url, onVolver }) {
+function CuadroQr({ op, url, onVolver, onCambio }) {
   const ref = useRef(null);
+  const [ocupado, setOcupado] = useState("");
   useEffect(() => {
     let origen = ""; try { origen = new URL(url).origin; } catch {}
     const alto = (e) => {
@@ -163,9 +164,26 @@ function CuadroQr({ url, onVolver }) {
     window.addEventListener("message", alto);
     return () => window.removeEventListener("message", alto);
   }, [url]);
+  const marcar = async (accion) => {
+    if (accion === "descartar" && !(await confirmDialog(`¿Sacar ${op.code} de la lista? No se le generan etiquetas.`))) return;
+    setOcupado(accion);
+    const r = await api(RUTA, { accion, operation_id: op.id });
+    setOcupado("");
+    if (r.error) { toast(r.error, "error"); return; }
+    onCambio(); onVolver();
+  };
+  const copiar = async (t) => { try { await navigator.clipboard.writeText(t); toast("Copiado", "success"); } catch { toast("No se pudo copiar", "error"); } };
+  const dato = (l, v) => v ? <button type="button" onClick={() => copiar(v)} title="Copiar" style={{ display: "inline-flex", alignItems: "baseline", gap: 8, padding: 0, border: "none", background: "transparent", color: C.txt, cursor: "pointer", fontSize: 14, fontFamily: "inherit" }}>
+    <span style={rotulo}>{l}</span><span style={{ fontWeight: 700 }}>{v}</span>
+  </button> : null;
   return <>
     <Volver onClick={onVolver} />
-    <iframe ref={ref} src={url} title="Etiquetas con QR" allow="clipboard-write" referrerPolicy="strict-origin-when-cross-origin"
+    <Titulo eyebrow="Etiquetado LCL" right={!op.generada_at && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <Btn v="ghost" disabled={!!ocupado} onClick={() => marcar("descartar")}>No lleva</Btn>
+      <Btn v="gold" disabled={!!ocupado} onClick={() => marcar("hecha")}>{ocupado === "hecha" ? "Guardando…" : "Ya las generé"}</Btn>
+    </div>}>{op.code} · {op.cliente || "Sin código"}</Titulo>
+    <div style={{ display: "flex", gap: 26, flexWrap: "wrap", marginBottom: 6 }}>{dato("Nombre", op.nombre)}{dato("WhatsApp", op.whatsapp)}</div>
+    <iframe ref={ref} src={url} title="Etiquetas" allow="clipboard-write" referrerPolicy="strict-origin-when-cross-origin"
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
       style={{ width: "100%", border: 0, height: 900, minHeight: 900, borderRadius: 12, background: "#fff", marginTop: 10 }} />
   </>;
@@ -206,7 +224,6 @@ export default function Etiquetas({ ctx, onPendientes }) {
   };
   const quitarDireccion = async (n) => { if (!(await confirmDialog(`¿Quitar «${n}»?`))) return; const r = await api(RUTA, { accion: "quitar_direccion", nombre: n }); if (r.error) { toast(r.error, "error"); return; } cargar(); };
 
-  const [verQr, setVerQr] = useState(false);
   const [pegado, setPegado] = useState("");
   const guardarCuadro = async (url) => {
     if (ocupado) return;
@@ -222,24 +239,23 @@ export default function Etiquetas({ ctx, onPendientes }) {
   if (d.error) return <><Titulo>Etiquetado LCL</Titulo><p style={{ color: C.sub, fontSize: 14 }}>{d.error}</p></>;
   if (abierta) {
     const op = [...d.pendientes, ...d.generadas, otra].find((o) => o?.id === abierta);
+    // Con el cuadro del embarcador conectado, todas las etiquetas salen de ahí (con su QR).
+    if (op && d.cuadro) return <CuadroQr key={op.id} op={op} url={d.cuadro} onVolver={() => { setAbierta(null); cargar(); }} onCambio={cargar} />;
     if (op) return <Editor key={op.id} op={op} direcciones={d.direcciones} movil={movil} onVolver={() => { setAbierta(null); cargar(); }} onCambio={cargar} />;
   }
-
-  if (verQr && d.cuadro) return <><Titulo>Etiquetas con QR</Titulo><CuadroQr url={d.cuadro} onVolver={() => setVerQr(false)} /></>;
 
   const renglon = (o, lista) => <Fila key={o.id} onClick={() => setAbierta(o.id)} style={{ marginBottom: 6, flexWrap: movil ? "wrap" : "nowrap" }}>
     <Codigo>{o.code}</Codigo>
     <span style={{ fontWeight: 800, fontSize: 13.5, whiteSpace: "nowrap" }}>{o.cliente || "—"}</span>
     <span style={{ flex: 1, minWidth: 0, fontSize: 13, color: C.sub, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{o.resumen}</span>
-    {lista === "g" && <span style={{ fontSize: 12.5, color: C.sub, whiteSpace: "nowrap" }}>{o.skus} · {o.etiquetas} {o.etiquetas === 1 ? "etiqueta" : "etiquetas"}</span>}
+    {lista === "g" && o.skus && <span style={{ fontSize: 12.5, color: C.sub, whiteSpace: "nowrap" }}>{o.skus} · {o.etiquetas} {o.etiquetas === 1 ? "etiqueta" : "etiquetas"}</span>}
     <span style={{ fontSize: 12, color: C.mute, whiteSpace: "nowrap" }}>{fechaCorta(lista === "g" ? o.generada_at : o.creada)}</span>
-    {lista === "g" && <Btn small disabled={ocupado === o.id} onClick={async (e) => { e.stopPropagation(); setOcupado(o.id); await bajarZip(o.id); setOcupado(""); }}>{ocupado === o.id ? "Descargando…" : "Descargar"}</Btn>}
+    {lista === "g" && o.skus && <Btn small disabled={ocupado === o.id} onClick={async (e) => { e.stopPropagation(); setOcupado(o.id); await bajarZip(o.id); setOcupado(""); }}>{ocupado === o.id ? "Descargando…" : "Descargar"}</Btn>}
   </Fila>;
   const seccion = { ...rotulo, fontSize: 11, margin: "0 0 10px" };
 
   return <>
     <Titulo right={<input value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") buscar(); }} placeholder="Otra operación · AC-0000" aria-label="Abrir otra operación por su número" disabled={ocupado === "buscar"} style={{ ...inp, width: movil ? "100%" : 220, fontSize: 13.5 }} />}>Etiquetado LCL</Titulo>
-    {d.cuadro && <div style={{ marginBottom: 22 }}><Btn onClick={() => setVerQr(true)}>Etiquetas con QR</Btn></div>}
     <p style={seccion}>Para etiquetar</p>
     {d.pendientes.length ? d.pendientes.map((o) => renglon(o, "p")) : <Vacio>No hay operaciones esperando etiquetas</Vacio>}
     {d.generadas.length > 0 && <>
@@ -253,7 +269,7 @@ export default function Etiquetas({ ctx, onPendientes }) {
         <Accion c={C.sub} onClick={() => quitarDireccion(n)}>Quitar</Accion>
       </div>)}
       <div style={{ borderTop: `1px solid ${C.line}`, paddingTop: 12 }}><Subir small accept="application/pdf,.pdf" onArchivo={subirDireccion} disabled={ocupado === "dir"}>{ocupado === "dir" ? "Subiendo…" : "Subir PDF"}</Subir></div>
-      <p style={{ ...seccion, marginTop: 28 }}>Etiquetas con QR</p>
+      <p style={{ ...seccion, marginTop: 28 }}>Cuadro del embarcador</p>
       {d.cuadro
         ? <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 0", borderTop: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, fontSize: 13.5 }}>
           <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Conectado · {hostDe(d.cuadro)}</span>
