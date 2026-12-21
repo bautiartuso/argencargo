@@ -77,6 +77,11 @@ const DARK_BG="radial-gradient(1200px 600px at 80% -10%, rgba(184,149,106,0.10),
 // Dorado secundario (accent metálico)
 const GOLD="#B8956A", GOLD_LIGHT="#E8D098", GOLD_DEEP="#A68456";
 const IC=GOLD_LIGHT; // Accent color alias al oro claro (unificado)
+// ENACOM por courier (21/12/2026): no frena nada salvo que sean celulares. En lo aéreo la intervención
+// ENACOM de un producto que no es un celular no se avisa. El dato queda guardado en el producto: si la
+// carga termina yendo por marítimo, sigue ahí.
+const esCelular=(ncm,desc)=>/^8517\.?1[34]/.test(String(ncm||"").replace(/\s/g,""))||/(celular|smart ?phone|tel[eé]fono m[oó]vil|mobile phone|cell ?phone|iphone)/i.test(String(desc||""));
+const ivAereo=(iv,ncm,desc)=>{if(!iv?.required)return null;const ty=Array.isArray(iv.types)?iv.types:[];if(!ty.includes("ENACOM")||esCelular(ncm,desc))return iv;const resto=ty.filter(x=>x!=="ENACOM");return resto.length?{...iv,types:resto}:null;};
 // Varias fotos por bulto (03/11/2026): photo_urls es la lista completa y photo_url la primera.
 const fotosBulto=(p)=>Array.isArray(p?.photo_urls)&&p.photo_urls.length?p.photo_urls.filter(Boolean):(p?.photo_url?[p.photo_url]:[]);
 const BADGE_FOTOS={position:"absolute",right:-6,top:-6,fontSize:9.5,fontWeight:800,padding:"1px 5px",borderRadius:999,background:GOLD_LIGHT,color:"#0A1628",lineHeight:1.4};
@@ -1649,7 +1654,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
             iva_rate:numOr(d.iva_rate,it.iva_rate)??21,
           }});
           ok++;
-          if(d.intervention?.required)interventions.push(`${it.description.slice(0,30)}: ${d.intervention.types.join("/")}`);
+          {const iv=String(op.channel||"").startsWith("aereo")?ivAereo(d.intervention,d.ncm_code,it.description):d.intervention;if(iv?.required)interventions.push(`${it.description.slice(0,30)}: ${iv.types.join("/")}`);}
         }
       }catch(e){console.error("classify error",e);}
     }
@@ -11241,7 +11246,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
     // Intervenciones guardadas al clasificar (createFlight/editor de op): el banner aparece
     // apenas se abre el vuelo, sin re-consultar a la IA.
     const ivItems=await dq("operation_items",{token,filters:`?operation_id=in.(${opIds.join(",")})&select=operation_id,description,ncm_code,intervention&intervention->>required=eq.true`}).catch(()=>null);
-    if(Array.isArray(ivItems)&&ivItems.length>0)setInterventionWarnings(ivItems.map(i=>({id:i.operation_id,description:i.description,ncm:i.ncm_code,types:i.intervention?.types||[],reason:i.intervention?.reason||null})));
+    {const av=(Array.isArray(ivItems)?ivItems:[]).map(i=>({i,iv:ivAereo(i.intervention,i.ncm_code,i.description)})).filter(x=>x.iv).map(({i,iv})=>({id:i.operation_id,description:i.description,ncm:i.ncm_code,types:iv.types||[],reason:iv.reason||null}));if(av.length>0)setInterventionWarnings(av);}
   })();},[flightOps.map(fo=>fo.operation_id).sort().join(","),token,pkgsV]);
   const opsUnique=flightOpsData.length>0?flightOpsData:Array.from(new Map([...depositOps,...allOps].filter(o=>flightOps.some(fo=>fo.operation_id===o.id)).map(o=>[o.id,o])).values());
   // Reparto de lo pagado al despachante entre las ops (proporcional al impuesto calculado; las de RI
@@ -11699,7 +11704,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
             await dq("operation_items",{method:"PATCH",token,filters:`?id=eq.${it.source_item_id}`,body:opItemBody});
           }
           ok++;
-          if(d.intervention?.required)detectedInterventions.push({id:it.id,description:it.description,ncm:d.ncm_code,types:d.intervention.types||[],reason:d.intervention.reason||null});
+          {const iv=ivAereo(d.intervention,d.ncm_code,it.description);if(iv)detectedInterventions.push({id:it.id,description:it.description,ncm:d.ncm_code,types:iv.types||[],reason:iv.reason||null});}
         }
       }catch(e){console.error("ncm error",e);}
     }
@@ -11730,7 +11735,8 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
       if(!r.ok||!Array.isArray(d?.items)){onFlash("No se pudieron revisar las intervenciones");return;}
       const porId=Object.fromEntries(d.items.map(x=>[x.id,x.intervention]));
       const adId=Object.fromEntries(d.items.map(x=>[x.id,x.antidumping]));
-      const fresh=lista.filter(it=>porId[it.id]?.required||adId[it.id]).map(it=>{const iv=porId[it.id]?.required?porId[it.id]:null,ad=adId[it.id];return {id:it.id,description:it.description,ncm:it.hs_code,types:[...(iv?.types||[]),...(ad?["ANTIDUMPING"]:[])],reason:[iv?.reason,ad?`Antidumping · ${ad.producto}${ad.medidaTexto?` · ${ad.medidaTexto}`:""}`:null].filter(Boolean).join(" · ")||null};});
+      const ivDe=it=>ivAereo(porId[it.id],it.hs_code,it.description);
+      const fresh=lista.filter(it=>ivDe(it)||adId[it.id]).map(it=>{const iv=ivDe(it),ad=adId[it.id];return {id:it.id,description:it.description,ncm:it.hs_code,types:[...(iv?.types||[]),...(ad?["ANTIDUMPING"]:[])],reason:[iv?.reason,ad?`Antidumping · ${ad.producto}${ad.medidaTexto?` · ${ad.medidaTexto}`:""}`:null].filter(Boolean).join(" · ")||null};});
       const nAd=lista.filter(it=>adId[it.id]).length;
       setInterventionWarnings(fresh);
       // Lo detectado queda guardado en el producto de la operación: el aviso aparece también en Depósito y en la op.
@@ -13952,7 +13958,7 @@ function AgentsPanel({token}){
       const pending=(Array.isArray(checkItems)?checkItems:[]).filter(i=>i.description&&i.description.trim()&&needsClassification(i));
       const unresolved=[];
       // Intervenciones ya guardadas de clasificaciones previas (las nuevas se suman en el loop).
-      (Array.isArray(checkItems)?checkItems:[]).forEach(i=>{if(i.intervention?.required)intervs.push({op:codeOf[i.operation_id]||"—",desc:i.description,types:i.intervention.types||[],reason:i.intervention.reason||null});});
+      (Array.isArray(checkItems)?checkItems:[]).forEach(i=>{const iv=ivAereo(i.intervention,i.ncm_code,i.description);if(iv)intervs.push({op:codeOf[i.operation_id]||"—",desc:i.description,types:iv.types||[],reason:iv.reason||null});});
       if(pending.length>0){
         let ci=0;
         for(const it of pending){
@@ -13967,7 +13973,7 @@ function AgentsPanel({token}){
               if(d.statistics_rate!=null)body.statistics_rate=Number(d.statistics_rate);
               if(d.iva_rate!=null)body.iva_rate=Number(d.iva_rate);
               if(d.intervention)body.intervention=d.intervention;
-              if(d.intervention?.required)intervs.push({op:codeOf[it.operation_id]||"—",desc:it.description,types:d.intervention.types||[],reason:d.intervention.reason||null});
+              {const iv=ivAereo(d.intervention,d.ncm_code,it.description);if(iv)intervs.push({op:codeOf[it.operation_id]||"—",desc:it.description,types:iv.types||[],reason:iv.reason||null});}
               await dq("operation_items",{method:"PATCH",token,filters:`?id=eq.${it.id}`,body});
               // Validar que quedaron todos los campos. Si la IA no devolvió derechos/IVA, marcar como no resuelto.
               if(body.import_duty_rate==null||body.statistics_rate==null||body.iva_rate==null){unresolved.push(it);}
@@ -14312,8 +14318,8 @@ function AgentsPanel({token}){
                     const ncmOk=(c)=>/^\d{4}(\.?\d{2}){0,2}$/.test(String(c||"").trim());
                     const sinNcm=itemsOfOp.filter(i=>!ncmOk(i.ncm_code));
                     const sinTasas=itemsOfOp.filter(i=>ncmOk(i.ncm_code)&&(i.import_duty_rate==null||i.import_duty_rate===""));
-                    const conInterv=itemsOfOp.filter(i=>i.intervention?.required);
-                    const tiposInterv=[...new Set(conInterv.flatMap(i=>i.intervention?.types||[]))];
+                    const conInterv=itemsOfOp.filter(i=>ivAereo(i.intervention,i.ncm_code,i.description));
+                    const tiposInterv=[...new Set(conInterv.flatMap(i=>ivAereo(i.intervention,i.ncm_code,i.description)?.types||[]))];
                     const antid=itemsOfOp.filter(i=>i.antidumping_note);
                     const sinPrecio=itemsOfOp.filter(i=>!(Number(i.unit_price_usd)>0));
                     const sinMedidas=pkgsOfOp.filter(p=>!(Number(p.gross_weight_kg)>0)||!(Number(p.length_cm)>0&&Number(p.width_cm)>0&&Number(p.height_cm)>0));
@@ -14354,8 +14360,8 @@ function AgentsPanel({token}){
                             </tr></thead>
                             <tbody>{itemsOfOp.map(it=><tr key={it.id} style={{borderBottom:"1px solid rgba(255,255,255,0.04)"}}>
                               <td style={{padding:"6px 10px",color:"rgba(255,255,255,0.8)"}}>{it.description||"—"}
-                                {(it.intervention?.required||it.antidumping_note)&&<span style={{display:"flex",gap:5,flexWrap:"wrap",marginTop:4}}>
-                                  {it.intervention?.required&&<span title={it.intervention.reason||""} style={{fontSize:9.5,fontWeight:800,padding:"1px 7px",borderRadius:999,background:"rgba(248,113,113,0.14)",color:"#f87171",border:"1px solid rgba(248,113,113,0.4)"}}>⛔ {(it.intervention.types||[]).join(" · ")||"Intervención"}</span>}
+                                {(ivAereo(it.intervention,it.ncm_code,it.description)||it.antidumping_note)&&<span style={{display:"flex",gap:5,flexWrap:"wrap",marginTop:4}}>
+                                  {ivAereo(it.intervention,it.ncm_code,it.description)&&<span title={it.intervention.reason||""} style={{fontSize:9.5,fontWeight:800,padding:"1px 7px",borderRadius:999,background:"rgba(248,113,113,0.14)",color:"#f87171",border:"1px solid rgba(248,113,113,0.4)"}}>⛔ {(ivAereo(it.intervention,it.ncm_code,it.description).types||[]).join(" · ")||"Intervención"}</span>}
                                   {it.antidumping_note&&<span title={it.antidumping_note} style={{fontSize:9.5,fontWeight:800,padding:"1px 7px",borderRadius:999,background:"rgba(248,113,113,0.14)",color:"#f87171",border:"1px solid rgba(248,113,113,0.4)"}}>⚠ Antidumping</span>}
                                 </span>}
                               </td>
@@ -14583,8 +14589,8 @@ function AgentsPanel({token}){
               const itemsForOp=isAereoA?depositItems.filter(i=>i.operation_id===o.id):[];
               const zeroDieItems=isAereoA?itemsForOp.filter(i=>i.description&&i.description.trim()&&i.ncm_code&&i.ncm_code.trim()&&Number(i.import_duty_rate)===0):[];
               const hasZeroDie=zeroDieItems.length>0;
-              const ivItems=itemsForOp.filter(i=>i.intervention?.required);
-              const ivTypes=[...new Set(ivItems.flatMap(i=>i.intervention?.types||[]))];
+              const ivItems=itemsForOp.filter(i=>ivAereo(i.intervention,i.ncm_code,i.description));
+              const ivTypes=[...new Set(ivItems.flatMap(i=>ivAereo(i.intervention,i.ncm_code,i.description)?.types||[]))];
               return <Fragment key={o.id}>
               {showSep&&<tr><td colSpan={10} style={{padding:"5px 12px",fontSize:9,fontWeight:800,letterSpacing:"0.09em",color:scMeta.c,background:`${scMeta.c}0D`,borderBottom:"1px solid rgba(255,255,255,0.04)"}}>{scMeta.l}</td></tr>}
               <tr style={{borderBottom:isExpanded?"none":"1px solid rgba(255,255,255,0.04)",opacity:canSelect?1:inFlight?0.5:0.7,cursor:"pointer",background:isExpanded?"rgba(184,149,106,0.06)":"transparent",transition:"background 150ms"}} onClick={(e)=>{if(e.target.tagName==="INPUT"||e.target.tagName==="BUTTON"||e.target.closest("button"))return;setExpandedOp(isExpanded?null:o.id);}} onMouseEnter={e=>{if(!isExpanded)e.currentTarget.style.background="rgba(255,255,255,0.03)";}} onMouseLeave={e=>{if(!isExpanded)e.currentTarget.style.background="transparent";}}>
@@ -14598,7 +14604,7 @@ function AgentsPanel({token}){
                   <span style={{display:"block"}}>{o.operation_code}</span>
                   {hasZeroDie&&<span title={`${zeroDieItems.length} producto(s) con DIE 0% — revisá manualmente que sea correcto:\n${zeroDieItems.map(i=>`• ${i.description} (NCM ${i.ncm_code})`).join("\n")}`}
                     style={{fontSize:9,fontWeight:800,padding:"2px 6px",borderRadius:4,letterSpacing:"0.05em",cursor:"help",display:"block",width:"fit-content",marginTop:3,background:"rgba(251,191,36,0.18)",color:"#fbbf24",border:"1px solid rgba(251,191,36,0.4)"}}>⚠ DIE 0%</span>}
-                  {ivItems.length>0&&<span title={`Requiere intervención de organismo:\n${ivItems.map(i=>`• ${i.description}: ${(i.intervention.types||[]).join(" / ")}${i.intervention.reason?` — ${i.intervention.reason}`:""}`).join("\n")}\n\nCoordinar ANTES de subirla a un vuelo.`}
+                  {ivItems.length>0&&<span title={`Requiere intervención de organismo:\n${ivItems.map(i=>`• ${i.description}: ${(ivAereo(i.intervention,i.ncm_code,i.description).types||[]).join(" / ")}${i.intervention.reason?` — ${i.intervention.reason}`:""}`).join("\n")}\n\nCoordinar ANTES de subirla a un vuelo.`}
                     style={{fontSize:9,fontWeight:800,padding:"2px 6px",borderRadius:4,letterSpacing:"0.05em",cursor:"help",display:"block",width:"fit-content",marginTop:3,background:"rgba(248,113,113,0.16)",color:"#f87171",border:"1px solid rgba(248,113,113,0.45)"}}>⚠ {ivTypes.join("/")||"INTERV."}</span>}
                 </td>
                 <td style={{padding:"10px 12px",color:"rgba(255,255,255,0.7)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{o.clients?`${o.clients.client_code} - ${(o.clients.first_name||"").trim()}`:"—"}</td>
