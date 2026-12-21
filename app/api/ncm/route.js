@@ -330,6 +330,9 @@ async function checkOverride(description) {
 // Intervención FORZADA por prefijo de NCM (la IA suele subdetectarlas,
 // especialmente en productos médicos disfrazados de wellness).
 // Si la IA marcó algo más fuerte (más tipos), respetamos lo suyo + agregamos.
+// La misma lista vive en la base (tabla ncm_intervenciones, trigger trg_flag_intervencion sobre
+// operation_items, 21/12/2026): marca el producto aunque la posición se guarde sin pasar por acá.
+// Si se cambia una regla acá, cambiarla también en esa tabla.
 const NCM_INTERVENTION_RULES = [
   // Anteojos (18/12/2026). Los de sol sin graduación tienen régimen propio de ANMAT (Disp. 562/2019:
   // importador inscripto + autorización de importación); los correctores y pregraduados y las lentes son
