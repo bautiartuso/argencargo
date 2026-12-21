@@ -13289,7 +13289,7 @@ function FacturaDepModal({token,op,items=[],onClose,onSaved}){
 
 function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,historial=[],tipo="china",onClose,onSaved}){
   const esMiami=tipo==="miami";
-  historial=historial.filter(r=>(r.destino_tipo||"china")===tipo);
+  historial=historial.filter(r=>(r.destino_tipo||"china")===tipo&&!r.destino_oculto);
   const [sel,setSel]=useState(()=>new Set(packages.map(p=>p.id)));
   const [destino,setDestino]=useState(esMiami?"DDP Miami":"");
   const [datos,setDatos]=useState(()=>esMiami?(historial.find(r=>r.destino_datos)?.destino_datos||""):"");
