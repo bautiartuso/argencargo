@@ -251,8 +251,29 @@ function motivoFecha(l, feriados) {
   if (obs) return `observación: ${obs}`;
   return "";
 }
+// ¿Ese comprobante es un pago que el equipo ya cargó a mano? Los cobros cargados desde el admin no
+// guardan la referencia, así que se reconoce por el monto exacto en pesos en una operación del mismo
+// cliente, cargado el mismo día del comprobante o hasta 15 días después. (21/12/2026: un cliente
+// contestó el recordatorio de saldo con tres comprobantes ya cargados y se reenviaron a los internos.)
+async function cobroYaCargado(codigo, montoArs, fechaTxt) {
+  const m = String(fechaTxt || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (!m || !codigo || !(montoArs > 0)) return null;
+  const fecha = Date.UTC(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  const cl = await sb(`/clients?client_code=eq.${encodeURIComponent(codigo)}&select=id&limit=1`);
+  const id = Array.isArray(cl?.body) && cl.body[0]?.id;
+  if (!id) return null;
+  const r = await sb(`/operation_client_payments?select=created_at,operations!inner(operation_code,client_id)&operations.client_id=eq.${id}&amount_ars=gte.${montoArs - 1}&amount_ars=lte.${montoArs + 1}&order=created_at.desc&limit=5`);
+  for (const p of Array.isArray(r?.body) ? r.body : []) {
+    const c = new Date(new Date(p.created_at).getTime() - 3 * 3600 * 1000);
+    const dias = (Date.UTC(c.getUTCFullYear(), c.getUTCMonth(), c.getUTCDate()) - fecha) / 86400000;
+    if (dias >= 0 && dias <= 15) return { op: p.operations?.operation_code || "", fecha: `${String(c.getUTCDate()).padStart(2, "0")}/${String(c.getUTCMonth() + 1).padStart(2, "0")}` };
+  }
+  return null;
+}
+
 function estadoAcred(acreditado, noAcredita) {
   if (acreditado?.ok) return acreditado.cierra ? ` · ✅ ACREDITADO (cobro cerrado${acreditado.tambien?.length ? `; cubre también ${acreditado.tambien.map((t) => t.op).join(" y ")}` : ""})` : ` · 🟡 ACREDITADO PARCIAL (falta USD ${Number(acreditado.restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })})`;
+  if (acreditado?.duplicado && acreditado.cargado) return ` · ↩️ ya estaba cargado${acreditado.cargado.op ? ` en ${acreditado.cargado.op}` : ""} (cobro del ${acreditado.cargado.fecha}, mismo monto)`;
   if (acreditado?.duplicado) return " · ↩️ ya estaba acreditado (misma referencia)";
   if (noAcredita) return ` · ⛔ no acreditado: ${noAcredita}`;
   return "";
@@ -687,6 +708,11 @@ export async function POST(req) {
               if (Array.isArray(ya?.body) && ya.body.length) { acreditado = { duplicado: true, ref: refYa }; noAcredita = ""; }
             }
           }
+          // …o que el equipo ya cargó a mano (sin referencia en la nota): tampoco se reenvía.
+          if (!acreditado && lectura?.es_comprobante && (lectura.moneda || "ARS") === "ARS") {
+            const ya = await cobroYaCargado(mias.cliente?.codigo, Number(lectura.monto), lectura.fecha).catch(() => null);
+            if (ya) { acreditado = { duplicado: true, cargado: ya }; noAcredita = ""; }
+          }
           const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
           if (up.ok) {
             const fileUrl = guardado;
@@ -763,7 +789,7 @@ export async function POST(req) {
       const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
       logContent = resumen;
       logExtra = { media_url: guardado ? guardado.split(" · ")[0] : null, media_type: msg.type === "document" ? "document" : "image" };
-      await notifyAdmins(acreditado?.ok ? (acreditado.cierra ? "✅ Cobro acreditado por Argy" : "🟡 Cobro parcial acreditado por Argy") : "🧾 Comprobante por WhatsApp", `${phone}${opDest ? ` · ${opDest.op}` : ""} — ${resumen}${acreditado?.ok ? "" : ". Verificar y registrar el cobro a mano."}`);
+      await notifyAdmins(acreditado?.ok ? (acreditado.cierra ? "✅ Cobro acreditado por Argy" : "🟡 Cobro parcial acreditado por Argy") : acreditado?.duplicado ? "↩️ Comprobante repetido" : "🧾 Comprobante por WhatsApp", `${phone}${opDest ? ` · ${opDest.op}` : ""} — ${resumen}${acreditado?.ok ? "" : acreditado?.duplicado ? ". No se reenvió." : ". Verificar y registrar el cobro a mano."}`);
       if (acreditado?.ok && Number(acreditado.diferencia_presupuesto) > 0) {
         await notifyAdmins("⚠️ Presupuesto distinto de lo cotizado", `${acreditado.op}: el cliente pagó lo cotizado al coordinar (USD ${Number(acreditado.cotizado).toLocaleString("es-AR", { minimumFractionDigits: 2 })}) pero el presupuesto actual es mayor. Diferencia USD ${Number(acreditado.diferencia_presupuesto).toLocaleString("es-AR", { minimumFractionDigits: 2 })}: decidí si se absorbe o se le pide.`);
       }
@@ -797,6 +823,9 @@ export async function POST(req) {
           : acreditado.cierra
           ? `[PAGO ACREDITADO ✅ por el sistema: ${pagoTxt} de la operación ${acreditado.op}. La carga queda PAGA, sin saldo.${grupoTxt}${excedenteGrande ? ` Pagó bastante de más (${usd(acreditado.excedente)}): decile que el equipo revisa esa diferencia y le escribe.` : acreditado.excedente > 0 ? " NO menciones ninguna diferencia, sobrante ni saldo a favor: está pago y listo." : ""} Confirmale que quedó acreditado (monto en *negrita*). ${entregaTxt}]`
           : `[PAGO PARCIAL acreditado por el sistema: ${ars(acreditado.monto_ars)} (${usd(acreditado.usd)} al cambio del día — no le digas el valor del tipo de cambio) de la operación ${acreditado.op}. FALTA ${usd(acreditado.restante)} ≈ ${ars(acreditado.restante * acreditado.tc)}.${acreditado.restante <= Math.max(5, acreditado.saldo_antes * 0.06) ? " Es un saldo chico: seguramente por la diferencia de tipo de cambio entre el día en que se le informó el monto y el del pago — decíselo así." : ""} Decile con claridad que se acreditó ese pago y cuánto falta, y pedile que transfiera el resto y mande el comprobante. ${entregaTxt}]`;
+      } else if (acreditado?.duplicado && acreditado.cargado) {
+        const saldoOp = (opDest && opDest.op === acreditado.cargado.op && Number(opDest.saldo_usd) > 0) ? Number(opDest.saldo_usd) : 0;
+        text = `[Ese comprobante YA está registrado: es el mismo pago que el equipo cargó el ${acreditado.cargado.fecha}${acreditado.cargado.op ? ` en la operación ${acreditado.cargado.op}` : ""}. Decile que ese pago ya lo tenemos registrado y descontado, y que no hace falta reenviarlo.${saldoOp > 0 ? ` La operación sigue con un saldo pendiente de ${usd(saldoOp)}${esperadoArs ? ` (${ars(esperadoArs)})` : ""} después de ese pago: aclaráselo sin insistir, y si dice que no debe nada o que hay un error, derivá a un humano.` : ""}]`;
       } else if (acreditado?.duplicado) {
         text = `[Ese comprobante YA estaba acreditado (misma referencia ${acreditado.ref}). Decile que ese pago ya está registrado y no hace falta reenviarlo.]`;
       } else if (lectura?.es_comprobante) {
