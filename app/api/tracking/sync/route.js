@@ -42,7 +42,10 @@ const ACTIVE_STATUSES = ["en_transito", "arribo_argentina", "en_aduana"];
 // quedaron retenidas). Se busca "agente externo" a secas: al guardar el evento se le sacan las
 // menciones al courier y queda cortado en "...agente externo a". Desde ahí la op y su vuelo quedan marcados, se avisa al cliente y el
 // tracking deja de seguirse: lo que pase después lo maneja Bautista a mano.
-const RETENCION_RE = /agente externo|retenid[oa] (?:en|por) (?:la )?aduana|excluid[oa] del r[eé]gimen courier/i;
+// DHL (21/12/2026) lo informa como "Se ha notificado al agente para que organice la autorización"
+// ("Broker notified to arrange for clearance"): entre 210 ops por DHL esa línea salió una sola vez y fue
+// en la retenida. "Envío en espera del siguiente proceso" y "En espera del pago…" NO son retención.
+const RETENCION_RE = /agente externo|notificado al agente para que organice|broker notified to arrange|retenid[oa] (?:en|por) (?:la )?aduana|excluid[oa] del r[eé]gimen courier/i;
 const esEventoRetencion = (ev) => RETENCION_RE.test(`${ev?.description || ""} ${ev?.title || ""} ${ev?.courier_text || ""}`);
 const sbHeaders = { apikey: SB_SERVICE, Authorization: `Bearer ${SB_SERVICE}`, "Content-Type": "application/json", Prefer: "return=minimal" };
 
