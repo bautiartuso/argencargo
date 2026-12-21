@@ -10174,6 +10174,10 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
   useEffect(()=>{cargar();},[cargar]);
   const opsLeg=ops.filter(o=>llevaLegajo(o)&&!o.sin_legajo_at);
   const doc=(opId,t)=>docs.find(d=>d.operation_id===opId&&d.tipo===t);
+  // Las ops marcadas «sin legajo» no piden papeles, pero los que ya tienen cargados se muestran igual
+  // (21/12/2026: parecía que no se había guardado nada).
+  const opsVis=ops.filter(o=>llevaLegajo(o)&&(!o.sin_legajo_at||docs.some(d=>d.operation_id===o.id)));
+  const soloSinLegajo=!opsLeg.length&&ops.some(o=>llevaLegajo(o)&&o.sin_legajo_at);
   const completo=opsLeg.every(o=>doc(o.id,"dsi")&&doc(o.id,"factura_courier"));
   const faltan=opsLeg.filter(o=>!doc(o.id,"dsi")||!doc(o.id,"factura_courier"));
   // Para recibir el vuelo alcanza con la factura del courier (27/10/2026); la DSI sigue haciendo
@@ -10236,15 +10240,15 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
   const nombre=(o)=>o.clients?(o.clients.company_name||`${o.clients.first_name||""} ${o.clients.last_name||""}`).trim():"";
   const chip=(d,t,o)=>d
     ?<button type="button" onClick={()=>d.storage_path?abrirDocLegajo(token,d.storage_path):toast(d.datos?.sin_factura?"El courier no mandó la factura":"El archivo se eliminó a los 180 días","info")} title={d.file_name||""} style={{height:28,padding:"0 10px",borderRadius:8,border:"1px solid rgba(34,197,94,0.35)",background:"rgba(34,197,94,0.1)",color:"#4ade80",fontSize:11.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap"}}>{d.datos?.sin_factura?`Sin ${TIPOS_LEGAJO[t].corto.toLowerCase()}`:`✓ ${TIPOS_LEGAJO[t].corto}`}</button>
-    :TIPOS_LEGAJO[t].obligatorio?<span style={{height:28,padding:"0 10px",borderRadius:8,display:"inline-flex",alignItems:"center",border:"1px dashed rgba(251,191,36,0.45)",color:"#fbbf24",fontSize:11.5,fontWeight:800,whiteSpace:"nowrap"}}>Falta {TIPOS_LEGAJO[t].corto}</span>
+    :TIPOS_LEGAJO[t].obligatorio&&!o?.sin_legajo_at?<span style={{height:28,padding:"0 10px",borderRadius:8,display:"inline-flex",alignItems:"center",border:"1px dashed rgba(251,191,36,0.45)",color:"#fbbf24",fontSize:11.5,fontWeight:800,whiteSpace:"nowrap"}}>Falta {TIPOS_LEGAJO[t].corto}</span>
     :<span style={{height:28,padding:"0 10px",borderRadius:8,display:"inline-flex",alignItems:"center",border:"1px dashed rgba(255,255,255,0.18)",color:"rgba(255,255,255,0.4)",fontSize:11.5,fontWeight:700,whiteSpace:"nowrap"}}>Sin {TIPOS_LEGAJO[t].corto.toLowerCase()}</span>;
   const recibido=flight.status==="recibido";
   // Retenido por Aduana: se puede marcar recibido sin DSI ni factura del courier.
   const liberadoRg=!!flight.liberado_rg_at;const retenido=!recibido&&!!flight.retenido_at&&!liberadoRg;const puedeRecibir=recibible||sinTabla||retenido||liberadoRg;
   // Estado del cuadro: cargado cuando todas las ops del vuelo ya tienen ese documento.
   const zona=(tipo,marca,icono,txt)=>{const elegida=pegarEn===tipo,t=marca?.tinte||"#E8D098";
-    const conDoc=opsLeg.filter(o=>doc(o.id,tipo)),faltanZ=opsLeg.filter(o=>!doc(o.id,tipo));
-    const lista=opsLeg.length>0&&faltanZ.length===0,primero=conDoc[0]?doc(conDoc[0].id,tipo):null;
+    const conDoc=opsVis.filter(o=>doc(o.id,tipo)),faltanZ=opsLeg.filter(o=>!doc(o.id,tipo));
+    const lista=conDoc.length>0&&faltanZ.length===0,primero=conDoc[0]?doc(conDoc[0].id,tipo):null;
     const nom=txt.replace(/^Subir /,"");const sinF=lista&&conDoc.every(o=>doc(o.id,tipo)?.datos?.sin_factura);const titulo=ocupado===tipo?"Leyendo…":sinF?`✓ Sin ${nom}`:lista?`✓ ${nom.charAt(0).toUpperCase()}${nom.slice(1)} cargada`:txt;
     const sub=elegida?"Listo: pegá con ⌘V":sinF?"El courier no la mandó":lista?(primero?.file_name||"Cargada"):conDoc.length?`Falta en ${faltanZ.map(o=>o.operation_code).join(", ")} · tocá acá y pegá con ⌘V`:"Tocá acá y pegá con ⌘V, o arrastrá";
     return <div onClick={()=>setPegarEn(tipo)}
@@ -10265,7 +10269,7 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
   return <div data-legajo-vuelo={flight.id} style={{marginTop:14,padding:"16px 18px",borderRadius:16,background:"rgba(0,0,0,0.18)",border:"1px solid rgba(255,255,255,0.08)"}}>
     <p style={{margin:"0 0 12px",fontSize:10.5,fontWeight:800,letterSpacing:"0.1em",textTransform:"uppercase",color:"#E8D098"}}>Documentación del vuelo</p>
     {!liberadoRg&&!retenido&&<PedidoDsiVuelo flight={flight} token={token} onAdjuntar={(f,tipo,ctx)=>{if(tipo==="dsi"&&ctx?.adjunto?.guia&&ctx.adjunto.guia!==flight.international_tracking){toast(`Esa DSI es de la guía ${ctx.adjunto.guia}: cargala desde ese vuelo`,"info");return false;}if(tipo==="guia_aerea"&&ctx?.guiasEnPdf?.length&&!ctx.guiasEnPdf.includes(flight.international_tracking)){toast(`Esa guía aérea es de la guía ${ctx.guiasEnPdf.join(", ")}: cargala desde ese vuelo`,"info");return false;}return procesar([f],tipo||"dsi",ctx?.mensaje?.id||null);}} cargados={{dsi:docs.filter(d=>d.tipo==="dsi"),guia_aerea:docs.filter(d=>d.tipo==="guia_aerea"),factura_courier:docs.filter(d=>d.tipo==="factura_courier")}}/>}
-    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>{zona("dsi",MARCA_DSI,"🛃","Subir DSI")}{zona("factura_courier",marcaCourier(flight.international_carrier),"📑",`Subir factura ${marcaCourier(flight.international_carrier)?flight.international_carrier:"courier"}`)}{(!sinGuiaAerea(flight.international_carrier)||opsLeg.some(o=>doc(o.id,"guia_aerea")))&&zona("guia_aerea",marcaCourier(flight.international_carrier),"✈️","Subir guía aérea")}{zona("factura_comercial",null,"🧾","Subir factura comercial")}</div>
+    <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:12}}>{zona("dsi",MARCA_DSI,"🛃","Subir DSI")}{zona("factura_courier",marcaCourier(flight.international_carrier),"📑",`Subir factura ${marcaCourier(flight.international_carrier)?flight.international_carrier:"courier"}`)}{(!sinGuiaAerea(flight.international_carrier)||opsVis.some(o=>doc(o.id,"guia_aerea")))&&zona("guia_aerea",marcaCourier(flight.international_carrier),"✈️","Subir guía aérea")}{zona("factura_comercial",null,"🧾","Subir factura comercial")}</div>
     {sinTabla&&<p style={{margin:"0 0 10px",padding:"8px 12px",borderRadius:10,background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.3)",fontSize:12,color:"#fbbf24"}}>Falta correr el SQL del legajo para poder guardar documentos.</p>}
     {pend.map(p=><div key={p.key} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 12px",marginBottom:8,borderRadius:12,background:"rgba(251,191,36,0.06)",border:"1px solid rgba(251,191,36,0.3)"}}>
       <span style={{flex:"1 1 180px",minWidth:0,fontSize:12.5,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={p.file.name}>📄 {p.file.name}{p.info?.nombre?<span style={{color:"rgba(255,255,255,0.45)",fontWeight:500}}> · {p.info.nombre}</span>:null}</span>
@@ -10274,13 +10278,13 @@ function LegajoVueloBlock({flight,flightOps,token,onMarcarRecibido}){
       <button type="button" onClick={()=>guardarPend(p)} disabled={ocupado} style={{height:32,padding:"0 14px",borderRadius:9,border:"none",background:"linear-gradient(135deg,#E8D098,#B8956A)",color:"#0A1628",fontSize:12.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>Guardar</button>
       <button type="button" onClick={()=>setPend(x=>x.filter(y=>y.key!==p.key))} aria-label="Descartar" style={{width:30,height:30,borderRadius:8,border:"1px solid rgba(255,255,255,0.12)",background:"transparent",color:"rgba(255,255,255,0.5)",cursor:"pointer"}}>✕</button>
     </div>)}
-    {opsLeg.map((o,i)=><div key={o.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 0",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none"}}>
+    {opsVis.map((o,i)=><div key={o.id} style={{display:"flex",alignItems:"center",gap:10,flexWrap:"wrap",padding:"10px 0",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none"}}>
       <span style={{fontFamily:"'JetBrains Mono',monospace",fontSize:12.5,fontWeight:700,color:"#E8D098",minWidth:72}}>{o.operation_code}</span>
       <span style={{flex:"1 1 160px",minWidth:0,fontSize:13,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nombre(o)}{o.clients?.tax_condition==="responsable_inscripto"&&<span style={{marginLeft:8,fontSize:10,fontWeight:800,color:"#93c5fd"}}>RI</span>}</span>
       {chip(doc(o.id,"dsi"),"dsi",o)}{chip(doc(o.id,"factura_courier"),"factura_courier",o)}{(!sinGuiaAerea(flight.international_carrier)||doc(o.id,"guia_aerea"))&&chip(doc(o.id,"guia_aerea"),"guia_aerea",o)}{chip(doc(o.id,"factura_comercial"),"factura_comercial",o)}
     </div>)}
     <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",marginTop:12,paddingTop:12,borderTop:"1px solid rgba(255,255,255,0.08)"}}>
-      <span style={{fontSize:12.5,color:retenido?"#fca5a5":completo?"#4ade80":"rgba(255,255,255,0.55)"}}>{retenido?"Retenido por Aduana: no hace falta documentación":liberadoRg?"Liberado vía régimen general: sin DSI ni factura del courier":completo?"✓ Documentación completa":recibible?`Factura del courier cargada · falta la DSI de ${faltan.map(o=>o.operation_code).join(", ")} para cerrar`:`Falta la factura del courier de ${faltanFactura.map(o=>o.operation_code).join(", ")}`}</span>
+      <span style={{fontSize:12.5,color:retenido?"#fca5a5":completo?"#4ade80":"rgba(255,255,255,0.55)"}}>{retenido?"Retenido por Aduana: no hace falta documentación":liberadoRg?"Liberado vía régimen general: sin DSI ni factura del courier":soloSinLegajo?"Va sin legajo: no pide DSI ni factura del courier":completo?"✓ Documentación completa":recibible?`Factura del courier cargada · falta la DSI de ${faltan.map(o=>o.operation_code).join(", ")} para cerrar`:`Falta la factura del courier de ${faltanFactura.map(o=>o.operation_code).join(", ")}`}</span>
       {recibido
         ?<span style={{height:40,padding:"0 16px",borderRadius:11,display:"inline-flex",alignItems:"center",gap:8,background:"rgba(34,197,94,0.12)",border:"1px solid rgba(34,197,94,0.4)",color:"#4ade80",fontSize:13,fontWeight:800}}>✓ Recibido en Buenos Aires{flight.received_at?` · ${new Date(flight.received_at).toLocaleDateString("es-AR",{day:"2-digit",month:"short"})}`:""}</span>
         :flight.status==="despachado"&&<span style={{display:"inline-flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
