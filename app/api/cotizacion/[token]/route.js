@@ -77,7 +77,7 @@ const cargaDe = (prods, pkgs) => {
 const opcionesEntrega = async (cliente, kg) => {
   const [cfgR, locR] = await Promise.all([
     sbFetch(`/calc_config?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`),
-    sbFetch(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin&order=sort_order.asc`),
+    sbFetch(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin,peaje_ars&order=sort_order.asc`),
   ]);
   const cfg = {};
   (Array.isArray(cfgR.body) ? cfgR.body : []).forEach((r) => { cfg[r.key] = Number(r.value); });

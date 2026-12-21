@@ -35,7 +35,7 @@ async function envioDomicilio(client, opIds = []) {
     const ids = (opIds || []).filter(Boolean);
     const [cfgRes, locRes, pkRes] = await Promise.all([
       sb(`/calc_config?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`),
-      sb(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin&order=sort_order.asc`),
+      sb(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin,peaje_ars&order=sort_order.asc`),
       ids.length ? sb(`/operation_packages?operation_id=in.(${ids.join(",")})&select=gross_weight_kg,quantity,length_cm,width_cm,height_cm`) : Promise.resolve({ body: [] }),
     ]);
     const kg = kgDeBultos(Array.isArray(pkRes.body) ? pkRes.body : []);

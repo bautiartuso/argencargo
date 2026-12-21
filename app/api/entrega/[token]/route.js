@@ -143,7 +143,7 @@ const costoGuardado = (op, match, extras) => (op?.delivery_choice === "propio" &
 async function loadDeliveryPricing() {
   const [configRes, locRes] = await Promise.all([
     sbFetch(`/calc_config?key=in.(${DELIVERY_CFG_KEYS})&select=key,value`),
-    sbFetch(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin&order=sort_order.asc`),
+    sbFetch(`/delivery_localities?active=eq.true&select=name,keywords,km_from_origin,peaje_ars&order=sort_order.asc`),
   ]);
   const cfg = {};
   (Array.isArray(configRes.body) ? configRes.body : []).forEach(r => { cfg[r.key] = Number(r.value); });

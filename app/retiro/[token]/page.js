@@ -1,12 +1,15 @@
 "use client";
 import { useState, useEffect } from "react";
 import { lugarRetiro } from "../../../lib/retiro-lugar";
+import { zonaDeCp, localidadDeCp } from "../../../lib/delivery";
 import { INTERNOS_QUE_ES } from "../../../lib/internos";
 import QueEs from "../../components/QueEs";
 // Impuestos internos (11/12/2026): el renglón lleva un "?" que explica qué son.
 const etqImp = (l) => /^impuestos internos/i.test(String(l || "")) ? <>{l}<QueEs claro titulo="Impuestos internos">{INTERNOS_QUE_ES}</QueEs></> : l;
 
 const LOGO = "https://nhfslvixhlbiyfmedmbr.supabase.co/storage/v1/object/public/assets/logo_argencargo.png";
+// Los cuatro números de un código postal ("B1609ABC" → "1609"); "" si todavía no están.
+const cp4 = (v) => (String(v || "").match(/\d{4}/) || [""])[0];
 const NAVY = "#0A1628";
 const GOLD_A = "#B8956A";
 const GOLD_B = "#E8D098";
@@ -84,6 +87,7 @@ export default function EntregaPublica({ params }) {
   const [verCarga, setVerCarga] = useState(null); // carga desplegada en el link único
   // Cotización del envío con la dirección que el cliente editó (localidad / CP). null = la de la carga.
   const [cotEnvio, setCotEnvio] = useState(null);
+  const [cotizando, setCotizando] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -184,8 +188,11 @@ export default function EntregaPublica({ params }) {
   // las cargas que coordina juntas). Si vuelve a lo registrado, queda la cotización original.
   useEffect(() => {
     if (!data || delivery !== "propio") return;
-    const orig = (dirLocalidad || "") === (data.client?.city || "") && (dirCP || "") === (data.client?.postal_code || "") && selExtra.length === 0;
-    if (orig) { setCotEnvio(null); return; }
+    // Con el código postal a medio escribir no se cotiza: queda lo último que había.
+    if (!cp4(dirCP)) { setCotizando(false); return; }
+    const orig = (dirLocalidad || "") === (data.client?.city || "") && cp4(dirCP) === cp4(data.client?.postal_code) && selExtra.length === 0;
+    if (orig) { setCotEnvio(null); setCotizando(false); return; }
+    setCotizando(true);
     const t = setTimeout(async () => {
       try {
         const q = new URLSearchParams({ cotizar: "1", localidad: dirLocalidad || "", cp: dirCP || "", extra: selExtra.join(",") });
@@ -193,7 +200,8 @@ export default function EntregaPublica({ params }) {
         const d = await r.json();
         if (r.ok) setCotEnvio({ price: d.price, zone: d.zone });
       } catch {}
-    }, 500);
+      setCotizando(false);
+    }, 350);
     return () => clearTimeout(t);
   }, [data, delivery, dirLocalidad, dirCP, selExtra, token]);
   useEffect(() => { setFormError(""); // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -231,6 +239,18 @@ export default function EntregaPublica({ params }) {
   const extraSel = hermanas.filter((h) => selExtra.includes(h.id));
   const saldoExtras = extraSel.reduce((a, h) => a + Number(h.saldo || 0), 0);
   // El saldo ya trae el envío coordinado antes (está en budget_total): se suma solo la diferencia.
+  // El código postal manda (21/12/2026): se pide primero, dice la localidad y el precio, y recién
+  // después la dirección. Si es el que el cliente tiene registrado se cargan sus datos; si es otro,
+  // la dirección queda vacía para completar.
+  const cpReg = cp4(data.client?.postal_code);
+  const cambiarCP = (v) => {
+    const antes = cp4(dirCP), ahora = cp4(v);
+    setDirCP(v);
+    if (!ahora || ahora === antes) return;
+    if (cpReg && ahora === cpReg) { setDirCalle(data.client?.street || ""); setDirPiso(data.client?.floor_apt || ""); setDirLocalidad(data.client?.city || ""); setDirTel(data.client?.whatsapp || ""); }
+    else { if (cpReg) { setDirCalle(""); setDirPiso(""); setDirTel(""); } setDirLocalidad(localidadDeCp(v)); }
+  };
+  const cpListo = !!cp4(dirCP), zonaCP = zonaDeCp(dirCP);
   const deltaEnvio = entregada ? 0 : deliveryCost - Number(op.delivery_cost_usd || 0);
   // Saldo a favor que todavía no usó (15/12/2026): si suma el envío a domicilio, se le descuenta de ahí
   // (la base lo aplica sola al confirmar). Solo en cargas listas para retirar, igual que el servidor.
@@ -251,7 +271,9 @@ export default function EntregaPublica({ params }) {
       if (carrierMode === "sucursal" && !contacto.sucursal.trim()) return "Indicá en qué sucursal lo vas a retirar.";
       if (carrierMode === "domicilio" && !contacto.direccion.trim()) return "Completá la dirección de entrega.";
     }
-    if (delivery === "propio" && (!dirCalle.trim() || !dirLocalidad.trim())) return "Completá al menos calle y localidad de la entrega.";
+    if (delivery === "propio" && !cp4(dirCP)) return "Completá el código postal de la entrega.";
+    if (delivery === "propio" && cotizando) return "Estamos calculando el envío, probá de nuevo en un segundo.";
+    if (delivery === "propio" && (!dirCalle.trim() || !(dirLocalidad.trim() || localidadDeCp(dirCP)))) return "Completá al menos calle y localidad de la entrega.";
     if (delivery === "propio" && cotEnvio && cotEnvio.price == null) return "Esa localidad queda fuera de nuestro reparto propio. Elegí retiro por oficina o envío por transportista.";
     if ((delivery === "oficina" || delivery === "propio") && (!diaEntrega || !franjaEntrega)) return delivery === "oficina" ? "Elegí qué día y en qué horario pasás a retirar." : "Elegí qué día y en qué franja querés recibir la entrega.";
     return null;
@@ -291,7 +313,7 @@ export default function EntregaPublica({ params }) {
         cash_currency: payMethods.includes("efectivo") ? cashCurrency : null,
         delivery_day: (delivery === "oficina" || delivery === "propio") ? diaEntrega : null,
         delivery_slot: (delivery === "oficina" || delivery === "propio") ? franjaEntrega : null,
-        delivery_contact: delivery === "carrier" ? contacto : delivery === "propio" ? { direccion: dirCalle.trim(), piso: dirPiso.trim(), localidad: dirLocalidad.trim(), cp: dirCP.trim(), telefono: dirTel.trim() } : null,
+        delivery_contact: delivery === "carrier" ? contacto : delivery === "propio" ? { direccion: dirCalle.trim(), piso: dirPiso.trim(), localidad: dirLocalidad.trim() || localidadDeCp(dirCP), cp: dirCP.trim(), telefono: dirTel.trim() } : null,
         carrier_mode: delivery === "carrier" ? carrierMode : null,
         extra_ops: selExtra,
       }),
@@ -488,15 +510,23 @@ export default function EntregaPublica({ params }) {
             <DiaFranja modo="oficina" franjasOficina={deliveryInfo.franjas_oficina} horaExacta={!!deliveryInfo.hora_exacta} minDia={data?.delivery_min_day} feriados={data?.feriados_ar} dia={diaEntrega} setDia={setDiaEntrega} franja={franjaEntrega} setFranja={setFranjaEntrega} />
           </div>}
           {hasPropio && delivery === "propio" && <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${LINE}` }}>
-            <label style={fieldLblStyle()}>Dirección de entrega</label>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 8 }}>
-              <input value={dirCalle} onChange={e => setDirCalle(e.target.value)} placeholder="Calle y número" style={{ ...contactInputStyle(), gridColumn: "1 / -1" }} />
-              <input value={dirPiso} onChange={e => setDirPiso(e.target.value)} placeholder="Piso / depto (si lleva)" style={contactInputStyle()} />
-              <input value={dirLocalidad} onChange={e => setDirLocalidad(e.target.value)} placeholder="Localidad" style={contactInputStyle()} />
-              <input value={dirCP} onChange={e => setDirCP(e.target.value)} placeholder="Código postal" inputMode="numeric" style={contactInputStyle()} />
-              <input value={dirTel} onChange={e => setDirTel(e.target.value)} placeholder="Teléfono de contacto" inputMode="tel" style={contactInputStyle()} />
+            <label style={fieldLblStyle()}>Código postal</label>
+            <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <input value={dirCP} onChange={e => cambiarCP(e.target.value)} placeholder="Ej. 1609" inputMode="numeric" maxLength={8} style={{ ...contactInputStyle(), width: 120, flex: "0 0 120px" }} />
+              {cpListo && !cotizando && (precioPropio != null
+                ? <span style={{ fontSize: 13.5, color: INK, lineHeight: 1.35, minWidth: 0 }}><b>{zonaCP ? localidadDeCp(dirCP) : (cotEnvio?.zone || inferredZone)}</b><span style={{ display: "block", color: MUTED, fontSize: 12 }}>Envío estimado {fmt(precioPropio)}</span></span>
+                : <span style={{ fontSize: 12.5, color: "#b4532a", lineHeight: 1.4, flex: "1 1 180px" }}>{zonaCP || dirLocalidad.trim() ? "Ese código postal queda fuera de nuestro reparto propio." : "No tenemos ese código postal en la lista: escribí la localidad."}</span>)}
             </div>
-            <p style={{ fontSize: 10, color: MUTED, marginTop: 6, lineHeight: 1.5 }}>Precargamos los datos registrados en tu cuenta — editá lo que necesites.</p>
+            {cpListo && (zonaCP ? precioPropio != null || cotizando : true) && <>
+              <label style={{ ...fieldLblStyle(), display: "block", marginTop: 14 }}>Dirección de entrega</label>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(140px,1fr))", gap: 8 }}>
+                {!zonaCP && <input value={dirLocalidad} onChange={e => setDirLocalidad(e.target.value)} placeholder="Localidad" style={{ ...contactInputStyle(), gridColumn: "1 / -1" }} />}
+                <input value={dirCalle} onChange={e => setDirCalle(e.target.value)} placeholder="Calle y número" style={{ ...contactInputStyle(), gridColumn: "1 / -1" }} />
+                <input value={dirPiso} onChange={e => setDirPiso(e.target.value)} placeholder="Piso / depto (si lleva)" style={contactInputStyle()} />
+                <input value={dirTel} onChange={e => setDirTel(e.target.value)} placeholder="Teléfono de contacto" inputMode="tel" style={contactInputStyle()} />
+              </div>
+              {cpReg && cp4(dirCP) === cpReg && <p style={{ fontSize: 10, color: MUTED, marginTop: 6, lineHeight: 1.5 }}>Precargamos los datos registrados en tu cuenta — editá lo que necesites.</p>}
+            </>}
             <DiaFranja modo="propio" minDia={data?.delivery_min_day} feriados={data?.feriados_ar} dia={diaEntrega} setDia={setDiaEntrega} franja={franjaEntrega} setFranja={setFranjaEntrega} />
           </div>}
 
