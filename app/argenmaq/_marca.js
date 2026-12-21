@@ -20,7 +20,7 @@ export const CONTACTO = {
   atencion: "+54 9 11 2508-8580",        // WhatsApp de atención (posventa, seguimiento)
   ventas: "+54 9 11 3413-6014",         // el mismo número que WA_NUM
   horario: "10:00 a 18:00 hs",
-  oficina: "Virrey Loreto 2428, Belgrano",
+  oficina: "Quesada 2678, Núñez",
   cuit: "",                              // ej.: "30-xxxxxxxx-x"
 };
 

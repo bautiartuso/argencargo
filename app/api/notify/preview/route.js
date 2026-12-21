@@ -80,7 +80,7 @@ function renderShell({ subject, greeting, body, extraHtml, opCode, isPreview }) 
                 <div style="font-weight:800;color:#fff;letter-spacing:0.02em;margin-bottom:2px">ARGENCARGO</div>
                 <div><span style="color:#8ea3c4">T.</span> +54 9 11 2508-8580</div>
                 <div><span style="color:#8ea3c4">E-mail:</span> <a href="mailto:info@argencargo.com.ar" style="color:#8fb8ff;text-decoration:none">info@argencargo.com.ar</a></div>
-                <div>Virrey Loreto 2428 — Belgrano, CABA</div>
+                <div>Quesada 2678 — Núñez, CABA</div>
               </td>
             </tr>
           </table>
@@ -114,6 +114,7 @@ export async function POST(req) {
     // vacia y el preview sale con un hueco, que es peor que verla con un valor de ejemplo.
     const data = {
       firstName: "Juan",
+      oficina: "Quesada 2678, Núñez",
       clientCode: "JUAPER",
       opCode,
       desc: "Auriculares Bluetooth",

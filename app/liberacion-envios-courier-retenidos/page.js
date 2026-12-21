@@ -22,7 +22,7 @@ const LD = [
     "@context": "https://schema.org", "@type": "Service",
     name: TITULO, serviceType: "Liberación de envíos courier retenidos en la Aduana", description: DESC, url: URL,
     areaServed: { "@type": "Country", name: "Argentina" },
-    provider: { "@type": "Organization", name: "Argencargo", url: SITE, telephone: "+54 9 11 2508-8580", address: { "@type": "PostalAddress", streetAddress: "Virrey Loreto 2428", addressLocality: "Belgrano, CABA", addressCountry: "AR" } },
+    provider: { "@type": "Organization", name: "Argencargo", url: SITE, telephone: "+54 9 11 2508-8580", address: { "@type": "PostalAddress", streetAddress: "Quesada 2678", addressLocality: "Núñez, CABA", addressCountry: "AR" } },
   },
   { "@context": "https://schema.org", "@type": "FAQPage", mainEntity: FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })) },
   { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [

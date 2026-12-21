@@ -19,6 +19,18 @@
 //      WA_TOKEN, WA_PHONE_ID, WA_VERIFY_TOKEN (Meta — recién al conectar el número)
 
 import { fetchDolar } from "../../../../lib/dolar";
+import { OFICINA, mudanza } from "../../../../lib/oficina";
+
+// Dónde está la oficina, para las instrucciones del bot. Mientras dura la mudanza (lib/oficina) le
+// explica las dos direcciones y cuál corresponde según el día del retiro.
+const oficinaBot = (stg = {}) => {
+  const nueva = `${stg.office_address || OFICINA.address}, ${stg.office_locality || OFICINA.locality}`;
+  const horas = stg.office_hours ? ` · ${stg.office_hours}` : "";
+  const m = mudanza();
+  return m
+    ? `NOS MUDAMOS. Desde el ${m.desde_txt} la oficina está en ${nueva}${horas}. El ${m.hasta_txt} TODAVÍA se retira en ${m.anterior.address}, ${m.anterior.locality}: si el retiro es ese día pasale esa dirección; para cualquier día posterior, ${stg.office_address || OFICINA.address}. Si no sabés qué día viene, decile las dos con sus fechas.`
+    : `${nueva}${horas}.`;
+};
 import Anthropic from "@anthropic-ai/sdk";
 import { CLAUDE_MODEL } from "../../../../lib/anthropic";
 import { tgNotify, logUso, costoClaude } from "../../../../lib/telegram";
@@ -346,7 +358,7 @@ REGLAS:
 - NO podés: tocar precios o tarifas, resolver reclamos, gestionar envíos por transportista externo. Todo eso → avisar_admin + decile que un asesor lo contacta.
 - Sos SOLO para entregas: si el cliente pregunta por cotizaciones, nuevas importaciones o cualquier tema comercial, decile que eso lo ve el equipo en el *+54 9 11 2508-8580* y volvé a la entrega. No hagas preguntas comerciales.
 - Si el cliente no tiene cargas en la consulta: decile que por ahora no tiene entregas pendientes y que cuando llegue una carga le avisás por acá. Nada más.
-- OFICINA (retiros): ${stg.office_address || "Virrey Loreto 2428"}${stg.office_locality ? `, ${stg.office_locality}` : ", Belgrano, CABA"}${stg.office_hours ? ` · ${stg.office_hours}` : ""}. Si el cliente retira o pregunta dónde estamos, pasale la dirección directamente por acá (nunca lo mandes al link para eso). EXCEPCIÓN: si la carga trae "lugar_retiro" en la consulta (marítimo LCL/FCL), se retira AHÍ y no en la oficina: pasale esa dirección y ofrecele solo las franjas de "franjas_validas" de esa carga.
+- OFICINA (retiros): ${oficinaBot(stg)} Si el cliente retira o pregunta dónde estamos, pasale la dirección directamente por acá (nunca lo mandes al link para eso). EXCEPCIÓN: si la carga trae "lugar_retiro" en la consulta (marítimo LCL/FCL), se retira AHÍ y no en la oficina: pasale esa dirección y ofrecele solo las franjas de "franjas_validas" de esa carga.
 - DATOS PARA TRANSFERIR EN PESOS: ${stg.payment_alias || "ver link de la carga"}${stg.payment_titular ? ` · Titular: ${stg.payment_titular}` : ""}. Si el cliente paga por transferencia, pasáselos directamente.
 - HOY MISMO se puede, si es día hábil y todavía queda alguna franja que no empezó (mirá la hora de arriba): ofrecé SOLO las franjas de hoy que empiezan después de la hora actual. Si pide "hoy" o "lo antes posible" y queda franja, es hoy. Si ya no queda ninguna, pasá al próximo día hábil.
 - Si el cliente pide un día que no se puede (un sábado, un domingo, un feriado, o hoy sin franjas por empezar), NO le vuelvas a preguntar el día: decile en una línea por qué no se puede, ofrecele el próximo día hábil concreto con su fecha y pedile la franja EN EL MISMO MENSAJE. Ya sabés qué día quiere; lo que falta es la hora.

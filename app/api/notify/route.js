@@ -18,6 +18,7 @@ const RESEND_KEY = process.env.RESEND_API_KEY;
 const RESEND_FROM = process.env.RESEND_FROM || "Argencargo <info@argencargo.com.ar>";
 const BASE_URL = process.env.PUBLIC_BASE_URL || "https://argencargo.com.ar";
 
+import { oficinaTxt } from "../../../lib/oficina";
 import { enviarEmail } from "../../../lib/email";
 import { contenidoContenedorPuerto } from "../../../lib/email-contenedor";
 import { payloadVerificado, firmaLink } from "../../../lib/auth-server";
@@ -125,7 +126,7 @@ async function renderEmail(trigger, op, client) {
   const desc = op.description || "tu mercadería";
   const portalLink = `${BASE_URL}/portal?op=${opCode}`;
   const feedbackLink = `${BASE_URL}/feedback?op=${opCode}&s=${firmaLink(opCode)}`;
-  const data = { firstName, opCode, desc, portalLink, feedbackLink };
+  const data = { firstName, opCode, desc, portalLink, feedbackLink, oficina: oficinaTxt() };
   const NAVY = "#152D54"; const AC = "#3B7DD8";
 
   // El cierre tiene tres variantes segun si el cliente ya dejo resena; el resto usa su unico template.
@@ -196,7 +197,7 @@ function renderEmailShell({ subject, greeting, body, extraHtml, opCode, NAVY = "
                 <div style="font-weight:800;color:#fff;letter-spacing:0.02em;margin-bottom:2px">ARGENCARGO</div>
                 <div><span style="color:#8ea3c4">T.</span> +54 9 11 2508-8580</div>
                 <div><span style="color:#8ea3c4">E-mail:</span> <a href="mailto:info@argencargo.com.ar" style="color:#8fb8ff;text-decoration:none">info@argencargo.com.ar</a></div>
-                <div>Virrey Loreto 2428 — Belgrano, CABA</div>
+                <div>Quesada 2678 — Núñez, CABA</div>
               </td>
             </tr>
           </table>

@@ -2,7 +2,8 @@
 // POST /api/entrega/[token] → cliente confirma envío/retiro + método de pago
 
 import { fetchDolar } from "../../../../lib/dolar";
-import { lugarRetiro, franjasRetiro, esLclFcl, franjaCorta, consultaRetiroEspecial, mapaRetiroEspecial, claveLugar, esHoraExacta, horarioTxt } from "../../../../lib/retiro-lugar";
+import { OFICINA_DESDE, mudanza } from "../../../../lib/oficina";
+import { lugarRetiro, enLugar, franjasRetiro, esLclFcl, franjaCorta, consultaRetiroEspecial, mapaRetiroEspecial, claveLugar, esHoraExacta, horarioTxt } from "../../../../lib/retiro-lugar";
 import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
 import { franquiciaDe, baseConFranquicia, tasaInternos, minKgPropio } from "../../../../lib/calc";
 
@@ -442,11 +443,13 @@ export async function GET(req, { params }) {
       price: price,
       default_address: fullAddress(client),
       // Lugar de retiro según el canal: LCL/FCL se retira en el depósito de Conesa (lib/retiro-lugar).
-      office_address: lugarRetiro(op.channel, settings, espOp).address,
-      office_locality: lugarRetiro(op.channel, settings, espOp).locality,
-      office_hours: lugarRetiro(op.channel, settings, espOp).hours,
-      lugar_nombre: lugarRetiro(op.channel, settings, espOp).nombre,
-      lugar_deposito: !!lugarRetiro(op.channel, settings, espOp).lclfcl || !!espOp,
+      office_address: lugarRetiro(op.channel, settings, espOp, OFICINA_DESDE).address,
+      office_locality: lugarRetiro(op.channel, settings, espOp, OFICINA_DESDE).locality,
+      office_hours: lugarRetiro(op.channel, settings, espOp, OFICINA_DESDE).hours,
+      lugar_nombre: lugarRetiro(op.channel, settings, espOp, OFICINA_DESDE).nombre,
+      lugar_deposito: !!lugarRetiro(op.channel, settings, espOp, OFICINA_DESDE).lclfcl || !!espOp,
+      // Mudanza de la oficina: mientras dura, el link muestra la dirección según el día que elige.
+      mudanza: !esLclFcl(op.channel) && !espOp ? mudanza() : null,
       franjas_oficina: franjasRetiro(op.channel, "oficina", espOp),
       // Retiro con hora a elegir (no franja): contenedor con retiro propio.
       hora_exacta: !!espOp,
@@ -785,8 +788,9 @@ export async function POST(req, { params }) {
       const fmtU = (v) => `USD ${v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       const tcV = Number(tcJson?.venta) > 0 ? Number(tcJson.venta) : 0;
       // LCL/FCL se retira en el depósito: el mensaje dice dónde, para que no vayan a la oficina.
-      const lugW = lugarRetiro(op.channel, {}, espOp);
-      const enDeposito = (lugW.lclfcl || lugW.especial) ? ` en ${lugW.address}${lugW.locality ? `, ${lugW.locality.split(",")[0]}` : ""},` : "";
+      const lugW = lugarRetiro(op.channel, {}, espOp, delivery_day);
+      // Desde la mudanza (22/12/2026) también dice la dirección de la oficina.
+      const enDeposito = enLugar(lugW);
       const cuando = (delivery_choice === "carrier")
         ? "Va por transportista — te avisamos apenas se despache"
         : `${delivery_choice === "oficina" ? `Te esperamos${enDeposito}` : "Te la llevamos"} el ${diaLabel} ${esHoraExacta(delivery_slot) ? `a las ${delivery_slot}` : `de ${delivery_slot}`}`;

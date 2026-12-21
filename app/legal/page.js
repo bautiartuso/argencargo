@@ -14,7 +14,7 @@ const DATOS = {
   razonSocial: "",
   cuit: "",
   nombreComercial: "Argencargo",
-  domicilio: "Virrey Loreto 2428, Belgrano, Ciudad Autónoma de Buenos Aires, Argentina",
+  domicilio: "Quesada 2678, Núñez, Ciudad Autónoma de Buenos Aires, Argentina",
   email: "info@argencargo.com.ar",
   telefono: "+54 9 11 2508-8580",
   actividad: "Servicios de logística internacional, courier, transporte de carga aérea y marítima y gestión de importaciones.",

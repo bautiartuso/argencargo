@@ -14,7 +14,7 @@ const SECCIONES = [
   {
     t: "1. Responsable del tratamiento",
     p: [
-      "Argencargo, con domicilio en Virrey Loreto 2428, Belgrano, Ciudad Autónoma de Buenos Aires, es responsable del tratamiento de los datos personales que se recogen a través de argencargo.com.ar, del portal de clientes, del portal de agentes y de los canales de contacto (WhatsApp, correo electrónico).",
+      "Argencargo, con domicilio en Quesada 2678, Núñez, Ciudad Autónoma de Buenos Aires, es responsable del tratamiento de los datos personales que se recogen a través de argencargo.com.ar, del portal de clientes, del portal de agentes y de los canales de contacto (WhatsApp, correo electrónico).",
       "Contacto para cuestiones de privacidad: info@argencargo.com.ar.",
     ],
   },

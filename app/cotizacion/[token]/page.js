@@ -260,7 +260,7 @@ const BotonAceptar = ({ accepting, onClick, label, style = {} }) => <button onCl
 const BotonNo = ({ onClick, disabled }) => <button onClick={onClick} disabled={disabled} style={{ width: "100%", padding: "11px 16px", marginTop: 8, background: "transparent", color: K.mute, border: `1px solid ${K.line}`, borderRadius: 12, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>No me interesa por ahora</button>;
 
 const entregaOpciones = (v) => [
-  { k: "oficina", t: "Retiro por oficina", m: `${v.settings?.office_address || "Virrey Loreto 2428"} · ${v.settings?.office_locality || "Belgrano, CABA"}`, m2: v.settings?.office_hours || "", p: "Incluido" },
+  { k: "oficina", t: "Retiro por oficina", m: `${v.settings?.office_address || "Quesada 2678"} · ${v.settings?.office_locality || "Núñez, CABA"}`, m2: v.settings?.office_hours || "", p: "Incluido" },
   v.domicilio ? { k: v.domicilio.zona, t: `Envío a domicilio · ${v.domicilio.zona}`, m: "Coordinamos día y horario", m2: "", p: `+ ${fmtUSD(v.domicilio.costo)}` } : null,
   { k: "coordinar", t: v.domicilio ? "Envío a otra localidad" : "Envío a domicilio", m: "Te pasamos costo y plazo según la localidad", m2: "", p: "A coordinar" },
 ].filter(Boolean);

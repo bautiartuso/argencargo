@@ -18,7 +18,8 @@ import { CARRIERS as CARRIERS_AG, ORIGENES as ORIGENES_AG, parsePedido, codigoPe
 import { isoAR, hoyAR } from "../../lib/fecha-ar";
 import { periodoDe, periodoAnterior, periodoSiguiente, nombrePeriodo, estadoGasto, porAvisar, textoVence } from "../../lib/gastos-fijos";
 import { resumenMonotributo, CATEGORIAS as CATS_MONO } from "../../lib/monotributo";
-import { franjasRetiro, lugarRetiro, SEL_RETIRO_ESPECIAL, mapaRetiroEspecial } from "../../lib/retiro-lugar";
+import { franjasRetiro, lugarRetiro, lugarRetiroTxt, SEL_RETIRO_ESPECIAL, mapaRetiroEspecial } from "../../lib/retiro-lugar";
+import { oficinaEn } from "../../lib/oficina";
 import { diasFeriados } from "../../lib/feriados-ar";
 import { repartirDeudas } from "../../lib/reparto-deudas";
 import { CcFinancieraPanel, parseMontoAr } from "../ccfinanciera/page";
@@ -1832,7 +1833,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     const retiroLink=op.delivery_public_token?`https://argencargo.com.ar/retiro/${op.delivery_public_token}`:"";
     const data={firstName,opCode,desc,portalLink,saldoTxt,ajustesTxt,trackingList,bultosCount,origen,flag,creditNote,importTotal:fmt(importTotal),envioCost:fmt(envioCost),totalAbonar:fmt(saldo),retiroLink};
     const interp=(s,d)=>!s?"":String(s).replace(/\{\{(\w+)\}\}/g,(_,k)=>d[k]!=null?String(d[k]):"");
-    let msg=tpl?interp(tpl.body,data):`Tu carga *${desc}* (${opCode}) está lista para retirar en ${lugarRetiro(op.channel).address}, ${lugarRetiro(op.channel).locality.split(",")[0]}.${saldoTxt}`;
+    let msg=tpl?interp(tpl.body,data):`Tu carga *${desc}* (${opCode}) está lista para retirar en ${lugarRetiroTxt(op.channel)}.${saldoTxt}`;
     // Si el template no incluye {{retiroLink}} (ej. wa_envio, o el fallback sin template), lo adjuntamos
     // igual — así el cliente siempre puede confirmar entrega + forma de pago desde el link.
     if(trigger==="retiro"&&retiroLink&&!(tpl&&tpl.body.includes("{{retiroLink}}"))){
@@ -6230,7 +6231,7 @@ function EntregasPanel({token,onOpenOp,vista}){
     const pk=await dq("operation_packages",{token,filters:`?operation_id=in.(${ids.join(",")})&select=*&order=package_number.asc`}).catch(()=>[]);
     const lista=Array.isArray(pk)?pk:[];
     const rutaDe=(o)=>{const loc=localidadDespacho(o);
-      const destino=o.delivery_choice==="oficina"?"Belgrano, CABA":o.delivery_choice==="propio"?(o.delivery_address||loc||"Domicilio del cliente"):loc||"Argentina";
+      const destino=o.delivery_choice==="oficina"?oficinaEn(o.delivery_day).locality:o.delivery_choice==="propio"?(o.delivery_address||loc||"Domicilio del cliente"):loc||"Argentina";
       const modalidad=o.delivery_choice==="propio"?"Envío a domicilio":o.delivery_choice==="carrier"?`Vía Cargo${o.carrier_mode?` · ${o.carrier_mode}`:""}`:o.delivery_choice==="oficina"?"Retiro por oficina":"A coordinar";
       return {origen:o.origin==="USA"?"Estados Unidos":esPkBd(o.origin)?o.origin:"China",destino,modalidad,mercaderia:o.description||""};};
     const docs=ops.map(o=>({op:o,client:o.clients||{},packages:lista.filter(p=>p.operation_id===o.id),entrega:rutaDe(o)}));
@@ -11336,7 +11337,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   useEffect(()=>{loadAddrs();},[]);
   // Clientes del vuelo (19/10/2026): desde ahora las cargas pueden salir a nombre del cliente aunque
   // sea monotributista, así que hay un botón por cliente (no solo el RI). Pisa todos los campos del
-  // destinatario con la ficha del cliente; "Virrey Loreto" (la predeterminada guardada) va último.
+  // destinatario con la ficha del cliente; la oficina (la predeterminada guardada) va último.
   const clientesVuelo=Array.from(new Map(flightOpsData.map(o=>o.clients).filter(c=>c&&(c.cuit||c.dni||c.company_name||c.last_name)).map(c=>[c.id||c.cuit||c.client_code,c])).values());
   // CUIT desde el DNI (persona física, prefijo 20; si el verificador da 10, 23). Es el armado estándar
   // de ARCA; para mujeres el prefijo real es 27, así que el toast avisa que se armó solo.
@@ -11349,7 +11350,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   const dirCli=c=>[c.street,c.floor_apt,c.city,c.province].map(x=>(x||"").trim()).filter(Boolean).join(", ");
   // Teléfono y email del destinatario son SIEMPRE los de Argencargo (19/10/2026): el courier nos
   // llama a nosotros, no al cliente. Salen del guardado de la oficina; si falta, los fijos.
-  const contactoAC=(()=>{const o=savedAddrs.find(a=>a.is_default)||savedAddrs.find(a=>/loreto/i.test(a.label||""));return{phone:o?.phone||"+5491133875126",email:o?.email||"info@argencargo.com.ar"};})();
+  const contactoAC=(()=>{const o=savedAddrs.find(a=>a.is_default);return{phone:o?.phone||"+5491133875126",email:o?.email||"info@argencargo.com.ar"};})();
   const aplicarIdentidad=({name,tax_id,phone:telPropio},aviso)=>{const phone=telPropio||contactoAC.phone,email=contactoAC.email;const body={dest_name:name||"",dest_tax_id:tax_id||"",dest_phone:phone,dest_email:email,destination_address:[name,dest.dest_address,dest.dest_postal_code].filter(Boolean).join(", ")};setDest(prev=>({...prev,dest_name:body.dest_name,dest_tax_id:body.dest_tax_id,dest_phone:body.dest_phone,dest_email:body.dest_email}));updateFlight(body);onFlash(aviso);};
   const aplicarDireccion=({address,postal_code},aviso)=>{const body={dest_address:address||"",dest_postal_code:postal_code||"",destination_address:[dest.dest_name,address,postal_code].filter(Boolean).join(", ")};setDest(prev=>({...prev,dest_address:body.dest_address,dest_postal_code:body.dest_postal_code}));updateFlight(body);onFlash(aviso);};
   // RI (05/11/2026): sale con el teléfono del cliente; el resto, con el de Argencargo.
@@ -11357,7 +11358,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   const applyGuardado=(a)=>aplicarIdentidad({name:a.name,tax_id:a.tax_id},`A nombre de ${a.name||a.label}`);
   const applyDirCliente=(c)=>aplicarDireccion({address:dirCli(c),postal_code:c.postal_code},`Entrega en la dirección de ${nombreCli(c)}`);
   const applyOficina=(a)=>aplicarDireccion({address:a.address,postal_code:a.postal_code},`Entrega en ${a.label}`);
-  const esOficina=a=>!!a.is_default||/loreto/i.test(a.label||"")||/loreto/i.test(a.address||"");
+  const esOficina=a=>!!a.is_default;
   const saveNewAddr=async()=>{if(!newAddr.label||!newAddr.address){onFlash("Falta etiqueta o dirección");return;}await dq("shipping_addresses",{method:"POST",token,body:newAddr});setNewAddr({label:"",name:"",tax_id:"",address:"",postal_code:"",phone:"",email:""});setShowNewAddr(false);loadAddrs();onFlash("Dirección guardada");};
   const delAddr=async(id)=>{if(!await confirmDialog("¿Eliminar dirección?"))return;await dq("shipping_addresses",{method:"DELETE",token,filters:`?id=eq.${id}`});loadAddrs();};
   const [items,setItems]=useState(invoiceItems);const [presentando,setPresentando]=useState(false);
@@ -12147,7 +12148,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         </div>:<>
         {(()=>{
           const condCli=c=>c.tax_condition==="responsable_inscripto"?"RI":c.tax_condition==="monotributista"||c.tax_condition==="monotributo"?"Monotributo":"Cons. final";
-          const oficina=savedAddrs.find(a=>a.is_default)||savedAddrs.find(a=>/loreto/i.test(a.label||""))||savedAddrs.find(a=>/loreto/i.test(a.address||""));const oficinas=oficina?[oficina]:[];const guardados=savedAddrs;
+          const oficina=savedAddrs.find(a=>a.is_default);const oficinas=oficina?[oficina]:[];const guardados=savedAddrs;
           const Chip=({on,icon,main,sub,color,title,active,onDel})=><div style={{display:"inline-flex",alignItems:"stretch",borderRadius:11,border:`1px solid ${active?color:color+"44"}`,background:active?color+"22":color+"0d",transition:"all 120ms"}} onMouseEnter={e=>{e.currentTarget.style.background=color+"22";e.currentTarget.style.borderColor=color;}} onMouseLeave={e=>{e.currentTarget.style.background=active?color+"22":color+"0d";e.currentTarget.style.borderColor=active?color:color+"44";}}>
             <button type="button" onClick={on} title={title} style={{display:"inline-flex",alignItems:"center",gap:9,height:40,padding:"0 12px 0 9px",border:"none",background:"transparent",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left"}}>
               <span style={{width:24,height:24,borderRadius:7,background:color+"26",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:12}}>{icon}</span>
@@ -18236,7 +18237,7 @@ function ComunicacionesPanel({token}){
     // Fallback si no se cargaron las plantillas todavía
     return trigger==="deposito"
       ? `Hola ${firstName}! Recibimos *${desc}* (${opCode}) en el depósito.\n\n${portalLink}`
-      : `Tu carga *${desc}* (${opCode}) está lista para retirar en ${lugarRetiro(op.channel).address}, ${lugarRetiro(op.channel).locality.split(",")[0]}.${saldoTxt}`;
+      : `Tu carga *${desc}* (${opCode}) está lista para retirar en ${lugarRetiroTxt(op.channel)}.${saldoTxt}`;
   };
 
   const pending=ops.map(op=>{

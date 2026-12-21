@@ -1602,7 +1602,7 @@ function ProfilePage({client,token}){
             <div><span>USD pagado</span><b>USD ${cobrado.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</b></div>
           </div>
           <table><thead><tr><th>{t("hist.code")}</th><th>{t("imports.product")}</th><th>Origen</th><th>Canal</th><th>Estado</th><th>Fecha</th><th class="r">Monto</th><th class="c">Pagada</th></tr></thead><tbody>${tbl}</tbody></table>
-          <div class="footer"><strong>ARGENCARGO</strong> · +54 9 11 2508-8580 · info@argencargo.com.ar · Virrey Loreto 2428, Belgrano CABA</div>
+          <div class="footer"><strong>ARGENCARGO</strong> · +54 9 11 2508-8580 · info@argencargo.com.ar · Quesada 2678, Núñez CABA</div>
           <script>setTimeout(()=>window.print(),400)</script>
         </body></html>`);w.document.close();
       }

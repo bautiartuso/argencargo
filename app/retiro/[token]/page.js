@@ -477,7 +477,13 @@ export default function EntregaPublica({ params }) {
           {delivery === "oficina" && <div style={{ marginTop: 16, paddingTop: 14, borderTop: `1px solid ${LINE}` }}>
             <div style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 12, color: INK, lineHeight: 1.5 }}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={GOLD_A} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
-              <span><b>{deliveryInfo.office_address}</b>{deliveryInfo.office_locality ? `, ${deliveryInfo.office_locality}` : ""}{deliveryInfo.office_hours && <span style={{ display: "block", color: MUTED, fontSize: 11 }}>{deliveryInfo.office_hours}</span>}</span>
+              {(() => {
+                // Mudanza de la oficina: la dirección depende del día que elige (lib/oficina).
+                const m = deliveryInfo.mudanza; const vieja = !!m && !!diaEntrega && diaEntrega <= m.hasta;
+                const dir = vieja ? m.anterior : { address: deliveryInfo.office_address, locality: deliveryInfo.office_locality };
+                return <span><b>{dir.address}</b>{dir.locality ? `, ${dir.locality}` : ""}{deliveryInfo.office_hours && <span style={{ display: "block", color: MUTED, fontSize: 11 }}>{deliveryInfo.office_hours}</span>}
+                  {m && <span style={{ display: "block", color: GOLD_A, fontSize: 11.5, fontWeight: 700, marginTop: 4 }}>{vieja ? `Desde el ${m.desde_txt} atendemos en ${m.nueva.address}, ${m.nueva.barrio}.` : `Nos mudamos. Solo el ${m.hasta_txt} se retira todavía en ${m.anterior.address}, ${m.anterior.barrio}.`}</span>}</span>;
+              })()}
             </div>
             <DiaFranja modo="oficina" franjasOficina={deliveryInfo.franjas_oficina} horaExacta={!!deliveryInfo.hora_exacta} minDia={data?.delivery_min_day} feriados={data?.feriados_ar} dia={diaEntrega} setDia={setDiaEntrega} franja={franjaEntrega} setFranja={setFranjaEntrega} />
           </div>}
@@ -761,7 +767,10 @@ function ConfirmedView({ data, delivery, clientName, op, cargo, taxDetail, isBla
   // LCL/FCL se retira en el depósito: la confirmación dice la dirección.
   // El lugar llega del servidor (un contenedor puede tener retiro propio); si no, sale del canal.
   const lug = lugar?.office_address ? { address: lugar.office_address, locality: lugar.office_locality || "", lclfcl: !!lugar.lugar_deposito } : lugarRetiro(op?.channel);
-  const entregaLabel = delivery === "ri" ? "Entrega a domicilio por courier" : delivery === "oficina" ? (lug.lclfcl ? `Retiro en depósito · ${lug.address}${lug.locality ? `, ${lug.locality.split(",")[0]}` : ""}` : "Retiro por oficina") : delivery === "propio" ? `Envío a domicilio · ${data.delivery_zone || ""}` : "Envío por Vía Cargo";
+  // Mudanza de la oficina: un retiro coordinado hasta el último día en la anterior muestra esa dirección.
+  const mud = lugar?.mudanza;
+  const ofi = mud && data.delivery_day && data.delivery_day <= mud.hasta ? mud.anterior : lug;
+  const entregaLabel = delivery === "ri" ? "Entrega a domicilio por courier" : delivery === "oficina" ? (lug.lclfcl ? `Retiro en depósito · ${lug.address}${lug.locality ? `, ${lug.locality.split(",")[0]}` : ""}` : `Retiro por oficina · ${ofi.address}${ofi.locality ? `, ${ofi.locality.split(",")[0]}` : ""}`) : delivery === "propio" ? `Envío a domicilio · ${data.delivery_zone || ""}` : "Envío por Vía Cargo";
   const [verDetalle, setVerDetalle] = useState(false);
   const rowS = { display: "flex", justifyContent: "space-between", fontSize: 12.5, padding: "6px 0", borderBottom: `1px solid ${LINE}`, gap: 12 };
   // Rediseño 22/10/2026: cabecera navy con el estado, total grande, datos para pagar con botón de copiar.

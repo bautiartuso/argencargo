@@ -24,7 +24,7 @@ const sbFetch = async (path, init = {}) => {
 };
 
 // La oficina es la de Argencargo (ya no se configura aparte en GI).
-const OFICINA = { office_address: "Virrey Loreto 2428", office_locality: "Belgrano, CABA", office_hours: "Lunes a viernes de 10 a 18 h", office_phone: "+54 9 11 2508-8580" };
+const OFICINA = { office_address: "Quesada 2678", office_locality: "Núñez, CABA", office_hours: "Lunes a viernes de 10 a 18 h", office_phone: "+54 9 11 2508-8580" };
 
 const CHANNEL_KEYS = {
   aereo_blanco: "cost_aereo_int_total_usd",
