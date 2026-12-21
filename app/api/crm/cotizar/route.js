@@ -23,7 +23,8 @@ const sbh = () => { const k = process.env.SUPABASE_SERVICE_ROLE; return { apikey
 const leer = (p) => fetch(`${SB_URL}/rest/v1${p}`, { headers: sbh(), cache: "no-store" }).then((r) => r.json()).then((r) => (Array.isArray(r) ? r : [])).catch(() => []);
 
 // Adjuntos: se leen los más nuevos, con tope de cantidad y de peso (el pedido a Claude tiene límite).
-const MAX_FOTOS = 8, MAX_DOCS = 3, MAX_BYTES = 4.5e6, MAX_TOTAL = 16e6;
+// Los PDF de proveedor con fotos pesan más que una foto suelta (21/12/2026): tienen su propio tope.
+const MAX_FOTOS = 8, MAX_DOCS = 3, MAX_BYTES = 4.5e6, MAX_BYTES_DOC = 10e6, MAX_TOTAL = 20e6;
 const mimeDe = (v) => String(v || "").split(";")[0].trim().toLowerCase();
 const ES_FOTO = /^image\/(jpeg|png|webp|gif)$/;
 // "foto" | "pdf" | "planilla" | "otro" (un archivo que no se sabe leer) | null (no es foto ni documento)
@@ -37,14 +38,14 @@ const claseDe = (m) => {
   return "otro";
 };
 // Meta guarda el archivo; se pide en el momento (la URL vence a los 5 minutos).
-async function bajar(mediaId, token) {
+async function bajar(mediaId, token, tope = MAX_BYTES) {
   try {
     const meta = await fetch(`${GRAPH_CRM}/${mediaId}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }).then((r) => r.json());
-    if (!meta?.url || Number(meta.file_size) > MAX_BYTES) return null;
+    if (!meta?.url || Number(meta.file_size) > tope) return null;
     const f = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
     if (!f.ok) return null;
     const buf = Buffer.from(await f.arrayBuffer());
-    if (!buf.length || buf.length > MAX_BYTES) return null;
+    if (!buf.length || buf.length > tope) return null;
     return { buf, mime: mimeDe(meta.mime_type || f.headers.get("content-type")) };
   } catch { return null; }
 }
@@ -160,7 +161,7 @@ export async function POST(req) {
   const token = numeros[0] ? await tokenVigente(numeros[0]).catch(() => null) : null;
   let nf = 0, nd = 0;
   const elegidos = msgs.filter((m) => { const k = claseDe(m); if (!k || k === "otro" || !/^\d+$/.test(String(m.media_id || ""))) return false; return k === "foto" ? nf++ < MAX_FOTOS : nd++ < MAX_DOCS; });
-  const bajados = token ? await Promise.all(elegidos.map((m) => bajar(m.media_id, token))) : [];
+  const bajados = token ? await Promise.all(elegidos.map((m) => bajar(m.media_id, token, claseDe(m) === "foto" ? MAX_BYTES : MAX_BYTES_DOC))) : [];
   const bloques = new Map(); let peso = 0;
   elegidos.forEach((m, i) => { const a = bajados[i]; if (!a || peso + a.buf.length > MAX_TOTAL) return; const bl = bloqueDe(claseDe(m), a); if (bl) { bloques.set(m, bl); peso += a.buf.length; } });
 
