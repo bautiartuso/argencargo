@@ -398,11 +398,15 @@ function anteojos(code, description) {
   return null;
 }
 
+// Juguetes sexuales: van por 9019.10.00 pero no son producto médico, no llevan ANMAT (21/12/2026). Los
+// masajeadores y el resto de la 9019 sí. Es la misma expresión que ncm_intervenciones.excepto en la base.
+const SEXUAL = /(vibrador|vibrator|sex ?toy|juguetes? sexual|dildo|consolador|love egg|\banal\b|butt plug|succionador|sucking|licking|bomba peneana|penis|peneano|masturba|clitor|g[- ]?spot|er[oó]tic|adult toy)/i;
 function enforceInterventionByNcm(ncm_code, currentIntervention, description) {
   if (!ncm_code) return currentIntervention;
   const code = String(ncm_code).replace(/\s/g, "");
   for (const rule of NCM_INTERVENTION_RULES) {
     if (code.startsWith(rule.prefix)) {
+      if (rule.prefix === "9019" && SEXUAL.test(String(description || ""))) break;
       const prevTypes = Array.isArray(currentIntervention?.types) ? currentIntervention.types : [];
       const merged = Array.from(new Set([...prevTypes, ...rule.types]));
       const prevReason = currentIntervention?.reason?.trim();

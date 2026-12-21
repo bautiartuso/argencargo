@@ -11984,6 +11984,21 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
   // Liberado vía régimen general (04/11/2026): el courier despachó el vuelo por régimen general y lo
   // entregó. Las ops dejan de pedir DSI, factura del courier y legajo; el tracking sigue.
   const liberarRg=async()=>{if(!await confirmDialog("¿Marcar el vuelo como liberado vía régimen general? Sus operaciones dejan de pedir DSI, factura del courier y legajo. El tracking sigue."))return;const ahora=new Date().toISOString();await dq("flights",{method:"PATCH",token,filters:`?id=eq.${flight.id}`,body:{liberado_rg_at:ahora}});if(opIdsVuelo.length){await dq("operations",{method:"PATCH",token,filters:`?id=in.(${opIdsVuelo.join(",")})`,body:{liberada_rg_at:ahora}});await dq("operations",{method:"PATCH",token,filters:`?id=in.(${opIdsVuelo.join(",")})&retenida_at=is.null`,body:{retenida_at:flight.retenido_at||ahora}});}onFlash?.("Liberado vía régimen general");onReload?.();};
+  // El aviso de intervención se ve con la factura abierta y también ya presentada (21/12/2026).
+  const avisoInterv=interventionWarnings.length>0&&<div style={{padding:"12px 14px",background:"rgba(251,191,36,0.10)",border:"1.5px solid rgba(251,191,36,0.4)",borderRadius:10,marginTop:10}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,flexWrap:"wrap",gap:6}}>
+            <span style={{fontSize:12,fontWeight:800,color:"#fbbf24",textTransform:"uppercase",letterSpacing:"0.05em"}}>⚠ {interventionWarnings.length} {interventionWarnings.length===1?"item":"items"} con posible intervención de organismo</span>
+            <div style={{display:"flex",gap:8,alignItems:"center"}}>
+              <button onClick={recheckInterventions} disabled={checkingInterventions} title="Revisa la posición y la descripción de cada producto" style={{fontSize:11,fontWeight:600,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(251,191,36,0.35)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1}}>{checkingInterventions?"Revisando…":"🔄 Revisar con HS actual"}</button>
+              <button onClick={()=>setInterventionWarnings([])} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:18,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
+            </div>
+          </div>
+          <ul style={{margin:0,paddingLeft:18,listStyle:"disc"}}>
+            {interventionWarnings.map((w,i)=><li key={i} style={{fontSize:12,color:"rgba(255,255,255,0.85)",marginBottom:4}}>
+              <strong>{w.description.slice(0,60)}{w.description.length>60?"…":""}</strong> ({w.ncm}) → <span style={{color:"#fbbf24",fontWeight:700}}>{w.types.join(" · ")}</span>{w.reason?<span style={{color:"rgba(255,255,255,0.55)",fontStyle:"italic"}}> · {w.reason}</span>:""}
+            </li>)}
+          </ul>
+        </div>;
   return <div>
     {retenidoFl&&<div style={{marginBottom:14,padding:"14px 18px",borderRadius:14,background:"linear-gradient(135deg,rgba(239,68,68,0.2),rgba(239,68,68,0.06))",border:"1.5px solid rgba(239,68,68,0.5)",display:"flex",alignItems:"center",gap:14,flexWrap:"wrap"}}>
       <span style={{fontSize:22}}>🛑</span>
@@ -12236,6 +12251,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
             <span style={{fontSize:16,fontWeight:700,color:IC}}>USD {totalDeclaredUSD.toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</span>
           </div>
         </div>}
+        {avisoInterv}
       </div>:
       <div>
         {items.map((it,i)=>{const op=opsUnique.find(o=>o.id===it.operation_id);return <div key={it.id} style={{background:"rgba(255,255,255,0.028)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:8,padding:"10px 12px",marginBottom:10}}>
@@ -12265,20 +12281,7 @@ function FlightEditor({token,flight,finRate=0,signups,flightOps,depositOps,allOp
         {needsCompression&&<div style={{padding:"10px 14px",background:"rgba(251,146,60,0.08)",border:"1px solid rgba(251,146,60,0.3)",borderRadius:8,marginTop:10}}>
           <p style={{fontSize:12,color:"#fb923c",margin:0,fontWeight:600}}>⚠ Esta factura tiene <strong>{totalInvoiceItems} items</strong> y el límite RG 5608 es <strong>{MAX_INVOICE_ITEMS}</strong>. Comprimí los items de cada op (botones naranjas abajo) para llegar al límite.</p>
         </div>}
-        {interventionWarnings.length>0&&<div style={{padding:"12px 14px",background:"rgba(251,191,36,0.10)",border:"1.5px solid rgba(251,191,36,0.4)",borderRadius:10,marginTop:10}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,flexWrap:"wrap",gap:6}}>
-            <span style={{fontSize:12,fontWeight:800,color:"#fbbf24",textTransform:"uppercase",letterSpacing:"0.05em"}}>⚠ {interventionWarnings.length} {interventionWarnings.length===1?"item":"items"} con posible intervención de organismo</span>
-            <div style={{display:"flex",gap:8,alignItems:"center"}}>
-              <button onClick={recheckInterventions} disabled={checkingInterventions} title="Revisa la posición y la descripción de cada producto" style={{fontSize:11,fontWeight:600,padding:"4px 10px",borderRadius:6,border:"1px solid rgba(251,191,36,0.35)",background:"rgba(251,191,36,0.08)",color:"#fbbf24",cursor:checkingInterventions?"wait":"pointer",opacity:checkingInterventions?0.6:1}}>{checkingInterventions?"Revisando…":"🔄 Revisar con HS actual"}</button>
-              <button onClick={()=>setInterventionWarnings([])} style={{background:"transparent",border:"none",color:"rgba(255,255,255,0.5)",fontSize:18,cursor:"pointer",padding:0,lineHeight:1}}>×</button>
-            </div>
-          </div>
-          <ul style={{margin:0,paddingLeft:18,listStyle:"disc"}}>
-            {interventionWarnings.map((w,i)=><li key={i} style={{fontSize:12,color:"rgba(255,255,255,0.85)",marginBottom:4}}>
-              <strong>{w.description.slice(0,60)}{w.description.length>60?"…":""}</strong> ({w.ncm}) → <span style={{color:"#fbbf24",fontWeight:700}}>{w.types.join(" · ")}</span>{w.reason?<span style={{color:"rgba(255,255,255,0.55)",fontStyle:"italic"}}> · {w.reason}</span>:""}
-            </li>)}
-          </ul>
-        </div>}
+        {avisoInterv}
         <div style={{display:"flex",justifyContent:"center",gap:10,marginTop:10,flexWrap:"wrap"}}>
           <button onClick={addItem} style={{padding:"8px 18px",fontSize:12,fontWeight:600,borderRadius:8,border:"1.5px dashed rgba(184,149,106,0.3)",background:"rgba(184,149,106,0.05)",color:IC,cursor:"pointer"}}>+ Agregar ítem manual</button>
           {items.some(it=>it.description&&it.description.trim()&&(!it.hs_code||!it.hs_code.trim()))&&<button onClick={autoClassifyHs} disabled={classifyingHs} style={{padding:"8px 18px",fontSize:12,fontWeight:600,borderRadius:8,border:"1px solid rgba(167,139,250,0.35)",background:"rgba(167,139,250,0.1)",color:"#a78bfa",cursor:classifyingHs?"wait":"pointer",opacity:classifyingHs?0.6:1}}>{classifyingHs?"Clasificando…":"✨ Auto-completar HS Code (IA)"}</button>}
