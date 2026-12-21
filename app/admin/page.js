@@ -19172,7 +19172,7 @@ function QuotesList({token,abrirId,onAbierta}){
     if(c.seg==="poco")return `${s} Soy Bautista, de Argencargo. En este tiempo hiciste ${n} cotizaciones en el portal y avanzamos con ${mo} ${mo===1?"importación":"importaciones"}. Quería preguntarte cómo venís con el resto: si son cargas que quedaron en pausa, si las resolviste por otro lado o si hubo algo de nuestra propuesta que no te cerró. Si hay algo que podamos mejorar en precio o en servicio, me interesa saberlo.\n\nSaludos,\nBautista · Argencargo`;
     if(c.seg==="volvio")return `${s} Soy Bautista, de Argencargo. Qué bueno verte de vuelta cotizando en el portal. La última importación que hicimos juntos fue el ${fShort(c.ultO)}; si estás preparando una carga nueva, avisame y te ayudo a coordinarla para que salga rápido.\n\nSaludos,\nBautista · Argencargo`;
     return `${s} Soy Bautista, de Argencargo. Te escribo para agradecerte la confianza: ya hicimos ${mo} ${mo===1?"importación":"importaciones"} juntos. Si tenés alguna carga nueva en vista o querés que revisemos condiciones por volumen, avisame y lo vemos.\n\nSaludos,\nBautista · Argencargo`;};
-  const tabBtn=(k,l)=><button onClick={()=>setVista(k)} style={{padding:"9px 18px",fontSize:12.5,fontWeight:700,borderRadius:9,cursor:"pointer",border:`1px solid ${vista===k?"rgba(232,208,152,0.55)":"rgba(255,255,255,0.1)"}`,background:vista===k?"rgba(184,149,106,0.16)":"transparent",color:vista===k?IC:"rgba(255,255,255,0.55)"}}>{l}</button>;
+  const tabBtn=(k,l)=><button onClick={()=>setVista(k)} style={{flex:angosto?1:undefined,whiteSpace:"nowrap",padding:angosto?"9px 8px":"9px 18px",fontSize:12.5,fontWeight:700,borderRadius:9,cursor:"pointer",border:`1px solid ${vista===k?"rgba(232,208,152,0.55)":"rgba(255,255,255,0.1)"}`,background:vista===k?"rgba(184,149,106,0.16)":"transparent",color:vista===k?IC:"rgba(255,255,255,0.55)"}}>{l}</button>;
   return <div>
     <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:14}}>
       <div style={{position:"relative",flex:"1 1 260px",maxWidth:560}}>
@@ -19182,8 +19182,8 @@ function QuotesList({token,abrirId,onAbierta}){
           style={{width:"100%",boxSizing:"border-box",padding:"12px 40px 12px 42px",fontSize:14,border:"1px solid rgba(255,255,255,0.14)",borderRadius:12,background:"rgba(255,255,255,0.06)",color:"#fff",outline:"none"}}/>
         {busq&&<button onClick={()=>setBusq("")} title="Borrar la búsqueda" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",width:28,height:28,borderRadius:"50%",border:"none",background:"rgba(255,255,255,0.09)",color:"rgba(255,255,255,0.75)",cursor:"pointer",fontSize:15,lineHeight:1}}>×</button>}
       </div>
-      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginLeft:"auto"}}>
-        {ultimaCarga&&<span title={selQuote?"Pausado mientras tenés una cotización abierta":"Se actualiza solo"} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>
+      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:angosto?"nowrap":"wrap",marginLeft:"auto",width:angosto?"100%":undefined}}>
+        {ultimaCarga&&!angosto&&<span title={selQuote?"Pausado mientras tenés una cotización abierta":"Se actualiza solo"} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>
           <span className={selQuote?undefined:"ac-live-dot"} style={{width:6,height:6,borderRadius:"50%",background:selQuote?"rgba(255,255,255,0.25)":"#4ade80",display:"inline-block"}}/>
           {ultimaCarga.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"})}
         </span>}
