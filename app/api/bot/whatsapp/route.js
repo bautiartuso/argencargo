@@ -252,28 +252,53 @@ function motivoFecha(l, feriados) {
   return "";
 }
 // ¿Ese comprobante es un pago que el equipo ya cargó a mano? Los cobros cargados desde el admin no
-// guardan la referencia, así que se reconoce por el monto exacto en pesos en una operación del mismo
-// cliente, cargado el mismo día del comprobante o hasta 15 días después. (21/12/2026: un cliente
+// guardan la referencia, así que se buscan los del mismo cliente por ese monto en pesos y se compara
+// el NÚMERO DE OPERACIÓN del comprobante guardado con el del que llega: dos transferencias iguales
+// tienen números distintos, así que solo es repetido si el número coincide (o si es el mismo archivo).
+// La referencia leída queda anotada en el cobro para no volver a leerlo. (21/12/2026: un cliente
 // contestó el recordatorio de saldo con tres comprobantes ya cargados y se reenviaron a los internos.)
-async function cobroYaCargado(codigo, montoArs, fechaTxt) {
-  const m = String(fechaTxt || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
-  if (!m || !codigo || !(montoArs > 0)) return null;
+const refLimpia = (x) => String(x || "").replace(/[^A-Za-z0-9-]/g, "").trim().toUpperCase();
+async function cobroYaCargado(codigo, lectura, media) {
+  const montoArs = Number(lectura?.monto);
+  const ref = refLimpia(lectura?.referencia);
+  const m = String(lectura?.fecha || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (!m || !codigo || !(montoArs > 0) || !media?.buffer) return null;
   const fecha = Date.UTC(m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), Number(m[2]) - 1, Number(m[1]));
   const cl = await sb(`/clients?client_code=eq.${encodeURIComponent(codigo)}&select=id&limit=1`);
   const id = Array.isArray(cl?.body) && cl.body[0]?.id;
   if (!id) return null;
-  const r = await sb(`/operation_client_payments?select=created_at,operations!inner(operation_code,client_id)&operations.client_id=eq.${id}&amount_ars=gte.${montoArs - 1}&amount_ars=lte.${montoArs + 1}&order=created_at.desc&limit=5`);
+  const r = await sb(`/operation_client_payments?select=id,created_at,notes,receipt_url,operations!inner(operation_code,client_id)&operations.client_id=eq.${id}&amount_ars=gte.${montoArs - 1}&amount_ars=lte.${montoArs + 1}&order=created_at.desc&limit=3`);
+  const hash = (b) => crypto.createHash("sha256").update(b).digest("hex");
+  const mio = hash(media.buffer);
   for (const p of Array.isArray(r?.body) ? r.body : []) {
     const c = new Date(new Date(p.created_at).getTime() - 3 * 3600 * 1000);
     const dias = (Date.UTC(c.getUTCFullYear(), c.getUTCMonth(), c.getUTCDate()) - fecha) / 86400000;
-    if (dias >= 0 && dias <= 15) return { op: p.operations?.operation_code || "", fecha: `${String(c.getUTCDate()).padStart(2, "0")}/${String(c.getUTCMonth() + 1).padStart(2, "0")}` };
+    if (dias < 0 || dias > 15) continue;
+    const es = { op: p.operations?.operation_code || "", fecha: `${String(c.getUTCDate()).padStart(2, "0")}/${String(c.getUTCMonth() + 1).padStart(2, "0")}` };
+    // El cobro ya tiene una referencia anotada: es repetido solo si es la misma.
+    const anotada = String(p.notes || "").match(/\bref\s+([A-Za-z0-9-]{6,})/i);
+    if (anotada) { if (ref.length >= 6 && refLimpia(anotada[1]) === ref) return es; continue; }
+    // Solo archivos de nuestro almacenamiento: la clave de servicio no sale a otro servidor.
+    if (!p.receipt_url || !String(p.receipt_url).startsWith(`${SB_URL}/storage/`)) continue;
+    try {
+      const f = await fetch(p.receipt_url, { headers: { Authorization: `Bearer ${SB_SERVICE}` }, signal: AbortSignal.timeout(8000) });
+      if (!f.ok) continue;
+      const guardado = { buffer: Buffer.from(await f.arrayBuffer()), mime: f.headers.get("content-type") || (/\.pdf(\?|$)/i.test(p.receipt_url) ? "application/pdf" : "image/jpeg") };
+      if (hash(guardado.buffer) === mio) return es;
+      if (ref.length < 6) continue;
+      const l2 = await leerComprobante(guardado).catch(() => null);
+      const ref2 = refLimpia(l2?.referencia);
+      if (ref2.length < 6) continue;
+      await sb(`/operation_client_payments?id=eq.${p.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ notes: `${p.notes ? `${p.notes} · ` : ""}comprobante ref ${ref2}` }) }).catch(() => {});
+      if (ref2 === ref) return es;
+    } catch {}
   }
   return null;
 }
 
 function estadoAcred(acreditado, noAcredita) {
   if (acreditado?.ok) return acreditado.cierra ? ` · ✅ ACREDITADO (cobro cerrado${acreditado.tambien?.length ? `; cubre también ${acreditado.tambien.map((t) => t.op).join(" y ")}` : ""})` : ` · 🟡 ACREDITADO PARCIAL (falta USD ${Number(acreditado.restante).toLocaleString("es-AR", { minimumFractionDigits: 2 })})`;
-  if (acreditado?.duplicado && acreditado.cargado) return ` · ↩️ ya estaba cargado${acreditado.cargado.op ? ` en ${acreditado.cargado.op}` : ""} (cobro del ${acreditado.cargado.fecha}, mismo monto)`;
+  if (acreditado?.duplicado && acreditado.cargado) return ` · ↩️ ya estaba cargado${acreditado.cargado.op ? ` en ${acreditado.cargado.op}` : ""} (cobro del ${acreditado.cargado.fecha}, mismo número de operación)`;
   if (acreditado?.duplicado) return " · ↩️ ya estaba acreditado (misma referencia)";
   if (noAcredita) return ` · ⛔ no acreditado: ${noAcredita}`;
   return "";
@@ -710,7 +735,7 @@ export async function POST(req) {
           }
           // …o que el equipo ya cargó a mano (sin referencia en la nota): tampoco se reenvía.
           if (!acreditado && lectura?.es_comprobante && (lectura.moneda || "ARS") === "ARS") {
-            const ya = await cobroYaCargado(mias.cliente?.codigo, Number(lectura.monto), lectura.fecha).catch(() => null);
+            const ya = await cobroYaCargado(mias.cliente?.codigo, lectura, media).catch(() => null);
             if (ya) { acreditado = { duplicado: true, cargado: ya }; noAcredita = ""; }
           }
           const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
