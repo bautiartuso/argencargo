@@ -492,7 +492,7 @@ export default function EntregaPublica({ params }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 8 }}>
             <ModoEntrega selected={delivery === "oficina"} onClick={() => setDelivery("oficina")} icon="oficina" label={`Retiro en ${deliveryInfo.lugar_nombre || "oficina"}`} meta={deliveryInfo.office_locality || "Buenos Aires"} price="Sin cargo" />
             {hasPropio
-              ? <ModoEntrega selected={delivery === "propio"} onClick={() => setDelivery("propio")} icon="domicilio" label="Envío a domicilio" meta={cotEnvio?.zone || inferredZone || "A tu dirección"} price={precioPropio != null ? "+ " + fmt(precioPropio) : "Fuera de zona"} />
+              ? <ModoEntrega selected={delivery === "propio"} onClick={() => setDelivery("propio")} icon="domicilio" label="Envío a domicilio" meta={cotEnvio ? cotEnvio.zone || "Otra zona" : inferredZone || "A tu dirección"} price={precioPropio != null ? "+ " + fmt(precioPropio) : "Fuera de zona"} />
               : <ModoEntrega selected={delivery === "carrier"} onClick={() => setDelivery("carrier")} icon="transporte" label="Envío al interior" meta="Por Vía Cargo" price="A coordinar" />}
           </div>
 
