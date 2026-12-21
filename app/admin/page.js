@@ -18739,6 +18739,24 @@ function QuotesList({token,abrirId,onAbierta}){
   const [busq,setBusq]=useState("");const [verTodas,setVerTodas]=useState(false);const [sel,setSel]=useState([]);const [borrando,setBorrando]=useState(false);
   const [ops,setOps]=useState([]);const [vista,setVista]=useState("cotis");const [sub,setSub]=useState("vig");const [verMas,setVerMas]=useState({});const [segF,setSegF]=useState("");
   const [editOrigin,setEditOrigin]=useState("China");const [editBatt,setEditBatt]=useState(false);const [openAlt,setOpenAlt]=useState(null);
+  // Una sola lista (21/12/2026): sin solapas por estado; se ordena tocando el encabezado y la búsqueda
+  // mira todas, también las viejas que no entran en las 1000 que se cargan (se piden al servidor).
+  const [orden,setOrden]=useState({k:"fecha",asc:false});const [cuantas,setCuantas]=useState(60);const [extra,setExtra]=useState([]);const [buscando,setBuscando]=useState(false);const [angosto,setAngosto]=useState(false);
+  const sinAcento=(x)=>String(x||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  useEffect(()=>{const f=()=>setAngosto(window.innerWidth<820);f();window.addEventListener("resize",f);return()=>window.removeEventListener("resize",f);},[]);
+  useEffect(()=>{setCuantas(60);},[busq,orden.k,orden.asc]);
+  useEffect(()=>{const limpio=busq.replace(/[,()*"\\%]/g," ").trim();if(limpio.length<2){setExtra([]);setBuscando(false);return;}
+    setBuscando(true);
+    const tm=setTimeout(async()=>{
+      const cond=[`client_name.ilike.*${limpio}*`,`client_code.ilike.*${limpio}*`];
+      if(/^(agc[-\s]?)?0*\d{1,6}$/i.test(limpio))cond.push(`quote_number.eq.${Number(limpio.replace(/\D/g,""))}`);
+      const w=sinAcento(limpio).split(/\s+/).filter(Boolean);
+      const ids=Object.values(clientsMap).filter(c=>{const x=sinAcento(`${c.client_code||""} ${c.first_name||""} ${c.last_name||""} ${String(c.whatsapp||"").replace(/\D/g,"")}`);return w.every(z=>x.includes(z));}).slice(0,40).map(c=>c.id);
+      if(ids.length)cond.push(`client_id.in.(${ids.join(",")})`);
+      const r=await dq("quotes",{token,filters:`?or=(${encodeURIComponent(cond.join(","))})&operation_id=is.null&select=*&order=created_at.desc&limit=150`}).catch(()=>null);
+      if(Array.isArray(r))setExtra(r);
+      setBuscando(false);
+    },400);return()=>clearTimeout(tm);},[busq,token]); // eslint-disable-line react-hooks/exhaustive-deps
   // De quién es cada cotización (18/12/2026): las que se arman para un chat sin cliente quedaban con «—» y
   // «Sin WhatsApp», sin nombre ni vendedor a la vista. Se leen los chats a los que están atadas (nombre,
   // teléfono, vendedor) y, para el dueño, se muestra de qué vendedor es cada una.
@@ -18759,7 +18777,7 @@ function QuotesList({token,abrirId,onAbierta}){
   useEffect(()=>{
     const refrescar=async()=>{
       if(typeof document!=="undefined"&&document.visibilityState!=="visible")return;
-      const q=await dq("quotes",{token,filters:"?select=*&order=created_at.desc"}).catch(()=>null);
+      const q=await dq("quotes",{token,filters:"?operation_id=is.null&select=*&order=created_at.desc"}).catch(()=>null);
       if(Array.isArray(q)){setQuotes(q);setUltimaCarga(new Date());}
     };
     const t=setInterval(()=>{if(!selQuote&&!document.hidden)refrescar();},90000);
@@ -18768,7 +18786,7 @@ function QuotesList({token,abrirId,onAbierta}){
     return()=>{clearInterval(t);if(typeof document!=="undefined")document.removeEventListener("visibilitychange",onVis);};
   },[token,selQuote]);
   useEffect(()=>{(async()=>{const [q,cl,tf,cc,op]=await Promise.all([
-    dq("quotes",{token,filters:"?select=*&order=created_at.desc"}),
+    dq("quotes",{token,filters:"?operation_id=is.null&select=*&order=created_at.desc"}),
     dqTodos("clients",{token,filters:"?select=id,first_name,last_name,whatsapp,client_code,tax_condition,min_kg_aereo,vendedor_id&order=client_code.asc"}),
     dq("tariffs",{token,filters:"?select=*&order=sort_order.asc"}),
     dq("calc_config",{token,filters:"?select=*"}),
@@ -18967,7 +18985,7 @@ function QuotesList({token,abrirId,onAbierta}){
     try{
       // in.() en una sola llamada: de a una serian N viajes al servidor.
       await dq("quotes",{method:"DELETE",token,filters:`?id=in.(${ids.join(",")})`});
-      setQuotes(p=>p.filter(q=>!ids.includes(q.id)));
+      setQuotes(p=>p.filter(q=>!ids.includes(q.id)));setExtra(p=>p.filter(q=>!ids.includes(q.id)));
       setSel(p=>p.filter(id=>!ids.includes(id)));
       if(ids.includes(selQuote?.id))setSelQuote(null);
       toast(ids.length===1?"Cotización eliminada":`${ids.length} cotizaciones eliminadas`,"success");
@@ -19081,56 +19099,54 @@ function QuotesList({token,abrirId,onAbierta}){
     return `${saludo} Te escribo por la cotización ${numQ(q)} que armaste en el portal el ${fShort(q.created_at)} (${m}, FOB USD ${fob}).\n\nQuería saber qué te pareció y si te quedó alguna duda sobre los costos o sobre cómo sigue el proceso. Los valores están vigentes hasta el ${fShort(venceQ(q))}, así que si querés avanzar te ayudo a coordinar todo. Cualquier consulta, me escribís por acá.\n\nSaludos,\nBautista · Argencargo`;};
   const opsById={};ops.forEach(o=>{opsById[o.id]=o;});
   const t=busq.trim().toLowerCase();
-  const pasa=q=>!t||[q.client_name,q.client_code,quienQ(q),cliQ(q)?.client_code,telQ(q),numQ(q),mercQ(q),q.channel_name,opsById[q.operation_id]?.operation_code].some(v=>norm(v).includes(t));
-  const base=quotes.filter(pasa);
-  // Cotizaciones de importaciones armadas desde el depósito (operation_id, 15/09/2026): el
-  // estimado que el cliente vio al cargar la mercadería. Van en su propia solapa y no entran
-  // en Vigentes/Vencidas ni en el análisis: no es alguien que cotiza y no importa, es una
-  // importación en curso.
-  const impo=base.filter(q=>!!q.operation_id).sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at));
-  const portal=base.filter(q=>!q.public_token&&!q.operation_id),porLink=base.filter(q=>!!q.public_token&&!q.operation_id);
-  const vig=portal.filter(q=>diasQ(q)>0).sort((a,b)=>diasQ(a)-diasQ(b));
-  const ven=portal.filter(q=>diasQ(q)<=0).sort((a,b)=>diasQ(b)-diasQ(a));
-  const links=[...porLink.filter(q=>diasQ(q)>0).sort((a,b)=>diasQ(a)-diasQ(b)),...porLink.filter(q=>diasQ(q)<=0).sort((a,b)=>diasQ(b)-diasQ(a))];
+  const terminos=sinAcento(busq).split(/\s+/).filter(Boolean);
+  const textoQ=q=>sinAcento([q.client_name,q.client_code,quienQ(q),cliQ(q)?.client_code,telQ(q),numQ(q),q.quote_number,mercQ(q),desc(q),q.channel_name,q.origin].join(" "));
+  const pasa=q=>{if(!terminos.length)return true;const x=textoQ(q);return terminos.every(w=>x.includes(w));};
+  // Las cotizaciones atadas a una operación (el estimado que el cliente ve al armar una importación con
+  // los bultos del depósito) no van en esta pantalla: no son alguien cotizando (21/12/2026).
+  const todas=(()=>{const m=new Map();[...quotes,...extra].forEach(q=>{if(!q.operation_id&&!m.has(q.id))m.set(q.id,q);});return [...m.values()].filter(pasa);})();
+  const CMP={fecha:(a,b)=>+new Date(b.created_at)-+new Date(a.created_at),fob:(a,b)=>Number(b.total_fob||0)-Number(a.total_fob||0),
+    cliente:(a,b)=>sinAcento(quienQ(a)||"zzz").localeCompare(sinAcento(quienQ(b)||"zzz")),
+    vence:(a,b)=>{const x=diasQ(a),y=diasQ(b);if((x>0)!==(y>0))return x>0?-1:1;return x>0?x-y:y-x;}};
+  const filas=[...todas].sort((a,b)=>(orden.asc?-1:1)*CMP[orden.k](a,b));
   const thStyle={padding:"12px 14px",textAlign:"left",fontSize:10.5,fontWeight:700,color:"rgba(255,255,255,0.55)",textTransform:"uppercase",letterSpacing:"0.09em",whiteSpace:"nowrap"};
   const tdStyle={padding:"13px 14px",verticalAlign:"middle"};
   const chip=(l,c,strong)=><span style={{display:"inline-block",fontSize:11,fontWeight:800,letterSpacing:"0.04em",padding:"4px 10px",borderRadius:999,whiteSpace:"nowrap",color:c,background:`${c}${strong?"26":"18"}`,border:`1px solid ${c}${strong?"77":"44"}`}}>{l}</span>;
-  const chipDias=q=>{const d=diasQ(q);if(d<=0)return chip(d===0?"Venció hoy":`Venció hace ${-d} d`,"#f87171");return chip(`${d} ${d===1?"día":"días"}`,colorDias(d),true);};
   const waBtn=(num,msg,label="WhatsApp")=>num
     ?<a href={`https://wa.me/${num}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener noreferrer" onClick={e=>e.stopPropagation()} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"6px 12px",fontSize:11.5,fontWeight:700,borderRadius:8,background:"linear-gradient(135deg,#25D366,#128C7E)",color:"#fff",textDecoration:"none",whiteSpace:"nowrap",boxShadow:"0 4px 14px rgba(37,211,102,0.25)"}}><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.4-.5c.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5 2.5 1 3 .8 3.6.8.6-.1 1.8-.7 2-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.2-.6-.4zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/></svg>{label}</a>
     :<span style={{fontSize:11,color:"rgba(255,255,255,0.3)",whiteSpace:"nowrap"}}>Sin WhatsApp</span>;
-  const trashBtn=(q)=><button title="Eliminar cotización" disabled={borrando} onClick={e=>{e.stopPropagation();borrarQuotes([q.id],`¿Eliminar la cotización ${numQ(q)} de ${q.client_name||"sin cliente"}? No se puede deshacer.`);}}
-    style={{width:32,height:32,display:"inline-flex",alignItems:"center",justifyContent:"center",borderRadius:8,border:"1px solid rgba(248,113,113,0.25)",background:"rgba(248,113,113,0.08)",color:"#f87171",cursor:borrando?"wait":"pointer"}}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>;
-  const tabla=({k,sub,color,rows,vencidas,link,impo})=>{const vis=verMas[k]?rows:rows.slice(0,40);
-    const cols=impo?["Cotización","Fecha","Cliente","Mercadería","FOB","Importación","Estimado",""]:["Cotización","Fecha","Cliente","Mercadería","FOB",vencidas?"Vencimiento":"Días restantes",...(link?["Link"]:[]),"Seguimiento",""];
-    const tdC={...tdStyle,textAlign:"center"};
-    return <div style={{marginBottom:26}}>
-      {sub&&<p style={{margin:"0 0 10px",padding:"0 4px",fontSize:12,color:"rgba(255,255,255,0.45)"}}>{sub}</p>}
-      <div style={{background:"linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.02))",borderRadius:14,border:"1px solid rgba(255,255,255,0.08)",overflow:"hidden",boxShadow:"0 10px 30px rgba(0,0,0,0.25)"}}>
-        {rows.length===0?<p style={{margin:0,padding:"22px 18px",fontSize:12.5,color:"rgba(255,255,255,0.4)"}}>Nada por acá.</p>:<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13}}>
-          <thead><tr style={{borderBottom:"1px solid rgba(255,255,255,0.08)",background:"rgba(0,0,0,0.28)"}}>
-            {cols.map((h,i)=><th key={i} style={{...thStyle,textAlign:"center"}}>{h}</th>)}
-          </tr></thead>
-          <tbody>{vis.map(q=>{const li=link?linkInfo(q):null;const d=diasQ(q);
-            return <tr key={q.id} style={{borderBottom:"1px solid rgba(255,255,255,0.05)",cursor:"pointer"}} onClick={()=>setSelQuote(q)} onMouseEnter={e=>{e.currentTarget.style.background="rgba(255,255,255,0.045)";}} onMouseLeave={e=>{e.currentTarget.style.background="transparent";}}>
-              <td style={{...tdC,whiteSpace:"nowrap"}}><span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:800,fontSize:12.5,color:"#fff",letterSpacing:"0.04em"}}>{numQ(q)}</span></td>
-              <td style={{...tdC,color:"rgba(255,255,255,0.7)",fontSize:12.5,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}>{fShort(q.created_at)}</td>
-              <td style={tdC}>{(()=>{const cod=cliQ(q)?.client_code||(q.client_code&&q.client_code!=="—"?q.client_code:"");const nom=quienQ(q);const tel=telQ(q);const dv=variosVend?vends[duenioQ(q)]:null;
-                const vend=dv?<><br/><span style={{fontSize:10,fontWeight:800,letterSpacing:"0.08em",textTransform:"uppercase",color:duenioQ(q)===vends._duenio?"rgba(232,208,152,0.75)":"#8CC8F5"}}>{dv}</span></>:null;
-                if(!cod&&!nom&&!tel)return <><span style={{fontSize:12,color:"rgba(255,255,255,0.3)",fontStyle:"italic"}}>Sin cliente</span>{vend}</>;
-                return <>{cod?<span style={{fontFamily:"monospace",fontWeight:700,color:IC,fontSize:12}}>{cod}</span>:<span style={{fontSize:12.5,fontWeight:600,color:"#fff"}}>{nom||`+${tel}`}</span>}<br/><span style={{fontSize:11.5,color:"rgba(255,255,255,0.6)"}}>{cod?nom:(nom&&tel?`+${tel}`:chatQ(q)?"Chat sin ficha de cliente":"Sin ficha de cliente")}</span>{vend}</>;})()}</td>
-              <td style={{...tdStyle,textAlign:"left",maxWidth:300}}><span style={{color:"#fff",fontWeight:500,display:"block",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={mercQ(q)}>{mercQ(q)}</span><span style={{fontSize:10.5,color:"rgba(255,255,255,0.4)"}}>{q.origin||""}{q.accepted_at&&q.client_selected_channel&&!q.public_token?<span style={{color:"#4ade80",fontWeight:700}}> · ✓ Avanzó con {viaQ(q)}</span>:viaQ(q)?` · ${viaQ(q)}`:""}</span></td>
-              <td style={{...tdC,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}><span style={{fontSize:10,color:"rgba(255,255,255,0.45)",marginRight:5}}>USD</span><span style={{fontWeight:700,color:"#fff"}}>{fmtN(q.total_fob)}</span></td>
-              {impo?(()=>{const o=opsById[q.operation_id];return <td style={tdC}>{o?<><span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:800,fontSize:12.5,color:"#8CC8F5",letterSpacing:"0.04em"}}>{o.operation_code}</span><br/><span style={{fontSize:10.5,fontWeight:700,color:SM[o.status]?.c||"rgba(255,255,255,0.4)"}}>{SM[o.status]?.l||o.status}</span></>:<span style={{color:"rgba(255,255,255,0.3)"}}>—</span>}</td>;})()
-              :<td style={tdC}>{chipDias(q)}{vencidas&&<><br/><span style={{fontSize:10.5,color:"rgba(255,255,255,0.4)"}}>el {fShort(venceQ(q))}</span></>}</td>}
-              {link&&<td style={tdC}>{li?chip(li.t,li.c,li.fuerte):<span style={{color:"rgba(255,255,255,0.25)"}}>—</span>}</td>}
-              {impo?<td style={{...tdC,whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}><span style={{fontSize:10,color:"rgba(255,255,255,0.45)",marginRight:5}}>USD</span><span style={{fontWeight:800,color:IC}}>{fmtN(q.total_cost)}</span></td>
-              :<td style={tdC} onClick={e=>e.stopPropagation()}>{waBtn(waQ(q),msgSeg(q,d<=0))}</td>}
-              <td style={{...tdC,paddingLeft:0,width:40}} onClick={e=>e.stopPropagation()}>{trashBtn(q)}</td>
-            </tr>;})}</tbody>
-        </table></div>}
-      </div>
-      {rows.length>vis.length&&<button onClick={()=>setVerMas(p=>({...p,[k]:true}))} style={{display:"block",margin:"10px auto 0",padding:"8px 18px",fontSize:12,fontWeight:600,borderRadius:9,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.65)",cursor:"pointer"}}>Ver las {rows.length-vis.length} restantes</button>}
+  const chipDias=q=>{const d=diasQ(q);if(d<=0)return chip(d===0?"Venció hoy":`Venció hace ${-d} d`,"#f87171");return chip(`${d} ${d===1?"día":"días"}`,colorDias(d),true);};
+  const estadoQ=q=>{const d=diasQ(q);
+    if(q.accepted_at&&q.client_selected_channel)return {t:`Avanzó por ${String(q.client_selected_channel).includes("aereo")?"aéreo":"marítimo"}`,c:"#4ade80",fuerte:true};
+    if(d<=0)return {t:`Venció el ${fShort(venceQ(q))}`,c:"#f87171"};
+    return {t:`Vence en ${d} ${d===1?"día":"días"}`,c:colorDias(d),fuerte:true};};
+  const GRID="128px minmax(150px,1fr) minmax(180px,1.7fr) 124px 168px 76px";
+  const cabe=(k,l,al="left")=><button key={l} onClick={k?()=>setOrden(o=>o.k===k?{k,asc:!o.asc}:{k,asc:false}):undefined} style={{all:"unset",cursor:k?"pointer":"default",fontSize:10.5,fontWeight:700,letterSpacing:"0.09em",textTransform:"uppercase",color:k&&orden.k===k?IC:"rgba(255,255,255,0.45)",textAlign:al,display:"block",whiteSpace:"nowrap"}}>{l}{k&&orden.k===k?(orden.asc?" ↑":" ↓"):""}</button>;
+  const clienteQ=q=>{const cod=cliQ(q)?.client_code||(q.client_code&&q.client_code!=="—"?q.client_code:"");const nom=quienQ(q);const tel=telQ(q);const dv=variosVend?vends[duenioQ(q)]:null;
+    const vend=dv?<span style={{marginLeft:8,fontSize:9.5,fontWeight:800,letterSpacing:"0.08em",textTransform:"uppercase",color:duenioQ(q)===vends._duenio?"rgba(232,208,152,0.75)":"#8CC8F5"}}>{dv}</span>:null;
+    if(!cod&&!nom&&!tel)return <span style={{fontSize:12.5,color:"rgba(255,255,255,0.35)",fontStyle:"italic"}}>Sin cliente{vend}</span>;
+    return <span style={{display:"block",minWidth:0}}><span style={{display:"block",fontSize:13.5,fontWeight:600,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{nom||`+${tel}`}</span>
+      <span style={{display:"block",fontSize:11,color:"rgba(255,255,255,0.5)",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{cod?<span style={{fontFamily:"monospace",fontWeight:700,color:IC}}>{cod}</span>:(nom&&tel?`+${tel}`:chatQ(q)?"Chat sin ficha":"Sin ficha")}{vend}</span></span>;};
+  const waIcono=(num,msg)=>num?<a href={`https://wa.me/${num}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener noreferrer" title="Escribirle por WhatsApp" onClick={e=>e.stopPropagation()} style={{width:32,height:32,flexShrink:0,display:"inline-flex",alignItems:"center",justifyContent:"center",borderRadius:"50%",background:"rgba(37,211,102,0.14)",color:"#25D366",border:"1px solid rgba(37,211,102,0.4)"}}><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 14.4c-.3-.1-1.8-.9-2-1-.3-.1-.5-.1-.7.1-.2.3-.8 1-.9 1.2-.2.2-.3.2-.6.1-.3-.1-1.3-.5-2.4-1.5-.9-.8-1.5-1.8-1.7-2.1-.2-.3 0-.5.1-.6l.4-.5c.1-.2.2-.3.3-.5.1-.2 0-.4 0-.5l-.9-2.2c-.2-.6-.5-.5-.7-.5h-.6c-.2 0-.5.1-.8.4-.3.3-1 1-1 2.5s1.1 2.9 1.2 3.1c.1.2 2.1 3.2 5.1 4.5 2.5 1 3 .8 3.6.8.6-.1 1.8-.7 2-1.4.3-.7.3-1.3.2-1.4-.1-.2-.3-.2-.6-.4zM12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2z"/></svg></a>:<span style={{width:32,flexShrink:0}}/>;
+  const tacho=(q)=><button title="Eliminar cotización" disabled={borrando} onClick={e=>{e.stopPropagation();borrarQuotes([q.id],`¿Eliminar la cotización ${numQ(q)} de ${quienQ(q)||q.client_name||"sin cliente"}? No se puede deshacer.`);}}
+    onMouseEnter={e=>{e.currentTarget.style.color="#f87171";e.currentTarget.style.background="rgba(248,113,113,0.12)";}} onMouseLeave={e=>{e.currentTarget.style.color="rgba(255,255,255,0.3)";e.currentTarget.style.background="transparent";}}
+    style={{width:32,height:32,flexShrink:0,display:"inline-flex",alignItems:"center",justifyContent:"center",borderRadius:"50%",border:"none",background:"transparent",color:"rgba(255,255,255,0.3)",cursor:borrando?"wait":"pointer"}}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg></button>;
+  const fila=q=>{const e=estadoQ(q);const d=diasQ(q);const apagada=!e.fuerte;
+    const num=<span style={{fontFamily:"'JetBrains Mono',monospace",fontWeight:800,fontSize:13,color:"#fff",letterSpacing:"0.04em",whiteSpace:"nowrap"}}>{numQ(q)}</span>;
+    const fecha=<span style={{fontSize:11,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{fShort(q.created_at)}{q.public_token?<span style={{marginLeft:7,fontSize:9.5,fontWeight:800,letterSpacing:"0.08em",color:IC}}>MANUAL</span>:null}</span>;
+    const merc=<span style={{display:"block",minWidth:0}}><span style={{display:"block",color:"#fff",fontSize:13,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}} title={desc(q)}>{mercQ(q)}</span><span style={{display:"block",fontSize:11,color:"rgba(255,255,255,0.42)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{[q.origin,viaQ(q)].filter(Boolean).join(" · ")}</span></span>;
+    const fob=<span style={{whiteSpace:"nowrap",fontVariantNumeric:"tabular-nums"}}><span style={{fontSize:10,color:"rgba(255,255,255,0.4)",marginRight:5}}>USD</span><span style={{fontWeight:700,fontSize:14,color:"#fff"}}>{fmtN(q.total_fob)}</span></span>;
+    const est=e.fuerte?chip(e.t,e.c,true):<span style={{fontSize:12,color:"rgba(248,113,113,0.85)",whiteSpace:"nowrap"}}>{e.t}</span>;
+    const acc=<span style={{display:"flex",gap:4,justifyContent:"flex-end"}} onClick={ev=>ev.stopPropagation()}>{waIcono(waQ(q),msgSeg(q,d<=0))}{tacho(q)}</span>;
+    if(angosto)return <div key={q.id} onClick={()=>setSelQuote(q)} style={{padding:"13px 2px",borderBottom:"1px solid rgba(255,255,255,0.07)",cursor:"pointer",opacity:apagada?0.7:1}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",gap:10}}><span>{num} <span style={{marginLeft:6}}>{fecha}</span></span>{fob}</div>
+      <div style={{marginTop:7}}>{clienteQ(q)}</div>
+      <div style={{marginTop:4}}>{merc}</div>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginTop:9}}><span>{est}</span>{acc}</div>
+    </div>;
+    return <div key={q.id} onClick={()=>setSelQuote(q)} onMouseEnter={ev=>{ev.currentTarget.style.background="rgba(255,255,255,0.05)";ev.currentTarget.style.opacity=1;}} onMouseLeave={ev=>{ev.currentTarget.style.background="transparent";ev.currentTarget.style.opacity=apagada?0.6:1;}}
+      style={{display:"grid",gridTemplateColumns:GRID,gap:14,alignItems:"center",padding:"12px 10px",borderBottom:"1px solid rgba(255,255,255,0.07)",borderRadius:6,cursor:"pointer",opacity:apagada?0.6:1,transition:"background .12s, opacity .12s"}}>
+      <span>{num}<br/>{fecha}</span>{clienteQ(q)}{merc}<span style={{textAlign:"right"}}>{fob}</span><span>{est}</span>{acc}
     </div>;};
   // Análisis: qué hace cada cliente con lo que cotiza. La pregunta de fondo es quién usa el
   // cotizador para calcular impuestos y después importa por otro lado.
@@ -19158,20 +19174,16 @@ function QuotesList({token,abrirId,onAbierta}){
     return `${s} Soy Bautista, de Argencargo. Te escribo para agradecerte la confianza: ya hicimos ${mo} ${mo===1?"importación":"importaciones"} juntos. Si tenés alguna carga nueva en vista o querés que revisemos condiciones por volumen, avisame y lo vemos.\n\nSaludos,\nBautista · Argencargo`;};
   const tabBtn=(k,l)=><button onClick={()=>setVista(k)} style={{padding:"9px 18px",fontSize:12.5,fontWeight:700,borderRadius:9,cursor:"pointer",border:`1px solid ${vista===k?"rgba(232,208,152,0.55)":"rgba(255,255,255,0.1)"}`,background:vista===k?"rgba(184,149,106,0.16)":"transparent",color:vista===k?IC:"rgba(255,255,255,0.55)"}}>{l}</button>;
   return <div>
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:14}}>
-      {vista==="cotis"
-        ?<div style={{display:"flex",gap:6,padding:5,borderRadius:12,background:"rgba(0,0,0,0.3)",border:"1px solid rgba(255,255,255,0.07)",flexWrap:"wrap"}}>
-          {[["vig","Vigentes",vig.length,"#4ade80"],["ven","Vencidas",ven.length,"#f87171"],["link","Manuales",links.length,IC],["impo","Importaciones",impo.length,"#8CC8F5"]].map(([k,l,n,c])=>
-            <button key={k} onClick={()=>setSub(k)} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 16px",fontSize:12.5,fontWeight:700,borderRadius:9,cursor:"pointer",border:"none",background:sub===k?"rgba(255,255,255,0.09)":"transparent",color:sub===k?"#fff":"rgba(255,255,255,0.5)",boxShadow:sub===k?"inset 0 0 0 1px rgba(255,255,255,0.12)":"none"}}>
-              <span style={{width:7,height:7,borderRadius:"50%",background:c,boxShadow:sub===k?`0 0 8px ${c}`:"none",opacity:sub===k?1:0.55}}/>{l}
-              <span style={{fontSize:11.5,fontWeight:800,padding:"2px 7px",borderRadius:999,color:sub===k?c:"rgba(255,255,255,0.45)",background:sub===k?`${c}22`:"rgba(255,255,255,0.06)"}}>{n}</span>
-            </button>)}
-        </div>
-        :<span/>}
-      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
-        <input value={busq} onChange={e=>setBusq(e.target.value)} placeholder={vista==="cotis"?"Buscar cliente, número, producto…":"Buscar cliente…"}
-          style={{padding:"8px 12px",fontSize:12,width:240,border:"1px solid rgba(255,255,255,0.12)",borderRadius:9,background:"rgba(255,255,255,0.05)",color:"#fff",outline:"none"}}/>
-        {ultimaCarga&&<span title={selQuote?"Pausado mientras tenés una cotización abierta":"Se actualiza solo cada 45 segundos"} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>
+    <div style={{display:"flex",alignItems:"center",gap:12,flexWrap:"wrap",marginBottom:14}}>
+      <div style={{position:"relative",flex:"1 1 260px",maxWidth:560}}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",color:"rgba(255,255,255,0.4)",pointerEvents:"none"}}><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input value={busq} onChange={e=>setBusq(e.target.value)} placeholder={vista==="cotis"?"Buscar por cliente, número o producto":"Buscar cliente"} data-enter-libre
+          onFocus={e=>{e.currentTarget.style.borderColor="rgba(232,208,152,0.6)";}} onBlur={e=>{e.currentTarget.style.borderColor="rgba(255,255,255,0.14)";}}
+          style={{width:"100%",boxSizing:"border-box",padding:"12px 40px 12px 42px",fontSize:14,border:"1px solid rgba(255,255,255,0.14)",borderRadius:12,background:"rgba(255,255,255,0.06)",color:"#fff",outline:"none"}}/>
+        {busq&&<button onClick={()=>setBusq("")} title="Borrar la búsqueda" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",width:28,height:28,borderRadius:"50%",border:"none",background:"rgba(255,255,255,0.09)",color:"rgba(255,255,255,0.75)",cursor:"pointer",fontSize:15,lineHeight:1}}>×</button>}
+      </div>
+      <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",marginLeft:"auto"}}>
+        {ultimaCarga&&<span title={selQuote?"Pausado mientras tenés una cotización abierta":"Se actualiza solo"} style={{display:"inline-flex",alignItems:"center",gap:6,fontSize:11,color:"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}}>
           <span className={selQuote?undefined:"ac-live-dot"} style={{width:6,height:6,borderRadius:"50%",background:selQuote?"rgba(255,255,255,0.25)":"#4ade80",display:"inline-block"}}/>
           {ultimaCarga.toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"})}
         </span>}
@@ -19179,10 +19191,13 @@ function QuotesList({token,abrirId,onAbierta}){
       </div>
     </div>
     {lo?<p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p>:vista==="cotis"?<>
-      {sub==="vig"&&tabla({k:"vig",sub:"Las más próximas a vencer, arriba.",color:"#4ade80",rows:vig})}
-      {sub==="ven"&&tabla({k:"ven",sub:"Las que vencieron hace menos, arriba.",color:"#f87171",rows:ven,vencidas:true})}
-      {sub==="link"&&tabla({k:"link",sub:"Armadas a mano desde la calculadora del admin y enviadas por link.",color:IC,rows:links,link:true})}
-      {sub==="impo"&&tabla({k:"impo",sub:"El estimado que el cliente vio al cargar la mercadería de sus bultos del depósito. Se actualiza solo con cada cambio de mercadería.",color:"#8CC8F5",rows:impo,impo:true})}
+      {(terminos.length>0||angosto)&&<div style={{display:"flex",alignItems:"center",gap:14,flexWrap:"wrap",margin:"0 2px 8px",fontSize:12,color:"rgba(255,255,255,0.5)"}}>
+        {terminos.length>0&&<span>{buscando&&!filas.length?"Buscando…":`${filas.length} ${filas.length===1?"resultado":"resultados"}${buscando?" · buscando en las más viejas…":""}`}</span>}
+        {angosto&&<span style={{display:"flex",gap:14,marginLeft:"auto"}}>{[["fecha","Nuevas"],["vence","Por vencer"],["fob","Mayor FOB"]].map(([k,l])=><button key={k} onClick={()=>setOrden({k,asc:false})} style={{all:"unset",cursor:"pointer",fontSize:12,fontWeight:700,color:orden.k===k?IC:"rgba(255,255,255,0.5)"}}>{l}</button>)}</span>}
+      </div>}
+      {!angosto&&<div style={{display:"grid",gridTemplateColumns:GRID,gap:14,padding:"8px 10px 10px",borderBottom:"1px solid rgba(255,255,255,0.16)"}}>{cabe("fecha","Cotización")}{cabe("cliente","Cliente")}{cabe(null,"Mercadería")}{cabe("fob","FOB","right")}{cabe("vence","Estado")}<span/></div>}
+      {filas.length===0?(!buscando&&<p style={{margin:0,padding:"22px 4px",fontSize:13,color:"rgba(255,255,255,0.45)"}}>{terminos.length?"Ninguna cotización con esa búsqueda.":"Todavía no hay cotizaciones."}</p>):filas.slice(0,cuantas).map(fila)}
+      {filas.length>cuantas&&<button onClick={()=>setCuantas(c=>c+80)} style={{display:"block",margin:"14px auto 0",padding:"9px 20px",fontSize:12.5,fontWeight:700,borderRadius:10,border:"1px solid rgba(255,255,255,0.14)",background:"rgba(255,255,255,0.05)",color:"rgba(255,255,255,0.8)",cursor:"pointer"}}>Ver más</button>}
     </>:<>
       <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}}>
         <button onClick={()=>setSegF("")} style={{padding:"7px 13px",fontSize:12,fontWeight:700,borderRadius:999,cursor:"pointer",border:`1px solid ${!segF?"rgba(255,255,255,0.4)":"rgba(255,255,255,0.1)"}`,background:!segF?"rgba(255,255,255,0.1)":"transparent",color:"#fff"}}>Todos · {analisis.length}</button>
