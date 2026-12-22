@@ -110,7 +110,7 @@ async function avisarRetenidasPendientes() {
 async function fetchActiveOps(operationId, conRetencion = true) {
   // Las retenidas se siguen igual (04/11/2026): muchas veces el courier las libera por régimen general y
   // las entrega con el mismo tracking. Si la columna retenida_at no existe (falta el SQL), se reintenta sin pedirla.
-  const sel = `id,operation_code,international_tracking,international_carrier,status,created_at${conRetencion ? ",retenida_at" : ""}`;
+  const sel = `id,operation_code,international_tracking,international_carrier,status,created_at${conRetencion ? ",retenida_at,sent_notifications" : ""}`;
   let url;
   if (operationId) {
     url = `${SB_URL}/rest/v1/operations?select=${sel}&id=eq.${operationId}`;
@@ -181,7 +181,11 @@ async function applyEventsToOp(op, route, d) {
 
   // Retenida por Aduana: se marca una sola vez; el seguimiento sigue (puede liberarse por régimen general).
   let retencion = null;
-  const evRet = (d.events || []).find((ev) => esEventoRetencion(ev) && !(cutoffMs && ev.occurred_at && new Date(ev.occurred_at).getTime() < cutoffMs));
+  // Retención levantada a mano (22/12/2026: la carga volvió al régimen courier): sent_notifications.retencion_levantada
+  // guarda cuándo. El evento viejo del courier sigue en el tracking y no tiene que volver a marcarla;
+  // solo cuenta una retención posterior a esa fecha.
+  const levantadaMs = op.sent_notifications?.retencion_levantada ? new Date(op.sent_notifications.retencion_levantada).getTime() : 0;
+  const evRet = (d.events || []).find((ev) => esEventoRetencion(ev) && !(cutoffMs && ev.occurred_at && new Date(ev.occurred_at).getTime() < cutoffMs) && !(levantadaMs && !(ev.occurred_at && new Date(ev.occurred_at).getTime() > levantadaMs)));
   if (evRet && !op.retenida_at && op.retenida_at !== undefined) {
     try { retencion = await marcarRetenida(op, evRet); } catch (e) { console.error("[sync] retencion", e.message); }
   }
