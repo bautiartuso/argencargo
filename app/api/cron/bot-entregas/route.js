@@ -135,7 +135,7 @@ export async function GET(req) {
     } catch (e) { console.error("[bot-entregas] aviso", op.operation_code, e.message); }
   }
 
-  const r1 = await sb(`/operations?delivery_ready_at=not.is.null&delivery_confirmed_at=is.null&delivery_completed_at=is.null&status=not.in.(pendiente,en_deposito_origen,en_preparacion,en_transito)&bot_coord_reminder_count=lt.2&select=id,client_id,operation_code,description,delivery_public_token,delivery_ready_at,bot_coord_reminder_at,bot_coord_reminder_count,sent_notifications,channel,ri_entrega_directa,clients(first_name,last_name,client_code,whatsapp,tax_condition)`);
+  const r1 = await sb(`/operations?delivery_ready_at=not.is.null&delivery_confirmed_at=is.null&delivery_completed_at=is.null&status=not.in.(pendiente,en_deposito_origen,en_preparacion,en_transito)&bot_coord_reminder_count=lt.2&select=id,client_id,operation_code,description,delivery_public_token,delivery_ready_at,bot_coord_reminder_at,bot_coord_reminder_count,sent_notifications,channel,ri_entrega_directa,is_collected,clients(first_name,last_name,client_code,whatsapp,tax_condition)`);
 
   // Link único (28/10/2026): un cliente con varias cargas sin coordinar recibe UN recordatorio con
   // todas y el link compartido (el de la avisada primero), no uno por carga.
@@ -160,6 +160,9 @@ export async function GET(req) {
     const tk = grupo.find((o) => o.delivery_public_token)?.delivery_public_token;
     if (!num || !tk) continue;
     const paso = Math.min(1, Math.max(...grupo.map((o) => o.bot_coord_reminder_count || 0))); // 0 o 1 → plantilla de la escalera
+    // Carga ya paga (22/12/2026): el 2º recordatorio le pide el pago y amenaza con el almacenaje; con todo
+    // pago no corresponde (se la guardamos sin cargo). Se queda con el primer recordatorio y nada más.
+    if (paso === 1 && grupo.every((o) => o.is_collected)) continue;
     const plantilla = ESCALERA[paso];
     out.recordatorios.push(`${grupo.map((o) => o.operation_code).join(" + ")} → ${plantilla}`);
     if (dry) continue;

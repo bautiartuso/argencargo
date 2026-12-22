@@ -481,7 +481,14 @@ async function runAgent(phone, userText, history) {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   // ¿Cliente registrado o primer contacto? Define el modo: entregas vs filtro de lead.
   let esCliente = true;
-  try { const who = await apiEntrega("GET", `whatsapp=${encodeURIComponent(phone)}`); esCliente = !!who?.cliente; } catch {}
+  // Estado real de sus cargas en este momento (22/12/2026): Argy contestaba con lo dicho antes en la
+  // conversación ("el pago está en verificación") aunque el equipo ya lo hubiera acreditado a mano.
+  let estadoAhora = "";
+  try {
+    const who = await apiEntrega("GET", `whatsapp=${encodeURIComponent(phone)}`); esCliente = !!who?.cliente;
+    const lineas = (who?.operaciones || []).map((o) => `- ${o.op}: ${Number(o.saldo_usd) > 0.005 ? `saldo pendiente USD ${o.saldo_usd}` : "PAGA, sin saldo"} · ${o.etapa === "a_cobrar" ? "ya entregada" : o.etapa === "por_entregar" ? "entrega coordinada" : "sin coordinar"}`);
+    if (lineas.length) estadoAhora = `\n\nESTADO DE SUS CARGAS AHORA MISMO (del sistema):\n${lineas.join("\n")}\nEste estado manda sobre cualquier cosa dicha antes en la conversación. Si una carga figura PAGA, el pago YA ESTÁ ACREDITADO: nunca digas que está en verificación, pendiente o sin acreditar, aunque un mensaje anterior lo diga, y no le pidas pago ni comprobante. Una carga paga y sin coordinar se guarda sin cargo el tiempo que necesite: si dice que la retira más adelante, decile que no hay problema y que escriba cuando quiera coordinar.`;
+  } catch {}
   // Datos de la oficina y de la cuenta para transferir (Ajustes): Argy los tiene que poder decir por chat.
   let stg = {};
   try { const r = await sb(`/gi_settings?select=office_address,office_locality,office_hours,payment_titular,payment_alias&limit=1`); stg = (Array.isArray(r) ? r[0] : Array.isArray(r?.body) ? r.body[0] : null) || {}; } catch {}
@@ -493,7 +500,7 @@ async function runAgent(phone, userText, history) {
     const resp = await client.messages.create({
       model: CLAUDE_MODEL,
       max_tokens: 1024,
-      system: esCliente ? systemPrompt(phone, stg) : systemPromptLead(phone),
+      system: esCliente ? systemPrompt(phone, stg) + estadoAhora : systemPromptLead(phone),
       tools: esCliente ? TOOLS : LEAD_TOOLS,
       messages: turn,
     });
@@ -763,9 +770,12 @@ export async function POST(req) {
           // acreditado con esa referencia): no se reenvía otra vez a los internos (FERCUC, 09/09).
           let repetido = !!acreditado?.duplicado;
           const refDup = String(lectura?.referencia || "").replace(/[^A-Za-z0-9-]/g, "").trim();
+          // Repetido = misma referencia Y mismo monto (22/12/2026): tres transferencias distintas del mismo
+          // banco se leyeron con la misma referencia y a los internos les llegó solo la primera.
+          const montoDup = Number(lectura?.monto) > 0 ? String(Math.round(Number(lectura.monto) * 100)) : "";
           if (!repetido && refDup.length >= 6) {
-            const prev = await sb(`/bot_messages?phone=eq.${phone}&role=eq.user&wamid=neq.${encodeURIComponent(msg.id || "")}&created_at=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}&content=ilike.*ref%20${encodeURIComponent(refDup)}*&select=id&limit=1`).catch(() => ({ body: [] }));
-            repetido = Array.isArray(prev?.body) && prev.body.length > 0;
+            const prev = await sb(`/bot_messages?phone=eq.${phone}&role=eq.user&wamid=neq.${encodeURIComponent(msg.id || "")}&created_at=gte.${encodeURIComponent(new Date(Date.now() - 48 * 3600 * 1000).toISOString())}&content=ilike.*ref%20${encodeURIComponent(refDup)}*&select=content&limit=10`).catch(() => ({ body: [] }));
+            repetido = Array.isArray(prev?.body) && prev.body.some((m) => !montoDup || String(m.content || "").split(" · ")[0].replace(/\D/g, "") === montoDup);
           }
           // Traba atómica (14/10/2026): el mismo comprobante mandado dos veces seguidas (o el
           // reintento de Meta) llegaba dos veces a los internos, porque el segundo se procesaba antes
@@ -773,7 +783,7 @@ export async function POST(req) {
           // la referencia (o el hash del archivo): si ya existe, el storage rechaza el segundo.
           if (!repetido) {
             const { createHash } = await import("node:crypto");
-            const claves = [refDup.length >= 6 ? `ref-${refDup.toUpperCase()}` : null, `hash-${createHash("sha256").update(media.buffer).digest("hex").slice(0, 40)}`].filter(Boolean);
+            const claves = [refDup.length >= 6 ? `ref-${refDup.toUpperCase()}${montoDup ? `-${montoDup}` : ""}` : null, `hash-${createHash("sha256").update(media.buffer).digest("hex").slice(0, 40)}`].filter(Boolean);
             for (const k of claves) {
               const lock = await fetch(`${SB_URL}/storage/v1/object/solfin-comprobantes/_reenviados/${k}.txt`, { method: "POST", headers: { Authorization: `Bearer ${SB_SERVICE}`, "Content-Type": "text/plain", "x-upsert": "false" }, body: `${phone} ${new Date().toISOString()}` }).catch(() => null);
               if (lock && !lock.ok && (lock.status === 400 || lock.status === 409)) { const t = await lock.text().catch(() => ""); if (/exist|duplicate/i.test(t)) { repetido = true; break; } }
