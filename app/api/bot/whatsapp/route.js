@@ -344,7 +344,10 @@ const TOOLS = [
         delivery_day: { type: "string", description: "YYYY-MM-DD (día hábil)" },
         delivery_slot: { type: "string", description: "Franja exacta de las franjas_validas de la consulta (¡difieren entre oficina y envío!)" },
         delivery_choice: { type: "string", enum: ["oficina", "propio"], description: "Cambiar modalidad: oficina = retiro, propio = envío a domicilio (solo si envio_domicilio de la consulta no es null; el costo lo calcula el sistema y se suma al total — avisale el costo ANTES de confirmar). Requiere mandar también delivery_day y delivery_slot." },
-        delivery_address: { type: "string", description: "Dirección de entrega para envío a domicilio (si no se manda, se usa la registrada del cliente)" },
+        delivery_address: { type: "string", description: "Dirección de entrega para envío a domicilio: solo calle y número (y piso si hay). Si no se manda, se usa la registrada del cliente. Si la mandás, mandá SIEMPRE también delivery_localidad." },
+        delivery_localidad: { type: "string", description: "Localidad de esa dirección (ej. \"Villa Bosch\", \"Palermo\"). Con ella el sistema busca la zona de reparto y recalcula el costo del envío." },
+        delivery_cp: { type: "string", description: "Código postal de esa dirección, si el cliente lo dio (mejora la búsqueda de la zona)" },
+        delivery_receiver: { type: "string", description: "Nombre de quien recibe en el domicilio, si no es el cliente" },
         payment_method: { type: "string", enum: ["efectivo", "transferencia", "crypto"] },
         cash_currency: { type: "string", enum: ["USD", "ARS", "mixto"], description: "Solo efectivo: con qué moneda paga" },
         cash_amount: { type: "number", description: "Solo efectivo: con cuánto llega, para tener el cambio listo" },
@@ -352,6 +355,20 @@ const TOOLS = [
         note: { type: "string", description: "Contexto útil para el equipo (opcional, corto)" },
       },
       required: ["ops"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "cotizar_envio",
+    description: "Cotiza el envío a domicilio a una dirección distinta de la registrada del cliente, SIN cambiar nada. Devuelve la zona de reparto, el costo del envío a esa localidad, el costo actual y la diferencia; o fuera_de_zona=true si esa localidad no está en el reparto propio. Usala cuando el cliente pide cambiar la dirección de un envío o mandar la carga a otro domicilio, ANTES de coordinar.",
+    input_schema: {
+      type: "object",
+      properties: {
+        ops: { type: "array", items: { type: "string" }, description: "Códigos de operación del cliente" },
+        delivery_localidad: { type: "string", description: "Localidad de la dirección nueva" },
+        delivery_cp: { type: "string", description: "Código postal, si el cliente lo dio" },
+      },
+      required: ["ops", "delivery_localidad"],
       additionalProperties: false,
     },
   },
@@ -401,6 +418,8 @@ REGLAS:
 - Antes de afirmar o cambiar cualquier cosa, consultá las entregas con la tool. Nunca inventes montos, fechas ni estados: usá exactamente los datos de la consulta.
 - Solo operás sobre las cargas de ESTE cliente. Si te piden por una operación que no aparece en su consulta, no existe para vos.
 - Podés: informar estado y saldos, coordinar o reprogramar día y franja, cambiar la forma de pago, coordinar varias cargas juntas en una visita, y cambiar la modalidad (retiro por oficina ↔ envío a domicilio). Para envío a domicilio: solo si envio_domicilio de la consulta no es null — avisale el costo (se suma al total) y confirmá la dirección ANTES de ejecutar el cambio. Si envio_domicilio es null, su zona está fuera del reparto propio → avisar_admin.
+- CAMBIO DE DIRECCIÓN o envío a OTRO domicilio (distinto del registrado): lo resolvés VOS, no lo derives. envio_domicilio de la consulta es solo la zona de la dirección registrada; para otra dirección: 1) pedile calle, número y localidad (el código postal si lo sabe) si no los dio; 2) llamá a cotizar_envio con esa localidad; 3) decile el costo del envío a esa zona y cómo queda el total (saldo actual + diferencia), y si otra persona recibe, quién; 4) cuando confirme, llamá a coordinar con delivery_address (calle y número), delivery_localidad, delivery_cp y delivery_receiver. Si el día coordinado es hoy o mañana, preguntale también si mantiene el día y la franja. Solo si cotizar_envio devuelve fuera_de_zona, o coordinar dice que la carga ya salió a reparto → avisar_admin. Nunca digas que una localidad está fuera de zona sin haberla cotizado.
+- Si el cliente avisa que NO va a haber nadie en la dirección coordinada y todavía no hay dirección nueva confirmada, avisar_admin de inmediato con "NO ENTREGAR en <dirección>: no hay nadie" al principio del resumen.
 - NO podés: tocar precios o tarifas, resolver reclamos, gestionar envíos por transportista externo. Todo eso → avisar_admin + decile que un asesor lo contacta.
 - Sos SOLO para entregas: si el cliente pregunta por cotizaciones, nuevas importaciones o cualquier tema comercial, decile que eso lo ve el equipo en el *+54 9 11 2508-8580* y volvé a la entrega. No hagas preguntas comerciales.
 - Si el cliente no tiene cargas en la consulta: decile que por ahora no tiene entregas pendientes y que cuando llegue una carga le avisás por acá. Nada más.
@@ -438,6 +457,14 @@ async function runTool(name, input, phone) {
     } catch {}
     return { ...data, tc_blue_venta: tc };
   }
+  if (name === "cotizar_envio") {
+    const mias = await apiEntrega("GET", `whatsapp=${encodeURIComponent(phone)}`);
+    const validas = new Set((mias.operaciones || []).map((o) => o.op));
+    const ops = (input.ops || []).map((c) => String(c).trim().toUpperCase());
+    const ajenas = ops.filter((c) => !validas.has(c));
+    if (ops.length === 0 || ajenas.length > 0) return { error: `Esas operaciones no pertenecen a este cliente: ${ajenas.join(", ") || "(vacío)"}` };
+    return apiEntrega("POST", { ops, cotizar_envio: true, delivery_localidad: input.delivery_localidad || "", delivery_cp: input.delivery_cp || "" });
+  }
   if (name === "coordinar") {
     // Pertenencia: las ops pedidas tienen que ser del número que escribe — el texto del
     // cliente es no-confiable, así que se valida contra la consulta server-side.
@@ -447,7 +474,7 @@ async function runTool(name, input, phone) {
     const ajenas = ops.filter((c) => !validas.has(c));
     if (ops.length === 0 || ajenas.length > 0) return { error: `Esas operaciones no pertenecen a este cliente: ${ajenas.join(", ") || "(vacío)"}` };
     const body = { ops };
-    for (const k of ["delivery_day", "delivery_slot", "delivery_choice", "delivery_address", "payment_method", "cash_currency", "cash_amount", "cash_amount_currency", "note"]) {
+    for (const k of ["delivery_day", "delivery_slot", "delivery_choice", "delivery_address", "delivery_localidad", "delivery_cp", "delivery_receiver", "payment_method", "cash_currency", "cash_amount", "cash_amount_currency", "note"]) {
       if (input[k] !== undefined && input[k] !== null) body[k] = input[k];
     }
     return apiEntrega("POST", body);

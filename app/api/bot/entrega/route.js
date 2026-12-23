@@ -19,9 +19,15 @@
 //                   el costo del envío lo calcula el sistema por la zona del cliente y se
 //                   suma/quita del presupuesto; transportista se gestiona con un asesor)
 //   delivery_address  dirección de entrega (solo envío propio)
+//   delivery_localidad / delivery_cp  localidad y código postal de esa dirección (23/12/2026): con
+//                   ellos el sistema busca la zona de reparto de la dirección NUEVA y recalcula el
+//                   costo del envío (antes solo sabía cotizar la localidad registrada del cliente, y
+//                   un cambio a otra localidad terminaba derivado a un humano).
+//   delivery_receiver  nombre de quien recibe en el domicilio
+//   cotizar_envio   true → no cambia nada: devuelve zona y costo del envío a esa localidad
 // Cada cambio deja una nota "🤖 Bot de entregas" en la op para que se vea en el panel.
 
-import { DELIVERY_CFG_KEYS, matchLocality, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
+import { DELIVERY_CFG_KEYS, matchLocality, matchDireccion, computeDeliveryCostUsd, kgDeBultos } from "../../../../lib/delivery";
 
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB_SERVICE = process.env.SUPABASE_SERVICE_ROLE;
@@ -30,7 +36,8 @@ export const maxDuration = 15;
 
 // Zona y costo del envío propio para la localidad registrada del cliente —
 // mismo cálculo server-side que usa el link (nunca se confía en montos del cliente).
-async function envioDomicilio(client, opIds = []) {
+// destino {localidad, cp}: cotiza a esa dirección en vez de a la registrada del cliente.
+async function envioDomicilio(client, opIds = [], destino = null) {
   try {
     const ids = (opIds || []).filter(Boolean);
     const [cfgRes, locRes, pkRes] = await Promise.all([
@@ -40,7 +47,8 @@ async function envioDomicilio(client, opIds = []) {
     ]);
     const kg = kgDeBultos(Array.isArray(pkRes.body) ? pkRes.body : []);
     const cfg = {}; (Array.isArray(cfgRes.body) ? cfgRes.body : []).forEach((r) => { cfg[r.key] = Number(r.value); });
-    const match = matchLocality(client?.city, client?.province, Array.isArray(locRes.body) ? locRes.body : [], client?.postal_code);
+    const locs = Array.isArray(locRes.body) ? locRes.body : [];
+    const match = destino ? matchDireccion(destino.localidad, destino.cp, locs) : matchLocality(client?.city, client?.province, locs, client?.postal_code);
     if (!match) return null;
     return { zona: match.name, costo_usd: computeDeliveryCostUsd(match, cfg, kg) };
   } catch { return null; }
@@ -104,7 +112,7 @@ function saldoOf(op, pagosUsd) {
   ) * 100) / 100;
 }
 
-const OP_SEL = "id,operation_code,channel,link_opened_at,link_last_opened_at,link_open_count,status,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_ready_at,delivery_public_token,delivery_contact,carrier_mode,delivery_group_id,client_id,clients(first_name,last_name,client_code,whatsapp,email,street,floor_apt,city,province,postal_code,account_balance_usd)";
+const OP_SEL = "id,operation_code,channel,link_opened_at,link_last_opened_at,link_open_count,status,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_ready_at,delivery_public_token,delivery_contact,en_reparto_at,carrier_mode,delivery_group_id,client_id,clients(first_name,last_name,client_code,whatsapp,email,street,floor_apt,city,province,postal_code,account_balance_usd)";
 
 // Saldo a favor sin usar (15/12/2026): si el total sube con la carga lista para retirar, la base lo aplica sola a
 // esa operación (trigger trg_aplicar_saldo_al_cambiar_total). El monto que se anota ya sale con eso descontado.
@@ -347,6 +355,34 @@ export async function POST(req) {
   // Grupo: con varias ops se agrupan (manteniendo un grupo ya existente entre ellas si lo hay).
   const groupId = opsList.length > 1 ? (opsList.find((o) => o.delivery_group_id)?.delivery_group_id || crypto.randomUUID()) : null;
 
+  // Dirección nueva en otra localidad: la zona y el costo salen de esa localidad / código postal.
+  const txt = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+  const destino = body.delivery_localidad || body.delivery_cp ? { localidad: txt(body.delivery_localidad, 80), cp: txt(body.delivery_cp, 10) } : null;
+  // Bultos que viajan en la entrega de una op: los suyos, o los de todo su grupo si se entregan juntas.
+  const idsDeEntrega = async (op) => {
+    if (!op.delivery_group_id) return [op.id];
+    const g = await sb(`/operations?delivery_group_id=eq.${op.delivery_group_id}&client_id=eq.${op.client_id}&delivery_completed_at=is.null&select=id`);
+    const ids = (Array.isArray(g.body) ? g.body : []).map((x) => x.id);
+    return ids.includes(op.id) ? ids : [op.id];
+  };
+  if (body.cotizar_envio) {
+    if (!destino) return Response.json({ error: "Falta delivery_localidad o delivery_cp para cotizar" }, { status: 400 });
+    const cot = [];
+    for (const op of opsList) {
+      const actual = Number(op.delivery_cost_usd || 0);
+      // En una visita con varias cargas el envío se cobra en una sola: las que no lo llevan siguen en cero.
+      if (op.delivery_choice === "propio" && !(actual > 0) && opsList.length > 1) { cot.push({ op: op.operation_code, costo_usd: 0, costo_actual_usd: 0, diferencia_usd: 0 }); continue; }
+      const envio = await envioDomicilio(op.clients, await idsDeEntrega(op), destino);
+      if (!envio) return Response.json({ ok: true, fuera_de_zona: true, detalle: "Esa localidad no está en el reparto propio — derivar a un asesor" });
+      const base = op.delivery_choice === "propio" ? actual : 0;
+      cot.push({ op: op.operation_code, zona: envio.zona, costo_usd: envio.costo_usd, costo_actual_usd: base, diferencia_usd: Math.round((envio.costo_usd - base) * 100) / 100 });
+    }
+    return Response.json({ ok: true, fuera_de_zona: false, cotizacion: cot });
+  }
+  const direccionNueva = body.delivery_address !== undefined
+    ? [txt(body.delivery_address, 200), destino?.localidad, destino?.cp ? `CP ${destino.cp}` : ""].filter(Boolean).filter((x, i, a) => i === 0 || !a[0].toLowerCase().includes(x.toLowerCase())).join(", ").slice(0, 300)
+    : null;
+
   const resultados = [];
   for (const op of opsList) {
   const patch = {};
@@ -364,12 +400,12 @@ export async function POST(req) {
     }
     const costoActual = Number(op.delivery_cost_usd || 0);
     if (dc === "propio" && op.delivery_choice !== "propio") {
-      const envio = await envioDomicilio(op.clients, [op.id]);
-      if (!envio) return Response.json({ error: "La localidad del cliente está fuera de la zona de envío propio — derivar a un asesor" }, { status: 400 });
+      const envio = await envioDomicilio(op.clients, [op.id], destino);
+      if (!envio) return Response.json({ error: `${destino ? "Esa localidad" : "La localidad del cliente"} está fuera de la zona de envío propio — derivar a un asesor` }, { status: 400 });
       patch.delivery_choice = "propio";
       patch.delivery_zone = envio.zona;
       patch.delivery_cost_usd = envio.costo_usd;
-      patch.delivery_address = body.delivery_address ? String(body.delivery_address).slice(0, 300) : [op.clients?.street, op.clients?.floor_apt, op.clients?.city].filter(Boolean).join(", ");
+      patch.delivery_address = direccionNueva || [op.clients?.street, op.clients?.floor_apt, op.clients?.city].filter(Boolean).join(", ");
       patch.budget_total = Math.round((Number(op.budget_total || 0) - costoActual + envio.costo_usd) * 100) / 100;
       cambios.push(`Modalidad → Envío a domicilio · ${envio.zona} (+USD ${envio.costo_usd.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`);
     } else if (dc === "oficina" && op.delivery_choice !== "oficina") {
@@ -381,9 +417,34 @@ export async function POST(req) {
       cambios.push(`Modalidad → Retiro por oficina${costoActual > 0 ? ` (se quitó el envío de USD ${costoActual.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})` : ""}`);
     }
     choiceEfectivo = dc;
-  } else if (body.delivery_address !== undefined && op.delivery_choice === "propio") {
-    patch.delivery_address = String(body.delivery_address).slice(0, 300);
-    cambios.push(`Dirección de entrega → ${patch.delivery_address}`);
+  } else if ((body.delivery_address !== undefined || destino) && op.delivery_choice === "propio") {
+    // Cambio de dirección de un envío ya elegido (23/12/2026): con la localidad o el CP de la dirección
+    // nueva se busca su zona y se recalcula el envío; la diferencia entra o sale del presupuesto.
+    if (op.en_reparto_at) return Response.json({ error: `${op.operation_code} ya salió a reparto: el cambio de dirección lo tiene que ver un asesor` }, { status: 409 });
+    if (!destino) return Response.json({ error: "Para cambiar la dirección mandá también delivery_localidad (y delivery_cp si el cliente lo dio): la zona y el costo del envío dependen de la localidad" }, { status: 400 });
+    if (!direccionNueva) return Response.json({ error: "Falta delivery_address (calle y número)" }, { status: 400 });
+    const costoActual = Number(op.delivery_cost_usd || 0);
+    const envio = await envioDomicilio(op.clients, await idsDeEntrega(op), destino);
+    if (!envio) return Response.json({ error: "Esa localidad está fuera de la zona de envío propio — derivar a un asesor" }, { status: 400 });
+    patch.delivery_zone = envio.zona;
+    patch.delivery_address = direccionNueva;
+    cambios.push(`Dirección de entrega → ${direccionNueva} (zona ${envio.zona})`);
+    // Solo la carga que lleva el envío cobrado lo recalcula: las otras de la misma visita siguen en cero.
+    if (costoActual > 0 && Math.abs(envio.costo_usd - costoActual) > 0.005) {
+      patch.delivery_cost_usd = envio.costo_usd;
+      patch.budget_total = Math.round((Number(op.budget_total || 0) - costoActual + envio.costo_usd) * 100) / 100;
+      cambios.push(`Envío: USD ${costoActual.toLocaleString("es-AR")} → USD ${envio.costo_usd.toLocaleString("es-AR")}`);
+    }
+  }
+  // Datos del domicilio para el repartidor (mismos campos que guarda el link del cliente).
+  if (patch.delivery_address && destino) {
+    const previo = op.delivery_contact && typeof op.delivery_contact === "object" ? op.delivery_contact : {};
+    patch.delivery_contact = { ...previo, direccion: txt(body.delivery_address, 200), localidad: destino.localidad || patch.delivery_zone || "", cp: destino.cp || "", piso: "" };
+  }
+  if (body.delivery_receiver && (patch.delivery_choice ?? op.delivery_choice) === "propio") {
+    const previo = patch.delivery_contact || (op.delivery_contact && typeof op.delivery_contact === "object" ? op.delivery_contact : {});
+    patch.delivery_contact = { ...previo, nombre: txt(body.delivery_receiver, 80) };
+    cambios.push(`Recibe → ${patch.delivery_contact.nombre}`);
   }
 
   // ── Reprogramar día y franja ─────────────────────────────────────────────
