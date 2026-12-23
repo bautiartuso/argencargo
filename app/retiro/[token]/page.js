@@ -1,6 +1,7 @@
 "use client";
 import { useState, useEffect } from "react";
 import { lugarRetiro } from "../../../lib/retiro-lugar";
+import { esCerradoFijo, esDiaReducido, franjasDelDia } from "../../../lib/feriados-ar";
 import { zonaDeCp, localidadDeCp } from "../../../lib/delivery";
 import { INTERNOS_QUE_ES } from "../../../lib/internos";
 import QueEs from "../../components/QueEs";
@@ -658,9 +659,12 @@ export default function EntregaPublica({ params }) {
 function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, franjasOficina, horaExacta = false }) {
   const fer = new Set(Array.isArray(feriados) ? feriados : []);
   // Las de retiro vienen del servidor (LCL/FCL tiene las del depósito); si no llegan, las de la oficina.
-  const franjas = modo === "oficina"
+  const todas = modo === "oficina"
     ? (Array.isArray(franjasOficina) && franjasOficina.length ? franjasOficina : ["10:00 a 12:00", "12:00 a 14:00", "14:00 a 16:00", "16:00 a 18:00"])
     : ["10:00 a 13:00", "13:00 a 16:00", "16:00 a 19:00"];
+  // 24/12 y 31/12: horario reducido, solo la primera franja (lib/feriados-ar).
+  const reducido = !!dia && esDiaReducido(dia);
+  const franjas = franjasDelDia(todas, dia);
   // Una franja de HOY ya no sirve si su hora de fin ya pasó (12:24 → la de 10-12 no va más).
   const ahora = new Date();
   // Una hora suelta ("11:00", retiro con hora a elegir) vence a esa misma hora.
@@ -677,12 +681,12 @@ function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, fra
   while (dias.length < 5) {
     const dow = d.getDay();
     const isoD = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-    if (dow >= 1 && dow <= 5 && !fer.has(isoD)) {
+    if (dow >= 1 && dow <= 5 && !fer.has(isoD) && !esCerradoFijo(isoD)) {
       const iso = isoD;
       const esHoy = new Date().toDateString() === d.toDateString();
       const nombre = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"][dow];
       // "Hoy" se deshabilita si ya no queda ninguna franja disponible.
-      const sinFranjas = esHoy && franjas.every((f) => franjaPasada(iso, f));
+      const sinFranjas = esHoy && franjasDelDia(todas, iso).every((f) => franjaPasada(iso, f));
       if (!(esHoy && sinFranjas && dias.length === 0)) dias.push({ iso, label: esHoy ? "Hoy" : nombre, fecha: `${d.getDate()}/${d.getMonth() + 1}` });
       else dias.push({ iso, label: "Hoy", fecha: `${d.getDate()}/${d.getMonth() + 1}`, disabled: true });
     }
@@ -693,12 +697,13 @@ function DiaFranja({ modo, dia, setDia, franja, setFranja, minDia, feriados, fra
     {desde && desde > new Date() && <p style={{ fontSize: 11.5, color: MUTED, margin: "0 0 8px", lineHeight: 1.5 }}>Esta carga se puede coordinar a partir del <strong>{["domingo","lunes","martes","miércoles","jueves","viernes","sábado"][desde.getDay()]} {desde.getDate()}/{desde.getMonth() + 1}</strong>.</p>}
     <label style={fieldLblStyle()}>{modo === "oficina" ? "¿Qué día pasás a retirar?" : "¿Qué día querés recibirla?"}</label>
     <div style={{ display: "grid", gridTemplateColumns: `repeat(${dias.length},minmax(0,1fr))`, gap: 6, marginBottom: 10 }}>
-      {dias.map((x) => <div key={x.iso} onClick={() => { if (x.disabled) return; setDia(x.iso); if (franja && franjaPasada(x.iso, franja)) setFranja(""); }} style={chip(dia === x.iso, x.disabled)}>
+      {dias.map((x) => <div key={x.iso} onClick={() => { if (x.disabled) return; setDia(x.iso); if (franja && (franjaPasada(x.iso, franja) || !franjasDelDia(todas, x.iso).includes(franja))) setFranja(""); }} style={chip(dia === x.iso, x.disabled)}>
         <div style={{ fontSize: 11.5, fontWeight: 800, color: INK }}>{x.label}</div>
         <div style={{ fontSize: 10, color: MUTED, marginTop: 1 }}>{x.fecha}</div>
       </div>)}
     </div>
     <label style={fieldLblStyle()}>{horaExacta && modo === "oficina" ? "¿A qué hora pasás?" : "¿En qué horario?"}</label>
+    {reducido && <p style={{ fontSize: 11.5, color: MUTED, margin: "0 0 8px", lineHeight: 1.5 }}>El {Number(dia.slice(8, 10))}/{Number(dia.slice(5, 7))} atendemos en horario reducido.</p>}
     {/* Con cinco franjas o más (retiro en depósito) van todas en un renglón, también en el celular: la hora
         de inicio arriba y la de fin abajo, como los días. Con menos, quedan como siempre. */}
     {horaExacta && modo === "oficina" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(0,1fr))", gap: 6 }}>

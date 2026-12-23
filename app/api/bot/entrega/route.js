@@ -162,6 +162,8 @@ async function opView(op) {
     franjas_validas: franjasRetiro(op.channel, op.delivery_choice === "propio" ? "propio" : "oficina", esp),
     // Si se cambia la modalidad, las franjas válidas pasan a ser las de la nueva.
     franjas_por_modalidad: { oficina: franjasRetiro(op.channel, "oficina", esp), envio_domicilio: franjasRetiro(op.channel, "propio") },
+    // Fiestas: el 25/12 y el 01/01 no se atiende; el 24/12 y el 31/12 solo la primera franja de cada modalidad.
+    dias_especiales: "25/12 y 01/01: cerrado, no se coordina. 24/12 y 31/12: horario reducido, solo la primera franja de la modalidad.",
     // Dónde retira esta carga si elige retiro: la oficina, o el depósito de Conesa si es marítima LCL/FCL.
     lugar_retiro: (() => { const l = lugarRetiro(op.channel, {}, esp); return l.lclfcl || l.especial ? `${l.address}, ${l.locality} (depósito, NO la oficina)${l.especial ? "; el retiro se coordina a una hora puntual, no por franja" : ""}` : null; })(),
   };
@@ -456,8 +458,9 @@ export async function POST(req) {
     if (choiceEfectivo === "carrier") return Response.json({ error: "Envío por transportista: no lleva día y franja" }, { status: 400 });
     const dia = body.delivery_day, franja = body.delivery_slot;
     if (!dia || !/^\d{4}-\d{2}-\d{2}$/.test(String(dia))) return Response.json({ error: "delivery_day inválido (YYYY-MM-DD)" }, { status: 400 });
-    const validas = franjasRetiro(op.channel, modo, await retiroEspDe(op));
-    if (!validas.includes(franja)) return Response.json({ error: `Franja inválida para ${modo}. Válidas: ${validas.join(" / ")}` }, { status: 400 });
+    // Con el día: el 24/12 y el 31/12 solo vale la primera franja (lib/feriados-ar).
+    const validas = franjasRetiro(op.channel, modo, await retiroEspDe(op), String(dia));
+    if (!validas.includes(franja)) return Response.json({ error: `Franja inválida para ${modo} el ${String(dia).split("-").reverse().join("/")}. Válidas ese día: ${validas.join(" / ")}` }, { status: 400 });
     const dow = new Date(dia + "T12:00:00Z").getUTCDay();
     if (dow === 0 || dow === 6) return Response.json({ error: "Elegí un día hábil (lunes a viernes)" }, { status: 400 });
     // Hoy en Argentina (UTC-3) — un día anterior no sirve para coordinar.

@@ -11,7 +11,7 @@ const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
 const SB = process.env.SUPABASE_SERVICE_ROLE;
 const BASE_URL = process.env.PUBLIC_BASE_URL || "https://www.argencargo.com.ar";
 
-import { diasFeriados, queryFeriadosAr } from "../../../../lib/feriados-ar";
+import { diasFeriados, queryFeriadosAr, esDiaReducido } from "../../../../lib/feriados-ar";
 const sbFetch = async (path, init = {}) => {
   const r = await fetch(`${SB_URL}/rest/v1${path}`, {
     ...init,
@@ -583,6 +583,11 @@ export async function POST(req, { params }) {
     }
     const fer = await sbFetch(`/${queryFeriadosAr(String(delivery_day))}`).then((r) => diasFeriados(r.body)).catch(() => new Set());
     if (fer.has(String(delivery_day))) return Response.json({ error: "Ese día es feriado: elegí otro día" }, { status: 400 });
+    // 24/12 y 31/12: horario reducido, solo la primera franja (lib/feriados-ar).
+    if (esDiaReducido(String(delivery_day))) {
+      const valen = franjasRetiro(op.channel, delivery_choice, espOp, String(delivery_day));
+      if (!valen.includes(delivery_slot)) return Response.json({ error: `Ese día atendemos en horario reducido: solo ${valen.map((f) => horarioTxt(f)).join(", ")} hs` }, { status: 400 });
+    }
   }
 
   // Cargas hermanas seleccionadas para coordinar en la misma visita. Solo cuentan ids que
