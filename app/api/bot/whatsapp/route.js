@@ -37,6 +37,7 @@ import { tgNotify, logUso, costoClaude } from "../../../../lib/telegram";
 import { waitUntil } from "@vercel/functions";
 import crypto from "crypto";
 import { esCambioCrm, procesarCambiosCrm } from "../../../../lib/crm-wa";
+import { esCuentaPropia, listaCuentasPropias, CUENTAS_PROPIAS_QUERY } from "../../../../lib/cuentas-propias";
 // Firma estricta: se activa sola con el primer webhook real cuya firma coincide (queda marcado en
 // calc_config.wa_firma_verificada). Hasta entonces solo se registra, para no cortar el bot si la
 // clave secreta de Meta no está cargada en Vercel. Si la firma no coincide se avisa por Telegram.
@@ -684,6 +685,7 @@ export async function POST(req) {
       let tcBlue = 0;
       let acreditado = null;   // resultado de la acreditación automática (ok / duplicado)
       let noAcredita = "";     // motivo por el que NO se acreditó sola
+      let aCuentaPropia = false; // la transferencia entró a una cuenta nuestra que no es la de la financiera
       try {
         const { fetchWaMedia, uploadWaMedia, sendWaMediaTemplate, forwardWaMedia } = await import("../../../../lib/wa");
         const mediaId = msg.image?.id || msg.document?.id;
@@ -733,6 +735,8 @@ export async function POST(req) {
               if (tcBlue > 0) esperadoArs = Math.round(totalGrupo * tcBlue);
             }
           }
+          // ¿La transferencia entró a una cuenta nuestra que no es la de la financiera? (23/12/2026)
+          if (lectura?.es_comprobante && (lectura.moneda || "ARS") === "ARS") aCuentaPropia = esCuentaPropia(lectura.destinatario, listaCuentasPropias(await sb(CUENTAS_PROPIAS_QUERY).catch(() => null)));
           if (up.ok) {
             const fileUrl = `${SB_URL}/storage/v1/object/public/solfin-comprobantes/${path}`;
             guardado = fileUrl;
@@ -751,9 +755,10 @@ export async function POST(req) {
             } else if (lectura?.es_comprobante && Number(lectura.monto) > 0 && (lectura.moneda || "ARS") === "ARS" && opDest && Number(opDest.saldo_usd) > 0 && tcBlue > 0) {
               const stg = await sb(`/gi_settings?select=payment_alias,payment_titular&limit=1`);
               const cuenta = Array.isArray(stg.body) && stg.body[0] ? stg.body[0] : {};
-              const motivo = motivoNoAcreditar(lectura, cuenta, await feriadosProximos());
+              // A una cuenta propia: vale igual, y se acredita sin financiera (ni comisión ni cuenta corriente).
+              const motivo = aCuentaPropia ? motivoFecha(lectura, await feriadosProximos()) : motivoNoAcreditar(lectura, cuenta, await feriadosProximos());
               if (!motivo) {
-                const r = await apiEntrega("POST", { accion: "acreditar", op: opDest.op, monto_ars: Number(lectura.monto), tc: tcBlue, referencia: lectura.referencia || "", receipt_url: fileUrl, fecha: lectura.fecha || "" });
+                const r = await apiEntrega("POST", { accion: "acreditar", op: opDest.op, monto_ars: Number(lectura.monto), tc: tcBlue, referencia: lectura.referencia || "", receipt_url: fileUrl, fecha: lectura.fecha || "", ...(aCuentaPropia ? { destino: "propia" } : {}) });
                 if (r?.ok || r?.duplicado) acreditado = r; else { noAcredita = r?.error || "error al acreditar"; console.error("[bot/whatsapp] acreditar", r); }
               } else noAcredita = motivo;
             } else if (lectura?.es_comprobante) noAcredita = !opDest ? "sin operación con saldo" : Number(opDest?.saldo_usd) > 0 ? (tcBlue > 0 ? `moneda ${lectura.moneda || "?"} no se acredita sola` : "sin tipo de cambio") : "la operación no tiene saldo pendiente";
@@ -819,7 +824,8 @@ export async function POST(req) {
           if (repetido) console.log("[bot/whatsapp] comprobante repetido, no se reenvía", refDup);
           // Solo comprobantes de verdad y no cripto (11/10/2026): las capturas que no son
           // comprobantes y los envíos de USDT (van a nuestra billetera) no se reenvían a los internos.
-          const reenviar = !!lectura?.es_comprobante && lectura?.moneda !== "USDT";
+          // Tampoco los que entraron a una cuenta propia: a la financiera no le llegó esa plata (23/12/2026).
+          const reenviar = !!lectura?.es_comprobante && lectura?.moneda !== "USDT" && !aCuentaPropia;
           if (destinos.length && !repetido && reenviar) {
             const kind = media.mime.includes("pdf") ? "document" : "image";
             const newId = await uploadWaMedia(media.buffer, media.mime, kind === "document" ? "comprobante.pdf" : "comprobante.jpg");
@@ -851,7 +857,7 @@ export async function POST(req) {
       const resumen = resumirLectura(lectura, lectura?.moneda === "USDT" ? null : esperadoArs, esperadoGrupoUsd || (opDest ? Number(opDest.saldo_usd) || null : null)) + estadoAcred(acreditado, noAcredita);
       logContent = resumen;
       logExtra = { media_url: guardado ? guardado.split(" · ")[0] : null, media_type: msg.type === "document" ? "document" : "image" };
-      await notifyAdmins(acreditado?.ok ? (acreditado.cierra ? "✅ Cobro acreditado por Argy" : "🟡 Cobro parcial acreditado por Argy") : acreditado?.duplicado ? "↩️ Comprobante repetido" : "🧾 Comprobante por WhatsApp", `${phone}${opDest ? ` · ${opDest.op}` : ""} — ${resumen}${acreditado?.ok ? "" : acreditado?.duplicado ? ". No se reenvió." : ". Verificar y registrar el cobro a mano."}`);
+      await notifyAdmins(acreditado?.ok ? (acreditado.cierra ? "✅ Cobro acreditado por Argy" : "🟡 Cobro parcial acreditado por Argy") : acreditado?.duplicado ? "↩️ Comprobante repetido" : "🧾 Comprobante por WhatsApp", `${phone}${opDest ? ` · ${opDest.op}` : ""} — ${resumen}${acreditado?.ok ? (aCuentaPropia ? " · entró a cuenta propia" : "") : acreditado?.duplicado ? ". No se reenvió." : ". Verificar y registrar el cobro a mano."}`);
       if (acreditado?.ok && Number(acreditado.diferencia_presupuesto) > 0) {
         await notifyAdmins("⚠️ Presupuesto distinto de lo cotizado", `${acreditado.op}: el cliente pagó lo cotizado al coordinar (USD ${Number(acreditado.cotizado).toLocaleString("es-AR", { minimumFractionDigits: 2 })}) pero el presupuesto actual es mayor. Diferencia USD ${Number(acreditado.diferencia_presupuesto).toLocaleString("es-AR", { minimumFractionDigits: 2 })}: decidí si se absorbe o se le pide.`);
       }

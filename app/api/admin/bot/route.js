@@ -16,6 +16,7 @@ import { armarRecordatorioPago, lineasCuenta } from "../../../../lib/recordatori
 import { igBotConfig, igTexts, igSaveTexts, igStats } from "../../../../lib/ig";
 import { payloadVerificado } from "../../../../lib/auth-server";
 import { avisarCoordinada } from "../../../../lib/aviso-coordinada";
+import { esCuentaPropia, listaCuentasPropias, CUENTAS_PROPIAS_QUERY } from "../../../../lib/cuentas-propias";
 
 export const maxDuration = 60;
 export const runtime = "nodejs";
@@ -298,7 +299,10 @@ export async function POST(req) {
     if (mm[1] === "ARS") {
       const d = await fetchDolar({ signal: AbortSignal.timeout(4000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
       if (!(Number(d?.venta) > 0)) return Response.json({ error: "No se pudo traer el dólar del día: probá de nuevo" }, { status: 502 });
-      pedido = { ...comunes, monto_ars: monto, tc: Number(d.venta) };
+      // Si el comprobante dice que entró a una cuenta propia, se acredita ahí y no en la financiera (23/12/2026).
+      const dest = (c.match(/ · a ([^·]+?)(?= · |$)/) || [])[1] || "";
+      const propia = esCuentaPropia(dest, listaCuentasPropias(await sb(CUENTAS_PROPIAS_QUERY).catch(() => null)));
+      pedido = { ...comunes, monto_ars: monto, tc: Number(d.venta), ...(propia ? { destino: "propia" } : {}) };
     }
     const r = await fetch(`${BASE_URL}/api/bot/entrega`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.CRON_SECRET}` }, body: JSON.stringify(pedido) }).then((x) => x.json()).catch((e) => ({ error: e.message }));
     if (!r?.ok && !r?.duplicado) return Response.json({ error: r?.error || "No se pudo acreditar" }, { status: 400 });
