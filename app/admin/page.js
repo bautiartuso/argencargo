@@ -5505,11 +5505,20 @@ function BotPanel({token}){
 // empleado/bot no tenga que abrir la operacion. NO cierra la op salvo cobro exacto (is_collected).
 // Entregada y paga (22/10/2026): se marca entregada y se cierra en el momento, con el mail de cierre.
 // Gestión Integral queda afuera (su cierre liquida la comisión del socio y lo decide el panel GI).
+// Ids de esas operaciones que todavía esperan la decisión "se factura / no se factura" (/api/facturas/decision).
+// Si no se puede consultar, se toman todas como pendientes: mejor no cerrar que cerrar de más.
+async function faltaDecidirFactura(token,ids){
+  if(!ids.length)return new Set();
+  try{const r=await fetch(`/api/facturas/decision?ops=${ids.join(",")}`,{headers:{Authorization:`Bearer ${await ensureFreshToken(token)}`}});const j=await r.json();if(!r.ok||!Array.isArray(j?.pendientes))throw new Error(j?.error||`HTTP ${r.status}`);return new Set(j.pendientes);}
+  catch(e){console.error("decision factura",e);return new Set(ids);}
+}
 async function entregarYCerrar(op,token,{yaEntregada}={}){
   const ahora=new Date().toISOString();
   // Aéreo courier: sin legajo completo (DSI + factura del courier) se entrega pero no se cierra.
   const leg=await legajoCompleto(await ensureFreshToken(token),op);
-  const gi=op.service_type==="gestion_integral"||!leg.ok;
+  // Responsable inscripto del aéreo courier (23/12/2026): queda entregada hasta decidir si se le factura.
+  const espera=leg.ok&&op.channel==="aereo_blanco"&&(await faltaDecidirFactura(token,[op.id])).has(op.id);
+  const gi=op.service_type==="gestion_integral"||!leg.ok||espera;
   const body={...(yaEntregada?{}:{delivery_completed_at:ahora}),...(gi?{}:{status:"operacion_cerrada",closed_at:op.closed_at||ahora})};
   const r=await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body});
   if(!Array.isArray(r))throw new Error(r?.message||"No se pudo guardar");
@@ -5841,6 +5850,7 @@ function EntregasPanel({token,onOpenOp,vista}){
   const [coordinarModal,setCoordinarModal]=useState(null); // op a coordinar a mano
   const [hechas,setHechas]=useState([]); // historial reciente: entregadas y cobradas
   const [docsFaltan,setDocsFaltan]=useState({}); // {opId:[tipos que faltan]} del legajo de las entregadas
+  const [faltaFactura,setFaltaFactura]=useState(()=>new Set()); // ids de responsables inscriptos sin decidir si se facturan
   // Sábado o domingo: arranca en el lunes siguiente (que es el primer día de los chips).
   // Feriados de Argentina (Ajustes → Feriados): la agenda no los ofrece (08/10/2026).
   const [feriadosAr,setFeriadosAr]=useState(()=>new Set());
@@ -5855,7 +5865,7 @@ function EntregasPanel({token,onOpenOp,vista}){
   //      pierden de vista al marcarlas entregadas, como pasaba antes.
   const load=async()=>{
     setLo(true);
-    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,en_reparto_at,en_reparto_por,service_type,retenida_at,liberada_rg_at,sin_legajo_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
+    const sel="id,operation_code,description,origin,delivery_receipt_number,labels_printed_at,remito_printed_at,recibo_printed_at,channel,office_received_at,closed_at,link_opened_at,link_last_opened_at,link_open_count,budget_total,credit_applied_usd,debt_applied_usd,total_anticipos,discount_applied_usd,collected_amount,is_collected,collection_currency,collection_exchange_rate,collection_method,delivery_group_id,ri_entrega_directa,delivery_choice,delivery_zone,delivery_address,delivery_cost_usd,payment_method_chosen,payment_split,cash_arrival_amount,cash_arrival_currency,delivery_day,delivery_slot,delivery_confirmed_at,delivery_completed_at,delivery_coordinated_at,delivery_ready_at,delivery_public_token,sent_notifications,client_id,created_at,carrier_mode,delivery_contact,en_reparto_at,en_reparto_por,service_type,status,retenida_at,liberada_rg_at,sin_legajo_at,clients(first_name,last_name,client_code,whatsapp,email,tax_condition,street,floor_apt,city,province,postal_code,dni,cuit,company_name)";
     const [pend,entr,done]=await Promise.all([
       dq("operations",{token,filters:`?delivery_completed_at=is.null&or=(status.eq.entregada,delivery_ready_at.not.is.null)&status=not.in.(${PRE_ARRIBO.join(",")})&select=${sel}&order=eta.desc`}),
       dq("operations",{token,filters:`?delivery_completed_at=not.is.null&is_collected=eq.false&select=${sel}&order=delivery_completed_at.desc&limit=200`}).catch(()=>[]),
@@ -5868,6 +5878,11 @@ function EntregasPanel({token,onOpenOp,vista}){
     try{const cand=[...(Array.isArray(entr)?entr:[]),...doneList].filter(o=>o.channel==="aereo_blanco"&&o.service_type!=="gestion_integral"&&!o.retenida_at&&!o.liberada_rg_at&&!o.sin_legajo_at&&String(o.delivery_completed_at||"")>="2026-10-22");
       if(cand.length){const l=await listarLegajo(await ensureFreshToken(token),{opIds:cand.map(o=>o.id)});const m={};if(l.ok){cand.forEach(o=>{const f=["dsi","factura_courier"].filter(t=>!l.docs.some(d=>d.operation_id===o.id&&d.tipo===t));if(f.length)m[o.id]=f;});}setDocsFaltan(m);}else setDocsFaltan({});
     }catch(e){console.error("legajo entregas",e);}
+    // ¿Se factura? (23/12/2026): responsables inscriptos del aéreo courier ya entregados que esperan esa decisión
+    // para cerrarse. Las cerradas a mano entran si se cerraron desde ese día (les espera el mail con los papeles).
+    try{const candF=[...(Array.isArray(entr)?entr:[]),...doneList].filter(o=>o.channel==="aereo_blanco"&&o.service_type!=="gestion_integral"&&!o.retenida_at&&!o.liberada_rg_at&&!o.sin_legajo_at&&o.clients?.tax_condition==="responsable_inscripto"&&(o.status!=="operacion_cerrada"||(String(o.closed_at||"")>="2026-12-23T03:00"&&!o.sent_notifications?.email_legajo)));
+      setFaltaFactura(candF.length?await faltaDecidirFactura(token,[...new Set(candF.map(o=>o.id))]):new Set());
+    }catch(e){console.error("decision factura entregas",e);}
     const list=[...(Array.isArray(pend)?pend:[]),...(Array.isArray(entr)?entr:[])];
     setRows(list);
     // Estado del último WhatsApp del bot por op (enviado / entregado / leído): "¿vio el aviso?"
@@ -5966,6 +5981,17 @@ function EntregasPanel({token,onOpenOp,vista}){
     setDocsFaltan(p=>{const n={...p};delete n[o.id];return n;});
     toast(`${o.operation_code} va sin legajo`,"success");
   };
+  // "No facturo": queda marcada en Facturación como que no se factura; el servidor la cierra y el mail con
+  // los papeles sale en la pasada siguiente. "Facturar" abre la factura nueva con la operación cargada:
+  // al emitirla se cierra sola.
+  const noFacturar=async(o)=>{
+    if(!await confirmDialog(`¿No facturar ${o.operation_code}? Se cierra y le sale el mail con los papeles que hay.`,{confirmText:"No facturo"}))return;
+    try{const r=await fetch("/api/facturas",{method:"POST",headers:{Authorization:`Bearer ${await ensureFreshToken(token)}`,"Content-Type":"application/json"},body:JSON.stringify({action:"omitir",operation_id:o.id})});const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||`HTTP ${r.status}`);
+      setFaltaFactura(p=>{const n=new Set(p);n.delete(o.id);return n;});
+      toast(`${o.operation_code}: sin factura${j.cerrada?" · cerrada":""}`,"success");load();}
+    catch(e){toast(`No se pudo guardar · ${e.message}`,"error");}
+  };
+  const facturarOp=(o)=>{window.__facturarOp=o.operation_code;window.dispatchEvent(new CustomEvent("ac_go_facturas"));};
   const undoDelivered=async(o)=>{
     await dq("operations",{method:"PATCH",token,filters:`?id=eq.${o.id}`,body:{delivery_completed_at:null}});
     setRows(p=>p.map(r=>r.id===o.id?{...r,delivery_completed_at:null}:r));
@@ -6008,6 +6034,8 @@ function EntregasPanel({token,onOpenOp,vista}){
   const entregadasSinCobrar=[...filtered.filter(o=>o.delivery_completed_at&&!o.is_collected),...pendientesTodas.filter(o=>esRiDir(o)&&saldoFor(o)>0.005)];
   // Entregadas y cobradas a las que les falta documentación del legajo (no se van de Arribadas hasta subirla).
   const pendDocs=(()=>{const v=new Set();return [...rows,...hechas].filter(o=>{if(v.has(o.id))return false;v.add(o.id);return o.delivery_completed_at&&o.is_collected&&docsFaltan[o.id]?.length&&matchesQ(o);});})();
+  // Responsables inscriptos entregados, cobrados y con los papeles: falta decidir si se les factura.
+  const pendFactura=(()=>{const v=new Set();return [...rows,...hechas].filter(o=>{if(v.has(o.id))return false;v.add(o.id);return o.delivery_completed_at&&o.is_collected&&faltaFactura.has(o.id)&&!docsFaltan[o.id]?.length&&matchesQ(o);});})();
   const sinConfirmar=pendientes.filter(o=>!o.delivery_confirmed_at);
   const confirmadas=pendientes.filter(o=>o.delivery_confirmed_at);
 
@@ -6383,11 +6411,11 @@ function EntregasPanel({token,onOpenOp,vista}){
     // Ya entregada (hecha o con saldo): el envío a domicilio ya pasó, sin el azul ni el camioncito.
     const envioVivo=esEnvio&&contexto!=="hecha"&&contexto!=="acobrar";
     const costoEnvio=Number(o.delivery_cost_usd||0);
-    const acento=contexto==="hecha"?"#22c55e":contexto==="docs"?"#fbbf24":contexto==="acobrar"?"#f87171":envioVivo?"#60a5fa":vcVivo?(pagada?VC_VERDE:VC_ROJO):contexto==="porentregar"?"#B8956A":contexto==="esperando"?"#fbbf24":"rgba(255,255,255,0.15)";
+    const acento=contexto==="hecha"?"#22c55e":contexto==="docs"||contexto==="factura"?"#fbbf24":contexto==="acobrar"?"#f87171":envioVivo?"#60a5fa":vcVivo?(pagada?VC_VERDE:VC_ROJO):contexto==="porentregar"?"#B8956A":contexto==="esperando"?"#fbbf24":"rgba(255,255,255,0.15)";
     if(celu){
-      const montoTxt=contexto==="hecha"||contexto==="docs"?"✓ Cobrada":pagada?"✓ Pagado":contexto==="acobrar"?`Debe ${usd(saldo)}`:usd(saldo);
-      const montoColor=contexto==="hecha"||contexto==="docs"||pagada?K.green:contexto==="acobrar"?K.red:K.amber;
-      const sub=contexto==="docs"?`falta ${nombresFaltan(docsFaltan[o.id]||[])}`:contexto==="aviso"?`lista hace ${dias} d`:contexto==="esperando"?`avisada hace ${dias} d`:contexto==="acobrar"?`entregada hace ${dias} d`:contexto==="hecha"&&o.delivery_completed_at?`entregada el ${new Date(o.delivery_completed_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}`:null;
+      const montoTxt=contexto==="hecha"||contexto==="docs"||contexto==="factura"?"✓ Cobrada":pagada?"✓ Pagado":contexto==="acobrar"?`Debe ${usd(saldo)}`:usd(saldo);
+      const montoColor=contexto==="hecha"||contexto==="docs"||contexto==="factura"||pagada?K.green:contexto==="acobrar"?K.red:K.amber;
+      const sub=contexto==="docs"?`falta ${nombresFaltan(docsFaltan[o.id]||[])}`:contexto==="aviso"?`lista hace ${dias} d`:contexto==="esperando"?`avisada hace ${dias} d`:contexto==="acobrar"?`entregada hace ${dias} d`:(contexto==="hecha"||contexto==="factura")&&o.delivery_completed_at?`entregada el ${new Date(o.delivery_completed_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}`:null;
       const subAlerta=contexto==="docs"||(contexto==="aviso"&&dias>3)||(contexto==="esperando"&&dias>2)||(contexto==="acobrar"&&dias>3);
       const mb=(l,fn,prim)=><button key={l} type="button" onClick={fn} style={{flex:prim?1.3:1,minWidth:0,height:42,borderRadius:11,border:prim?`1px solid ${vcVivo?VC_VERDE:GOLD_DEEP}`:`1px solid ${vcVivo?K.btnBd:"rgba(255,255,255,0.14)"}`,background:prim?(vcVivo?VC_VERDE:GOLD_GRADIENT):(vcVivo?K.btnBg:"rgba(255,255,255,0.05)"),color:prim?(vcVivo?"#fff":"#0A1628"):(vcVivo?K.btnTx:"rgba(255,255,255,0.88)"),fontSize:13.5,fontWeight:800,cursor:"pointer",fontFamily:"inherit",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",padding:"0 8px"}}>{l}</button>;
       const acciones=contexto==="aviso"?[mb("📨 Avisar",()=>enviarAviso(o),true),mb("💬 WA",()=>waAviso(o)),mb("📋 Link",()=>copyLink(o))]
@@ -6395,6 +6423,7 @@ function EntregasPanel({token,onOpenOp,vista}){
         :contexto==="porentregar"?[mb("💬 WA",()=>waSimple(o)),mb("🖊 Editar",()=>setCoordinarModal(o)),mb("✓ Entregar",()=>entregar(o),true)]
         :contexto==="acobrar"?[mb("🔔 Recordar",()=>recordarPago(o)),mb("💬 WA",()=>waSimple(o,`Hola! Te escribimos de Argencargo por el saldo pendiente de tu operación ${o.operation_code}.`)),mb("↺",()=>undoDelivered(o)),mb("→ CC",()=>cerrarACC([o])),mb("💰 Cobrar",()=>setCobroModal({op:o,soloCobro:true}),true)]
         :contexto==="docs"?[mb("Va sin legajo",()=>sinLegajoEntrega(o)),mb("📂 Abrir legajo",()=>onOpenOp(o),true)]
+        :contexto==="factura"?(esEmpleado()?[]:[mb("No facturo",()=>noFacturar(o)),mb("🧾 Facturar",()=>facturarOp(o),true)])
         :[];
       const tel=dc.telefono||o.clients?.whatsapp;
       const chip=(t,c)=><span style={{fontSize:11,fontWeight:800,padding:"3px 8px",borderRadius:6,background:`${c}22`,color:c,whiteSpace:"nowrap"}}>{t}</span>;
@@ -6434,7 +6463,7 @@ function EntregasPanel({token,onOpenOp,vista}){
           {contexto==="esperando"&&<span> · avisada hace <b style={{color:dias>2?"#fbbf24":"inherit"}}>{dias} d</b> sin respuesta</span>}
           {contexto==="esperando"&&estadoAviso(o,{marginTop:3})}
           {contexto==="acobrar"&&<span> · entregada hace <b style={{color:dias>3?"#f87171":"inherit"}}>{dias} d</b></span>}
-          {contexto==="hecha"&&o.delivery_completed_at&&<span> · entregada el {new Date(o.delivery_completed_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}</span>}
+          {(contexto==="hecha"||contexto==="factura")&&o.delivery_completed_at&&<span> · entregada el {new Date(o.delivery_completed_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"})}</span>}
           {contexto==="docs"&&<span> · entregada el {o.delivery_completed_at?new Date(o.delivery_completed_at).toLocaleDateString("es-AR",{day:"2-digit",month:"2-digit"}):"—"} · falta <b style={{color:"#fbbf24"}}>{nombresFaltan(docsFaltan[o.id]||[])}</b></span>}
           {envioVivo&&o.delivery_address&&<span style={{display:"block",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",color:"rgba(147,197,253,0.9)",marginTop:2}}>📍 {o.delivery_address}{dc.telefono?` · 📞 ${dc.telefono}`:""}</span>}
           {vcVivo&&<span style={{display:"block",color:K.sub}}><b style={{color:K.green}}>Vía Cargo</b> · {o.carrier_mode==="domicilio"?"a domicilio":"a sucursal"}{dc.nombre?` · recibe ${dc.nombre} ${dc.apellido||""}`:""}</span>}
@@ -6443,18 +6472,20 @@ function EntregasPanel({token,onOpenOp,vista}){
       <div style={{textAlign:"right",flexShrink:0}}>
         {badge&&<span style={{fontSize:10,fontWeight:800,padding:"3px 8px",borderRadius:6,background:K.badgeBg,color:badgeC(badge.c),border:`1px solid ${K.badgeBd}`,whiteSpace:"nowrap"}}>{badge.l}</span>}
         {!sinMontos&&o.cash_arrival_amount&&contexto==="porentregar"&&<span style={{display:"block",fontSize:9.5,color:K.sub,marginTop:3}}>llega con {o.cash_arrival_currency||"USD"} {Number(o.cash_arrival_amount).toLocaleString("es-AR")}</span>}
-        <span style={{display:"block",marginTop:4,fontSize:12.5,fontWeight:800,color:contexto==="hecha"||contexto==="docs"?K.green:pagada?K.green:contexto==="acobrar"?K.red:K.amber}}>
-          {contexto==="hecha"||contexto==="docs"?"✓ COBRADA":pagada?"✓ PAGADO":contexto==="acobrar"?`Debe ${usd(saldo)}`:usd(saldo)}
+        <span style={{display:"block",marginTop:4,fontSize:12.5,fontWeight:800,color:contexto==="hecha"||contexto==="docs"||contexto==="factura"?K.green:pagada?K.green:contexto==="acobrar"?K.red:K.amber}}>
+          {contexto==="hecha"||contexto==="docs"||contexto==="factura"?"✓ COBRADA":pagada?"✓ PAGADO":contexto==="acobrar"?`Debe ${usd(saldo)}`:usd(saldo)}
         </span>
         {!sinMontos&&envioVivo&&costoEnvio>0&&!pagada&&<span style={{display:"block",fontSize:9.5,color:"rgba(147,197,253,0.8)",marginTop:2}}>incl. envío {usd(costoEnvio)}</span>}
       </div>
       <div style={{display:"flex",gap:6,flexShrink:0,flexWrap:"wrap",alignItems:"center"}} onClick={e=>e.stopPropagation()}>
         {/* Entregadas con saldo: ya no se imprime nada, solo cobrar. */}
-        {contexto!=="acobrar"&&contexto!=="docs"&&printBtn(`🏷 Etiquetas${o.labels_printed_at?" ✓":""}`,()=>imprimirEtiquetasBultos([o]),o.labels_printed_at?`Ya impresas el ${new Date(o.labels_printed_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} — volver a imprimir`:"Imprimir las etiquetas de los bultos (100×150, una por bulto)")}
-        {contexto!=="acobrar"&&contexto!=="docs"&&!esCarrier&&printBtn(`📄 Remito${o.remito_printed_at?" ✓":""}`,()=>imprimirRemitos([o]),o.remito_printed_at?"Ya impreso — volver a imprimir":"Imprimir remito (media hoja A4)")}
-        {contexto!=="acobrar"&&contexto!=="docs"&&conRecibo&&!esCarrier&&printBtn(`🧾 Recibo${o.recibo_printed_at?" ✓":""}`,()=>imprimirRecibos([o]),o.recibo_printed_at?"Ya impreso — volver a imprimir":"Imprimir comprobante de entrega + recibo (A4)")}
+        {contexto!=="acobrar"&&contexto!=="docs"&&contexto!=="factura"&&printBtn(`🏷 Etiquetas${o.labels_printed_at?" ✓":""}`,()=>imprimirEtiquetasBultos([o]),o.labels_printed_at?`Ya impresas el ${new Date(o.labels_printed_at).toLocaleString("es-AR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})} — volver a imprimir`:"Imprimir las etiquetas de los bultos (100×150, una por bulto)")}
+        {contexto!=="acobrar"&&contexto!=="docs"&&contexto!=="factura"&&!esCarrier&&printBtn(`📄 Remito${o.remito_printed_at?" ✓":""}`,()=>imprimirRemitos([o]),o.remito_printed_at?"Ya impreso — volver a imprimir":"Imprimir remito (media hoja A4)")}
+        {contexto!=="acobrar"&&contexto!=="docs"&&contexto!=="factura"&&conRecibo&&!esCarrier&&printBtn(`🧾 Recibo${o.recibo_printed_at?" ✓":""}`,()=>imprimirRecibos([o]),o.recibo_printed_at?"Ya impreso — volver a imprimir":"Imprimir comprobante de entrega + recibo (A4)")}
         {contexto==="docs"&&<Btn small variant="secondary" onClick={()=>sinLegajoEntrega(o)}>Va sin legajo</Btn>}
         {contexto==="docs"&&<Btn small onClick={()=>onOpenOp(o)}>📂 Abrir legajo</Btn>}
+        {contexto==="factura"&&!esEmpleado()&&<Btn small variant="secondary" onClick={()=>noFacturar(o)}>No facturo</Btn>}
+        {contexto==="factura"&&!esEmpleado()&&<Btn small onClick={()=>facturarOp(o)}>🧾 Facturar</Btn>}
         {contexto==="aviso"&&<>
           <Btn small onClick={()=>enviarAviso(o)}>📨 Avisar (mail + WA)</Btn>
           <Btn small variant="secondary" onClick={()=>waAviso(o)}>WA</Btn>
@@ -6728,6 +6759,9 @@ function EntregasPanel({token,onOpenOp,vista}){
         </Bloque>}
         {pendDocs.length>0&&<Bloque titulo="📂 Pendiente de documentación" n={pendDocs.length} hint="Entregadas y cobradas: falta la DSI o la factura del courier para cerrar el legajo" tone="warn">
           {renderPorCliente([...pendDocs].sort((a,b)=>new Date(a.delivery_completed_at)-new Date(b.delivery_completed_at)),"docs")}
+        </Bloque>}
+        {pendFactura.length>0&&<Bloque titulo="🧾 ¿Se factura?" n={pendFactura.length} tone="warn">
+          {renderPorCliente([...pendFactura].sort((a,b)=>new Date(a.delivery_completed_at)-new Date(b.delivery_completed_at)),"factura")}
         </Bloque>}
         {entregadasSinCobrar.length>0&&<Bloque titulo="💰 Entregadas con saldo pendiente" n={entregadasSinCobrar.length} hint={sinMontos?null:`Deben ${usd(entregadasSinCobrar.reduce((a,o)=>a+saldoFor(o),0))} en total`} tone="danger">
           {renderPorCliente([...entregadasSinCobrar].sort((a,b)=>new Date(a.delivery_completed_at||a.delivery_ready_at||a.created_at)-new Date(b.delivery_completed_at||b.delivery_ready_at||b.created_at)),"acobrar")}
@@ -16817,6 +16851,7 @@ function FacturasPanel({token}){
       if(r.error){setErr(r.error);setEmitiendo(false);load();return;}
       window.open(`/factura/${r.public_token}`,"_blank");
       cerrar();setEmitiendo(false);load();
+      if(r.cerrada)toast(`${opInfo?.operation_code||"Operación"} cerrada · le sale el mail con los papeles`,"success");
       // Recién emitida: ofrecer mandarla por el bot al WhatsApp del cliente.
       if(r.id&&await confirmDialog("Factura emitida. ¿Se la mando por WhatsApp al cliente con el bot? Se genera el PDF y sale por el número de Argy.")){
         try{const x=await fetch("/api/admin/bot",{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify({action:"factura",invoice_id:r.id})});const j=await x.json().catch(()=>({}));if(!x.ok)throw new Error(j?.error||`HTTP ${x.status}`);toast("Factura enviada por WhatsApp","success");load();}

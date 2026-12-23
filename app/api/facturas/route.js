@@ -19,6 +19,7 @@
 //   El monotributo de cada emisor vive en cs_settings: "monotributo" (emisor 1) / "monotributo_<id>".
 
 import { callClaudeText, HAIKU_MODEL } from "../../../lib/anthropic";
+import { cerrarEntregadas } from "../../../lib/autocierre";
 import { arcaReady, arcaConfig, arcaEmisores, arcaEnvNames, emitirFacturaC, listarActividades, categoriaMonotributoPropia, ultimoComprobante, consultarComprobante } from "../../../lib/arca";
 import { CATEGORIAS, ventana12 } from "../../../lib/monotributo";
 import { hoyAR } from "../../../lib/fecha-ar";
@@ -181,7 +182,10 @@ export async function POST(req) {
     const lista = (await omitidas()).filter((x) => x !== id);
     if (body.action === "omitir") lista.unshift(id);
     await guardarOmitidas(lista);
-    return Response.json({ ok: true, omitidas: lista });
+    // Decidido que no se factura: si la operación estaba esperando eso para cerrarse, se cierra ahora.
+    let cerrada = false;
+    if (body.action === "omitir") { try { cerrada = (await cerrarEntregadas({ soloId: id })).cerradas.length > 0; } catch (e) { console.error("[facturas] cierre al omitir", e); } }
+    return Response.json({ ok: true, omitidas: lista, cerrada });
   }
   // Monotributo: guardar la categoría elegida a mano y lo facturado por fuera del sistema.
   const emIdBody = Number(body?.emisor_id) > 0 ? Number(body.emisor_id) : null;
@@ -362,7 +366,10 @@ export async function POST(req) {
     // concepto 1 = venta de mercadería (Productos); el resto sale como Servicios, igual que siempre.
     const r = await emitirFacturaC({ docTipo, docNro: docTipo === 99 ? 0 : docNro, condIvaReceptor: condIva, importe, fecha, actividadId, concepto: Number(body?.concepto) === 1 ? 1 : 2 }, env, em);
     await sb(`/invoices?id=eq.${inv.id}`, { method: "PATCH", body: JSON.stringify({ numero: r.numero, cae: r.cae, cae_vto: r.caeVto, status: "emitida" }) });
-    return Response.json({ ok: true, id: inv.id, numero: r.numero, cae: r.cae, cae_vto: r.caeVto, environment: env, public_token: inv.public_token, emisor_id: em.id });
+    // Facturada: si la operación estaba esperando la factura para cerrarse, se cierra ahora (y sale el mail con los papeles).
+    let cerrada = false;
+    if (body.operation_id) { try { cerrada = (await cerrarEntregadas({ soloId: body.operation_id })).cerradas.length > 0; } catch (e) { console.error("[facturas] cierre al facturar", e); } }
+    return Response.json({ ok: true, id: inv.id, numero: r.numero, cae: r.cae, cae_vto: r.caeVto, environment: env, public_token: inv.public_token, emisor_id: em.id, cerrada });
   } catch (e) {
     await sb(`/invoices?id=eq.${inv.id}`, { method: "PATCH", body: JSON.stringify({ status: "error", error_detalle: String(e.message).slice(0, 500) }) });
     return Response.json({ error: String(e.message) }, { status: 502 });

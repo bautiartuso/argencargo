@@ -4,6 +4,7 @@
 import { esCronValido } from "../../../../lib/auth-server";
 import { enviarMailLegajo, marcarMailLegajo } from "../../../../lib/legajo-mail";
 import { tgNotify } from "../../../../lib/telegram";
+import { sinDecidir, DESDE_DECISION } from "../../../../lib/factura-decision";
 
 export const maxDuration = 120;
 const SB_URL = "https://nhfslvixhlbiyfmedmbr.supabase.co";
@@ -12,10 +13,15 @@ const DESDE = "2026-10-29T03:00:00Z";
 export async function GET(req) {
   if (!esCronValido(req)) return Response.json({ error: "unauthorized" }, { status: 401 });
   const key = process.env.SUPABASE_SERVICE_ROLE;
-  const r = await fetch(`${SB_URL}/rest/v1/operations?status=eq.operacion_cerrada&channel=eq.aereo_blanco&closed_at=gte.${DESDE}&sent_notifications->>email_legajo=is.null&select=id,operation_code&order=closed_at.asc&limit=4`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, cache: "no-store" });
-  const ops = await r.json().catch(() => []);
+  const r = await fetch(`${SB_URL}/rest/v1/operations?status=eq.operacion_cerrada&channel=eq.aereo_blanco&closed_at=gte.${DESDE}&sent_notifications->>email_legajo=is.null&select=id,operation_code,closed_at,channel,service_type,retenida_at,liberada_rg_at,sin_legajo_at,clients(tax_condition)&order=closed_at.asc&limit=40`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, cache: "no-store" });
+  const todas = await r.json().catch(() => []);
+  // Responsable inscripto (23/12/2026): el mail espera a que se decida si se le factura, así la factura
+  // de Argencargo viaja con los papeles. Vale para las cerradas desde ese día.
+  const lista = Array.isArray(todas) ? todas : [];
+  const espera = await sinDecidir(lista.filter((o) => String(o.closed_at || "") >= DESDE_DECISION));
+  const ops = lista.filter((o) => !espera.has(o.id)).slice(0, 4);
   const out = [];
-  for (const op of Array.isArray(ops) ? ops : []) {
+  for (const op of ops) {
     const res = await enviarMailLegajo(op.id);
     if (res.ok) {
       await marcarMailLegajo(op.id, new Date().toISOString());
