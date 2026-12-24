@@ -48,6 +48,7 @@ import BuqueMapa from "./components/BuqueMapa";
 import { fifoSolfin } from "../../lib/fifo-solfin";
 import { DOLARIZACION_EMBED, difCambioCobro, dolarizacionDe, faltaDolarizar } from "../../lib/cobro-dolarizado";
 import FinanzasPanel from "./components/FinanzasPanel";
+import LibroDiarioPanel from "./components/LibroDiarioPanel";
 import { calcularMyBox } from "../../lib/mybox-finanzas";
 import { CARRIER_LOGOS } from "../../lib/carrier-logos";
 const CARRIER_NOMBRE={dhl:"DHL",fedex:"FedEx",ups:"UPS"};
@@ -8480,21 +8481,32 @@ function AdminSettings({token,session,btnTema,onLogout}){
   </div>;
 }
 
-// Orden: alfabético por label, con "Otros" forzado al final como catchall.
+// Categorías de los gastos del negocio (24/12/2026, ampliadas): son las de las dos marcas, porque MyBox
+// ya no tiene libro diario propio. Lo único que se separa por marca es la publicidad: "marketing" es la
+// de Argencargo (la clave de siempre, así el historial no cambia) y "marketing_mybox" la de MyBox. g es
+// el grupo con el que se ordenan en el formulario. Las claves viejas no se renombran nunca.
 const FIXED_CATS=[
-  {k:"afip",l:"AFIP"},
-  {k:"comisiones",l:"Comisiones (PayPal, spread cambio)"},
-  {k:"fletes_allred",l:"Fletes ALL RED"},
-  {k:"linea_telefonica",l:"Línea Telefónica"},
-  {k:"marketing",l:"Marketing (Meta, Google, etc.)"},
-  {k:"obra_social",l:"Obra Social"},
-  {k:"oficina",l:"Oficina"},
-  {k:"salarios",l:"Salarios"},
-  {k:"software",l:"Software (Claude, Vercel, etc.)"},
-  {k:"otros",l:"Otros (requiere detalle)"},
+  {k:"salarios",l:"Salarios",g:"Equipo"},
+  {k:"obra_social",l:"Obra social",g:"Equipo"},
+  {k:"honorarios",l:"Honorarios",g:"Equipo"},
+  {k:"viaticos",l:"Viáticos y comidas",g:"Equipo"},
+  {k:"alquiler",l:"Alquiler y expensas",g:"Oficina"},
+  {k:"servicios",l:"Luz, internet y servicios",g:"Oficina"},
+  {k:"linea_telefonica",l:"Línea telefónica",g:"Oficina"},
+  {k:"oficina",l:"Insumos de oficina",g:"Oficina"},
+  {k:"equipamiento",l:"Muebles y equipamiento",g:"Oficina"},
+  {k:"embalaje",l:"Cintas y embalaje",g:"Operativa"},
+  {k:"logistica",l:"Vehículos y combustible",g:"Operativa"},
+  {k:"fletes_allred",l:"Fletes ALL RED",g:"Operativa"},
+  {k:"marketing",l:"Publicidad · Argencargo",g:"Publicidad"},
+  {k:"marketing_mybox",l:"Publicidad · MyBox",g:"Publicidad"},
+  {k:"software",l:"Software",g:"Administración"},
+  {k:"comisiones",l:"Comisiones y bancos",g:"Administración"},
+  {k:"afip",l:"Impuestos · ARCA",g:"Administración"},
+  {k:"otros",l:"Otros",g:"Administración"},
 ];
-const CAT_LBL={afip:"AFIP",comisiones:"Comisiones",fletes_allred:"Fletes ALL RED",linea_telefonica:"Línea Telefónica",marketing:"Marketing",obra_social:"Obra Social",oficina:"Oficina",otros:"Otros",salarios:"Salarios",software:"Software"};
-const CAT_COLOR={afip:"#e11d48",comisiones:"#fbbf24",fletes_allred:"#dc2626",linea_telefonica:"#06b6d4",marketing:"#fb923c",obra_social:"#14b8a6",oficina:"#60a5fa",otros:"#94a3b8",salarios:"#22c55e",software:"#a78bfa"};
+const CAT_LBL=Object.fromEntries(FIXED_CATS.map(c=>[c.k,c.l]));
+const CAT_COLOR={salarios:"#22c55e",obra_social:"#14b8a6",honorarios:"#f472b6",viaticos:"#facc15",alquiler:"#818cf8",servicios:"#38bdf8",linea_telefonica:"#06b6d4",oficina:"#60a5fa",equipamiento:"#c084fc",embalaje:"#d6a05a",logistica:"#f97316",fletes_allred:"#dc2626",marketing:"#E8D098",marketing_mybox:"#C6F24E",software:"#a78bfa",comisiones:"#fbbf24",afip:"#e11d48",otros:"#94a3b8"};
 // ── Estadísticas de la operativa (12/11/2026, rehecha) ──────────────────────────────────────────
 // Finanzas → Estadísticas. Volumen, sin plata: kilos aéreos y metros cúbicos marítimos por mes, año o
 // total, comparados con el período anterior; evolución mes a mes; y los desgloses por origen, courier,
@@ -8928,8 +8940,6 @@ function FinancePanel({token}){
   // Editar gasto: id del registro siendo editado (null = nuevo). Confirm delete: payload {id, label, date} del modal lindo.
   const [editingId,setEditingId]=useState(null);
   const [confirmDel,setConfirmDel]=useState(null);
-  // Filtros del libro diario
-  const [ledFrom,setLedFrom]=useState("");const [ledTo,setLedTo]=useState("");const [ledType,setLedType]=useState("");const [ledSearch,setLedSearch]=useState("");const [ledOrigen,setLedOrigen]=useState("");
   const [newEntry,setNewEntry]=useState({date:hoyAR(),category:"",detail:"",amount:"",amount_ars:"",exchange_rate:"",currency:"USD",payment_method:"transferencia",card_closing_date:"",credit_card_id:""});
   const [allOps,setAllOps]=useState([]);const [allPmts,setAllPmts]=useState([]);
   const [dollarPending,setDollarPending]=useState([]);const [dollarRates,setDollarRates]=useState({});
@@ -9003,7 +9013,6 @@ function FinancePanel({token}){
       card_closing_date:e.card_closing_date?String(e.card_closing_date).slice(0,10):"",
       credit_card_id:e.credit_card_id||"",
     });
-    setTimeout(()=>{const el=document.querySelector('[data-entry-form]');if(el)el.scrollIntoView({behavior:"smooth",block:"start"});},50);
   };
   const cancelEdit=()=>{setShowAdd(false);setEditingId(null);setNewEntry({date:hoyAR(),category:"",detail:"",amount:"",amount_ars:"",exchange_rate:"",currency:"USD",payment_method:"transferencia",card_closing_date:"",credit_card_id:""});};
   const askDelete=(e)=>{
@@ -9019,9 +9028,6 @@ function FinancePanel({token}){
     flash("Eliminado");
   };
   const usd=v=>`USD ${Number(v).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-  // Totales costos fijos
-  const totalFijos=entries.reduce((s,e)=>s+Number(e.amount||0),0);
-  const fijosByCategory=entries.reduce((m,e)=>{const k=e.category||"otros";m[k]=(m[k]||0)+Number(e.amount||0);return m;},{});
   // Libro diario unificado: ops cobradas + pmts client_paid (ingresos), costos op + giros confirmados (gastos), entries manuales (gastos fijos)
   const ledger=[];
   // tsOf devuelve el timestamp más fino disponible para ordenar.
@@ -9184,7 +9190,7 @@ function FinancePanel({token}){
     const cashDate=isTC&&e.card_paid_at?e.card_paid_at.slice(0,10):e.date;
     const tcSuffix=isTC&&e.card_paid_at&&e.date&&e.date!==cashDate?` · 💳 gasto generado el ${formatDate(e.date)}`:"";
     const arsSuffix=Number(e.amount_ars||0)>0&&Number(e.exchange_rate||0)>0?` · ARS ${Number(e.amount_ars).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})} @ ${Number(e.exchange_rate).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}`:"";
-    ledger.push({date:cashDate,ts:tsOf(cashDate,isTC?e.card_paid_at:e.created_at),type:e.type,origen:"manual",code:"",desc:e.description,amount:Number(e.amount||0),detail:(e.detail||"")+tcSuffix+arsSuffix,cat:e.category,recurring:e.is_recurring,id:e.id});
+    ledger.push({date:cashDate,ts:tsOf(cashDate,isTC?e.card_paid_at:e.created_at),type:e.type,origen:"manual",code:"",desc:CAT_LBL[e.category]?CAT_LBL[e.category]+(e.detail?` — ${e.detail}`:""):e.description,amount:Number(e.amount||0),detail:(e.detail||"")+tcSuffix+arsSuffix,cat:e.category,recurring:e.is_recurring,id:e.id});
   });
   // Auto-generated entries de ops (impuestos/gasto doc dolarizados): aparecen como "op" para que se distingan de gastos manuales del negocio.
   autoEntries.forEach(e=>{
@@ -9204,10 +9210,6 @@ function FinancePanel({token}){
   // (TC paid_at, supplier paid_at, etc.) quedan ubicados según su hora; los que solo tienen day
   // quedan a "media tarde" (12:00). Tiebreaker final por desc para estabilidad.
   ledger.sort((a,b)=>(b.ts||b.date||"").localeCompare(a.ts||a.date||""));
-  const ledgerIngresos=ledger.filter(l=>l.type==="ingreso").reduce((s,l)=>s+l.amount,0);
-  const ledgerGastosOp=ledger.filter(l=>l.type==="gasto"&&l.origen!=="manual").reduce((s,l)=>s+l.amount,0);
-  const ledgerGastosFijos=ledger.filter(l=>l.type==="gasto"&&l.origen==="manual").reduce((s,l)=>s+l.amount,0);
-  const ganancia=ledgerIngresos-ledgerGastosOp-ledgerGastosFijos;
   // Genera PDF de cierre de mes (mes anterior por defecto)
   const generateMonthClosingPDF=(monthOffset=-1)=>{
     const now=new Date();const target=new Date(now.getFullYear(),now.getMonth()+monthOffset,1);
@@ -9286,81 +9288,15 @@ function FinancePanel({token}){
       <script>setTimeout(()=>window.print(),300)</script>
     </body></html>`);w.document.close();
   };
-  // Libro diario (04/10/2026, rediseño visual): KPIs, pestañas segmentadas, filas en vez de tablas y
-  // tarjetas en el celu. Los cálculos no cambiaron.
-  const kpiF=(l,v,c)=><div style={{padding:"14px 16px",borderRadius:14,background:"linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.02))",border:"1px solid rgba(255,255,255,0.08)"}}><p style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.45)",margin:"0 0 6px"}}>{l}</p><p style={{fontSize:celu?16:20,fontWeight:800,color:c,margin:0,fontVariantNumeric:"tabular-nums"}}>{v}</p></div>;
+  // Libro diario (24/12/2026, rehecho): lo dibuja LibroDiarioPanel; acá quedan las cuentas, guardar y
+  // borrar. Dolarización y Deuda tarjeta siguen abajo y entran como children.
   const nDeuda=cardDebt.usd.length+cardDebt.pmts.length+(cardDebt.supTcUsd||[]).length+(cardDebt.fleteTcOps||[]).length;
-  return <div>
-    <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(4,minmax(0,1fr))",gap:10,marginBottom:16}}>
-      {kpiF("Ingresos",usd(ledgerIngresos),"#4ade80")}
-      {kpiF("Costos de operaciones",usd(ledgerGastosOp),"#ff8a8a")}
-      {kpiF("Gastos del negocio",usd(ledgerGastosFijos),"#fdba74")}
-      {kpiF("Ganancia neta",usd(ganancia),ganancia>=0?"#4ade80":"#ff6b6b")}
-    </div>
-    <div style={{display:"flex",gap:10,marginBottom:16,flexWrap:"wrap",alignItems:"center"}}>
-      <div style={{display:"flex",gap:3,padding:3,background:"rgba(0,0,0,0.22)",borderRadius:11,border:"1px solid rgba(255,255,255,0.08)",overflowX:"auto",flex:celu?"1 1 100%":"0 0 auto"}}>
-        {[{k:"fixed",l:"Gastos del negocio"},{k:"ledger",l:"Libro diario"},{k:"dollar",l:"Dolarización"},{k:"tcdebt",l:nDeuda>0?`Deuda tarjeta · ${nDeuda}`:"Deuda tarjeta"}].map(t=><button key={t.k} onClick={()=>setTab(t.k)} style={{flex:celu?"0 0 auto":"0 0 auto",padding:"8px 14px",fontSize:12.5,fontWeight:700,borderRadius:8,border:"none",cursor:"pointer",background:tab===t.k?"rgba(184,149,106,0.22)":"transparent",color:tab===t.k?GOLD_LIGHT:"rgba(255,255,255,0.55)",fontFamily:"inherit",whiteSpace:"nowrap"}}>{t.l}</button>)}
-      </div>
-      <div style={{display:"flex",gap:8,flexWrap:"wrap",marginLeft:celu?0:"auto"}}>
-        <Btn small variant="secondary" onClick={()=>generateMonthClosingPDF(-1)}>Cierre mes anterior</Btn>
-        <Btn small variant="secondary" onClick={()=>generateMonthClosingPDF(0)}>Cierre del mes</Btn>
-        {tab==="fixed"&&<Btn small variant="gold" onClick={()=>{setEditingId(null);setNewEntry({date:hoyAR(),category:"",detail:"",amount:"",amount_ars:"",exchange_rate:"",currency:"USD",payment_method:"transferencia",card_closing_date:"",credit_card_id:""});setShowAdd(true);}}>+ Nuevo gasto</Btn>}
-      </div>
-    </div>
-    {showAdd&&tab==="fixed"&&<Card v2 title={editingId?"Editar gasto":"Nuevo gasto"} data-entry-form>
-      <div style={{display:"grid",gridTemplateColumns:celu?"1fr":"1fr 1fr 1fr",gap:"0 12px"}}>
-        <Inp label="Fecha" type="date" value={newEntry.date} onChange={v=>setNewEntry(p=>({...p,date:v}))}/>
-        <Sel label="Categoría" value={newEntry.category} onChange={v=>setNewEntry(p=>({...p,category:v}))} options={FIXED_CATS.map(c=>({value:c.k,label:c.l}))} ph="— Elegí una categoría —"/>
-        <Sel label="Método" value={newEntry.payment_method} onChange={v=>setNewEntry(p=>({...p,payment_method:v}))} options={[{value:"transferencia",label:"Transferencia"},{value:"tarjeta_credito",label:"Tarjeta Crédito"},{value:"tarjeta_debito",label:"Tarjeta Débito"},{value:"efectivo",label:"Efectivo"}]}/>
-      </div>
-      {/* Selector de moneda USD/ARS */}
-      <div style={{display:"flex",gap:8,marginBottom:12}}>{[{k:"USD",l:"USD"},{k:"ARS",l:"ARS ($)"}].map(c=><button key={c.k} onClick={()=>setNewEntry(p=>({...p,currency:c.k}))} style={{flex:1,padding:"10px",fontSize:12,fontWeight:700,borderRadius:8,border:newEntry.currency===c.k?`1.5px solid ${IC}`:"1.5px solid rgba(255,255,255,0.08)",background:newEntry.currency===c.k?"rgba(184,149,106,0.12)":"rgba(255,255,255,0.028)",color:newEntry.currency===c.k?IC:"rgba(255,255,255,0.4)",cursor:"pointer"}}>{c.l}</button>)}</div>
-      {newEntry.currency==="USD"
-        ?<Inp label="Monto USD" type="number" value={newEntry.amount} onChange={v=>setNewEntry(p=>({...p,amount:v}))} step="0.01" placeholder="0.00"/>
-        :<div style={{display:"grid",gridTemplateColumns:newEntry.payment_method==="tarjeta_credito"?"1fr":"1fr 1fr",gap:"0 12px"}}>
-          <Inp label="Monto ARS" type="number" value={newEntry.amount_ars} onChange={v=>setNewEntry(p=>({...p,amount_ars:v}))} step="0.01" placeholder="0.00"/>
-          {newEntry.payment_method!=="tarjeta_credito"&&<Inp label="Tipo de cambio ARS/USD" type="number" value={newEntry.exchange_rate} onChange={v=>setNewEntry(p=>({...p,exchange_rate:v}))} step="0.01" placeholder="Ej: 1410"/>}
-          {newEntry.currency==="ARS"&&newEntry.payment_method!=="tarjeta_credito"&&newEntry.amount_ars&&newEntry.exchange_rate&&<p style={{gridColumn:"1/-1",fontSize:11,color:IC,margin:"-6px 0 8px",fontWeight:600}}>= USD {(Number(newEntry.amount_ars)/Number(newEntry.exchange_rate)).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2})}</p>}
-        </div>}
-      <Inp label={`Detalle ${newEntry.category==="otros"?"(obligatorio)":"(opcional)"}`} value={newEntry.detail} onChange={v=>setNewEntry(p=>({...p,detail:v}))} placeholder="Ej: Meta ads campaña abril · Vercel Pro · Sueldo Marzo"/>
-      {newEntry.payment_method==="tarjeta_credito"&&<>
-        <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"0 12px",marginBottom:8}}>
-          <CreditCardPicker token={token} value={newEntry.credit_card_id} onChange={v=>setNewEntry(p=>({...p,credit_card_id:v}))} required/>
-          <Inp label="Fecha de cierre / débito" type="date" value={newEntry.card_closing_date} onChange={v=>setNewEntry(p=>({...p,card_closing_date:v}))}/>
-        </div>
-        <div style={{background:"rgba(251,191,36,0.08)",border:"1px solid rgba(251,191,36,0.2)",borderRadius:8,padding:"10px 14px",marginBottom:12}}>
-          <p style={{fontSize:12,color:"#fbbf24",margin:0,fontWeight:500}}>💳 Este gasto queda pendiente de débito y suma a la <strong>Deuda Tarjeta</strong> del dashboard hasta que se debite el día de cierre.{newEntry.currency==="ARS"?" Se dollariza al TC del día del débito (en la tab Dollarización).":""}</p>
-        </div>
-      </>}
-      <div style={{display:"flex",gap:8,marginTop:8}}><Btn onClick={addEntry}>{editingId?"Guardar cambios":"Guardar"}</Btn><Btn variant="secondary" onClick={cancelEdit}>Cancelar</Btn></div>
-    </Card>}
-    {tab==="fixed"&&(lo?<p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p>:<>
-      <div style={{display:"grid",gridTemplateColumns:celu?"1fr 1fr":"repeat(5,minmax(0,1fr))",gap:8,marginBottom:16}}>
-        {FIXED_CATS.map(c=><div key={c.k} style={{background:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.07)",borderLeft:`3px solid ${CAT_COLOR[c.k]}`,borderRadius:12,padding:"11px 14px"}}><p style={{fontSize:11,fontWeight:700,color:"rgba(255,255,255,0.55)",margin:"0 0 4px"}}>{c.l}</p><p style={{fontSize:15,fontWeight:800,color:"#fff",margin:0,fontVariantNumeric:"tabular-nums"}}>{usd(fijosByCategory[c.k]||0)}</p></div>)}
-      </div>
-      {entries.length===0?<p style={{textAlign:"center",color:"rgba(255,255,255,0.45)",padding:"2rem 0"}}>Sin gastos cargados.</p>
-      :<div style={{display:"flex",flexDirection:"column",gap:celu?8:0,background:celu?"transparent":"rgba(255,255,255,0.02)",borderRadius:14,border:celu?"none":"1px solid rgba(255,255,255,0.07)",overflow:"hidden"}}>
-        {entries.map(e=>{const metodo=e.payment_method==="tarjeta_credito"?"Tarjeta de crédito":e.payment_method==="tarjeta_debito"?"Débito":e.payment_method==="transferencia"?"Transferencia":"Efectivo";
-          const chip=<span style={{fontSize:11,padding:"3px 9px",borderRadius:999,fontWeight:700,background:`${CAT_COLOR[e.category||"otros"]}22`,color:CAT_COLOR[e.category||"otros"],whiteSpace:"nowrap"}}>{CAT_LBL[e.category||"otros"]}</span>;
-          const btns=<div style={{display:"flex",gap:6}}>
-            <button onClick={()=>startEdit(e)} title="Editar" style={{height:32,padding:"0 10px",borderRadius:8,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.03)",color:"rgba(255,255,255,0.8)",fontSize:12,fontWeight:700,cursor:"pointer"}}>Editar</button>
-            <button onClick={()=>askDelete(e)} title="Borrar" style={{height:32,width:32,borderRadius:8,border:"1px solid rgba(255,80,80,0.25)",background:"transparent",color:"#ff8a8a",fontSize:15,cursor:"pointer"}}>×</button>
-          </div>;
-          const monto=<span style={{fontSize:14.5,fontWeight:800,color:"#ff8a8a",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>−{usd(Number(e.amount||0))}</span>;
-          if(celu)return <div key={e.id} style={{padding:"12px 14px",borderRadius:14,background:"rgba(255,255,255,0.035)",border:"1px solid rgba(255,255,255,0.07)"}}>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}>{chip}{monto}</div>
-            <p style={{margin:"8px 0 2px",fontSize:13.5,color:"#fff",fontWeight:600}}>{e.detail||"—"}</p>
-            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}><span style={{fontSize:12,color:"rgba(255,255,255,0.45)"}}>{formatDate(e.date)} · {metodo}</span>{btns}</div>
-          </div>;
-          return <div key={e.id} style={{display:"grid",gridTemplateColumns:"130px 170px minmax(0,1fr) 130px 140px auto",gap:14,alignItems:"center",padding:"11px 18px",borderBottom:"1px solid rgba(255,255,255,0.045)"}}>
-            <span style={{fontSize:12.5,color:"rgba(255,255,255,0.5)",whiteSpace:"nowrap"}}>{formatDate(e.date)}</span>
-            <span>{chip}</span>
-            <span style={{fontSize:13.5,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{e.detail||"—"}</span>
-            <span style={{fontSize:12,color:"rgba(255,255,255,0.45)"}}>{metodo}</span>
-            <span style={{textAlign:"right"}}>{monto}</span>
-            {btns}
-          </div>;})}
-      </div>}
+  const nuevoGasto=()=>{setEditingId(null);setNewEntry({date:hoyAR(),category:"",detail:"",amount:"",amount_ars:"",exchange_rate:"",currency:"USD",payment_method:"transferencia",card_closing_date:"",credit_card_id:""});setShowAdd(true);};
+  return <LibroDiarioPanel celu={celu} cargando={lo} ledger={ledger} gastos={entries} cats={FIXED_CATS} catLbl={CAT_LBL} catColor={CAT_COLOR}
+    tab={tab} setTab={setTab} nDeuda={nDeuda} onCierre={generateMonthClosingPDF}
+    form={newEntry} setForm={setNewEntry} editando={editingId?entries.find(e=>e.id===editingId)||null:null} abierto={showAdd}
+    onNuevo={nuevoGasto} onEditar={startEdit} onGuardar={addEntry} onCancelar={cancelEdit} onBorrar={askDelete}
+    token={token} Inp={Inp} Btn={Btn} CreditCardPicker={CreditCardPicker}>
       {/* Modal lindo de confirmación de eliminación */}
       {confirmDel&&<div onClick={()=>setConfirmDel(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.7)",backdropFilter:"blur(4px)",zIndex:1000,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
         <div onClick={e=>e.stopPropagation()} style={{background:"linear-gradient(180deg,#142038,#0F1A2D)",border:"1.5px solid rgba(255,80,80,0.4)",borderRadius:14,padding:"22px 24px",maxWidth:460,width:"100%",boxShadow:"0 20px 60px rgba(0,0,0,0.6)"}}>
@@ -9386,61 +9322,6 @@ function FinancePanel({token}){
           </div>
         </div>
       </div>}
-      </>)}
-    {tab==="ledger"&&(lo?<p style={{color:"rgba(255,255,255,0.4)"}}>Cargando...</p>:(()=>{
-      // Filtros
-      const ledFiltered=ledger.filter(l=>{
-        if(ledFrom&&l.date!=="—"&&l.date<ledFrom)return false;
-        if(ledTo&&l.date!=="—"&&l.date>ledTo)return false;
-        if(ledType&&l.type!==ledType)return false;
-        if(ledOrigen&&l.origen!==ledOrigen)return false;
-        if(ledSearch){const s=ledSearch.toLowerCase();const txt=`${l.desc||""} ${l.detail||""} ${l.cat?CAT_LBL[l.cat]:""}`.toLowerCase();if(!txt.includes(s))return false;}
-        return true;
-      });
-      const subIng=ledFiltered.filter(l=>l.type==="ingreso").reduce((s,l)=>s+Number(l.amount||0),0);
-      const subGst=ledFiltered.filter(l=>l.type==="gasto").reduce((s,l)=>s+Number(l.amount||0),0);
-      const clear=()=>{setLedFrom("");setLedTo("");setLedType("");setLedOrigen("");setLedSearch("");};
-      const hasFilters=ledFrom||ledTo||ledType||ledOrigen||ledSearch;
-      return <>
-        {/* Barra de filtros */}
-        <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center",marginBottom:14,padding:"12px 14px",background:"rgba(255,255,255,0.028)",border:"1px solid rgba(255,255,255,0.06)",borderRadius:10}}>
-          <input value={ledSearch} onChange={e=>setLedSearch(e.target.value)} placeholder="Buscar" style={{flex:1,minWidth:celu?"100%":200,padding:"8px 12px",fontSize:12,border:"1px solid rgba(255,255,255,0.1)",borderRadius:7,background:"rgba(0,0,0,0.2)",color:"#fff",outline:"none"}}/>
-          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,width:celu?"100%":340}}>
-            <DatePicker value={ledFrom} onChange={v=>setLedFrom(v||"")} placeholder="Desde" small/>
-            <DatePicker value={ledTo} onChange={v=>setLedTo(v||"")} placeholder="Hasta" small/>
-          </div>
-          <div style={{display:"flex",gap:3,padding:3,background:"rgba(0,0,0,0.22)",borderRadius:10,border:"1px solid rgba(255,255,255,0.08)"}}>{[["","Todo"],["ingreso","Ingresos"],["gasto","Gastos"]].map(([k,l])=><button key={k} onClick={()=>setLedType(k)} style={{padding:"6px 12px",fontSize:12,fontWeight:700,borderRadius:7,border:"none",cursor:"pointer",background:ledType===k?"rgba(184,149,106,0.22)":"transparent",color:ledType===k?GOLD_LIGHT:"rgba(255,255,255,0.55)",fontFamily:"inherit"}}>{l}</button>)}</div>
-          <div style={{minWidth:180,marginBottom:-12}}><Sel value={ledOrigen} onChange={setLedOrigen} options={[{value:"",label:"Todos los orígenes"},{value:"op",label:"Operación"},{value:"pmt",label:"Gestión de pagos"},{value:"agente",label:"Anticipo agente"},{value:"manual",label:"Gasto fijo"}]}/></div>
-          {hasFilters&&<button onClick={clear} style={{padding:"7px 12px",fontSize:11,fontWeight:600,borderRadius:7,border:"1px solid rgba(255,255,255,0.1)",background:"transparent",color:"rgba(255,255,255,0.55)",cursor:"pointer"}}>Limpiar</button>}
-        </div>
-        {/* Subtotales del filtro */}
-        {hasFilters&&<div style={{display:"flex",gap:14,marginBottom:14,padding:"10px 14px",background:"rgba(184,149,106,0.05)",border:"1px solid rgba(184,149,106,0.2)",borderRadius:10,flexWrap:"wrap",fontSize:12}}>
-          <span style={{color:"rgba(255,255,255,0.55)"}}>Resultado del filtro: <strong style={{color:"#fff"}}>{ledFiltered.length}</strong> movimientos</span>
-          <span style={{marginLeft:"auto",color:"#22c55e"}}>Ingresos: <strong>{usd(subIng)}</strong></span>
-          <span style={{color:"#ff6b6b"}}>Gastos: <strong>{usd(subGst)}</strong></span>
-          <span style={{color:subIng-subGst>=0?"#22c55e":"#ff6b6b"}}>Neto: <strong>{usd(subIng-subGst)}</strong></span>
-        </div>}
-        {ledFiltered.length===0?<p style={{textAlign:"center",color:"rgba(255,255,255,0.45)",padding:"2rem 0"}}>{ledger.length===0?"No hay movimientos":"No hay movimientos con esos filtros"}</p>
-        :<div style={{display:"flex",flexDirection:"column",gap:celu?8:0,background:celu?"transparent":"rgba(255,255,255,0.02)",borderRadius:14,border:celu?"none":"1px solid rgba(255,255,255,0.07)",overflow:"hidden"}}>
-          {ledFiltered.map((l,i)=>{const ing=l.type==="ingreso";const origen=l.origen==="op"?"Operación":l.origen==="pmt"?"Gestión de pagos":l.origen==="agente"?"Anticipo agente":"Gasto fijo";const det=l.detail||(l.cat?CAT_LBL[l.cat]:"");
-            const monto=<span style={{fontSize:14.5,fontWeight:800,color:ing?"#4ade80":"#ff8a8a",fontVariantNumeric:"tabular-nums",whiteSpace:"nowrap"}}>{ing?"+":"−"}{usd(l.amount)}</span>;
-            const punto=<span style={{width:8,height:8,borderRadius:"50%",background:ing?"#22c55e":"#f87171",flexShrink:0}}/>;
-            if(celu)return <div key={i} style={{padding:"12px 14px",borderRadius:14,background:"rgba(255,255,255,0.035)",border:"1px solid rgba(255,255,255,0.07)"}}>
-              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}><span style={{display:"flex",alignItems:"center",gap:8,fontSize:12,color:"rgba(255,255,255,0.5)"}}>{punto}{l.date==="—"?"—":formatDate(l.date)} · {origen}</span>{monto}</div>
-              <p style={{margin:"6px 0 0",fontSize:13.5,color:"#fff",fontWeight:600}}>{l.desc}</p>
-              {det&&<p style={{margin:"2px 0 0",fontSize:12,color:"rgba(255,255,255,0.45)"}}>{det}</p>}
-            </div>;
-            return <div key={i} style={{display:"grid",gridTemplateColumns:"16px 130px 140px minmax(0,1fr) minmax(0,0.8fr) 150px",gap:12,alignItems:"center",padding:"10px 18px",borderBottom:"1px solid rgba(255,255,255,0.045)"}}>
-              {punto}
-              <span style={{fontSize:12.5,color:"rgba(255,255,255,0.5)",whiteSpace:"nowrap"}}>{l.date==="—"?"—":formatDate(l.date)}</span>
-              <span style={{fontSize:11.5,fontWeight:700,color:"rgba(255,255,255,0.5)"}}>{origen}</span>
-              <span style={{fontSize:13.5,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{l.desc}</span>
-              <span style={{fontSize:12,color:"rgba(255,255,255,0.4)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{det}</span>
-              <span style={{textAlign:"right"}}>{monto}</span>
-            </div>;})}
-        </div>}
-      </>;
-    })())}
     {tab==="dollar"&&(()=>{
       // Dos fuentes: (1) finance_entries (gastos del negocio + impuestos/gasto doc de ops)
       //              (2) operation_supplier_payments (costos de ops GI con TC+ARS)
@@ -9672,7 +9553,7 @@ function FinancePanel({token}){
         })}
       </>;
     })()}
-  </div>;
+  </LibroDiarioPanel>;
 }
 
 // Block para registrar/editar la fecha en la que el carrier recolectó el paquete.
@@ -17766,12 +17647,13 @@ function FinanceDashboard({token}){
     // ── Por concepto (14/12/2026, pedido de Bautista): lo que es de la operativa se compara contra lo que
     // entró por ese mismo concepto (flete contra flete, impuestos contra impuestos); lo que es del negocio
     // (salarios, software, oficina…) va aparte, como gasto solo. Entre las dos tablas suman Entró y Salió.
-    const CONCEPTO_LBL={flete:"Flete internacional",impuestos:"Impuestos y aduana",seguro:"Seguro",local:"Envíos y flete local",giros:"Gestión de pagos",proveedores:"Gestión integral",comisiones:"Comisiones financieras",diferencia_cambio:"Diferencia de cambio",cc:"Pagos a cuenta corriente",otros_op:"Otros costos de operaciones",comisiones_socio:"Comisión de socio",fletes_allred:"Fletes ALL RED",otros_ing:"Otros ingresos",salarios:"Salarios",marketing:"Marketing",oficina:"Oficina",software:"Software",afip:"AFIP",obra_social:"Obra social",linea_telefonica:"Línea telefónica",embalaje:"Cintas y embalajes",equipamiento:"Equipamiento",logistica:"Logística y combustible",otros:"Otros"};
+    const CONCEPTO_LBL={flete:"Flete internacional",impuestos:"Impuestos y aduana",seguro:"Seguro",local:"Envíos y flete local",giros:"Gestión de pagos",proveedores:"Gestión integral",comisiones:"Comisiones financieras",diferencia_cambio:"Diferencia de cambio",cc:"Pagos a cuenta corriente",otros_op:"Otros costos de operaciones",comisiones_socio:"Comisión de socio",fletes_allred:"Fletes ALL RED",otros_ing:"Otros ingresos",salarios:"Salarios",marketing:"Publicidad",oficina:"Insumos de oficina",software:"Software",afip:"Impuestos · ARCA",obra_social:"Obra social",linea_telefonica:"Línea telefónica",embalaje:"Cintas y embalajes",equipamiento:"Muebles y equipamiento",logistica:"Vehículos y combustible",otros:"Otros"};
     const OPERATIVA=["flete","impuestos","seguro","local","giros","proveedores","comisiones","diferencia_cambio","cc","comisiones_socio","fletes_allred","otros_op","otros_ing"];
     const MB_A_CONCEPTO={flete_internacional:"flete",envio_domicilio:"local",despacho:"local"};
     const con={};const lado=(k)=>con[k]||(con[k]={ent:{ac:0,mb:0},sal:{ac:0,mb:0}});
     Object.entries(ingresosAC).forEach(([k,v])=>{lado(k).ent.ac+=v;});
-    Object.entries(gastosAC).forEach(([k,v])=>{lado(k).sal.ac+=v;});
+    // La publicidad de MyBox se carga en este libro (marketing_mybox): va al renglón Publicidad, columna MyBox.
+    Object.entries(gastosAC).forEach(([k,v])=>{if(k==="marketing_mybox")lado("marketing").sal.mb+=v;else lado(k).sal.ac+=v;});
     if(mb){
       Object.entries(mb.ingAct).forEach(([k,v])=>{lado(k).ent.mb+=v;});
       Object.entries(mb.catAct).forEach(([k,v])=>{lado(MB_A_CONCEPTO[k]||k).sal.mb+=v;});
