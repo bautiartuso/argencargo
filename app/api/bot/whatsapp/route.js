@@ -672,6 +672,11 @@ export async function POST(req) {
     let logExtra = {};
     if (msg.type === "text") { text = String(msg.text?.body || "").slice(0, 2000); logContent = text; }
     else if (msg.type === "image" || msg.type === "document") {
+      // Texto suelto + comprobante ("Pagado" y la foto) llegan como dos webhooks. El texto espera la ráfaga
+      // y contestaba por su cuenta, sin enterarse del comprobante: "pasame el comprobante" DESPUÉS de
+      // "quedó acreditado" (24/12/2026). Esta marca vacía hace que ese texto pendiente no conteste solo;
+      // lo contesta este mismo turno, junto con la lectura del comprobante (ver encolarYTomar más abajo).
+      if (phone && !(await convState(phone)).human_mode) await sb(`/rpc/bot_encolar_entrante`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ p_phone: phone, p_text: "" }) }).catch(() => null);
       // Comprobante: se descarga de Meta, Claude lo LEE (monto, fecha, destino, referencia),
       // se guarda en el bucket, queda como nota en la op con la lectura, se reenvía por
       // plantilla a los números internos (WA_COMPROBANTES_TO) y se notifica al admin.
@@ -944,6 +949,21 @@ export async function POST(req) {
           } catch (e) { console.error("[bot/whatsapp] ráfaga", e.message); }
         })());
         return Response.json({ ok: true, encolado: true });
+      }
+    }
+    if (msg.type !== "text") {
+      // Comprobante: se suma a la cola y contesta YA, con lo que el cliente haya escrito justo antes o
+      // mientras se leía el archivo, todo en un solo turno.
+      const marca = await sb(`/rpc/bot_encolar_entrante`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ p_phone: phone, p_text: text }) })
+        .then((r) => (typeof r.body === "string" ? r.body : null)).catch(() => null);
+      if (marca) {
+        const cola = await sb(`/rpc/bot_tomar_entrantes`, { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ p_phone: phone, p_marca: marca }) })
+          .then((r) => (Array.isArray(r.body) ? r.body : null)).catch(() => null);
+        // Null = entró otro mensaje en el medio: ese contesta por todos (con este comprobante incluido).
+        if (!cola) return Response.json({ ok: true, encolado: true });
+        const textos = cola.filter((t) => String(t || "").trim());
+        if (textos.length) await responder(textos);
+        return Response.json({ ok: true });
       }
     }
     await responder([text]);
