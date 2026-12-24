@@ -1291,9 +1291,10 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
   const [allClients,setAllClients]=useState([]);
   const [showReassign,setShowReassign]=useState(false);
   const [reassignToId,setReassignToId]=useState("");
+  const [reassignQ,setReassignQ]=useState("");
   const [reassigning,setReassigning]=useState(false);
   const loadAllClients=async()=>{const r=await dqTodos("clients",{token,filters:"?select=id,client_code,first_name,last_name&order=client_code.asc"});setAllClients(Array.isArray(r)?r:[]);};
-  const openReassign=async()=>{if(allClients.length===0)await loadAllClients();setReassignToId("");setShowReassign(true);};
+  const openReassign=async()=>{setReassignToId("");setReassignQ("");setShowReassign(true);if(allClients.length===0)await loadAllClients();};
   const reassignClient=async()=>{
     if(!reassignToId||reassignToId===op.client_id){setShowReassign(false);return;}
     const newCl=allClients.find(c=>c.id===reassignToId);
@@ -1304,6 +1305,7 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
     if(!await confirmDialog(`¿Reasignar ${op.operation_code}?\n\nDe: ${oldCl}\nA: ${newCl.client_code} — ${newCl.first_name} ${newCl.last_name}${warn}`))return;
     setReassigning(true);
     await dq("operations",{method:"PATCH",token,filters:`?id=eq.${op.id}`,body:{client_id:reassignToId}});
+    dq("op_communications",{method:"POST",token,body:{operation_id:op.id,type:"note",content:`👤 Cliente cambiado: de ${opClient?.client_code||"(sin cliente)"} a ${newCl.client_code}.`}}).catch(()=>{});
     // Refresh op + opClient
     const fresh=await dq("operations",{token,filters:`?id=eq.${op.id}&select=*,clients(first_name,last_name,client_code)`});
     if(Array.isArray(fresh)&&fresh[0])setOp(fresh[0]);
@@ -2001,9 +2003,10 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
         {op.service_type==="gestion_integral"&&<span title="Gestión Integral" style={{fontSize:11,fontWeight:800,padding:"6px 14px",borderRadius:8,background:GOLD_GRADIENT,color:"#0A1628",letterSpacing:"0.14em",textTransform:"uppercase",border:`1.5px solid ${GOLD_DEEP}`,boxShadow:`${GOLD_GLOW}, inset 0 1px 0 rgba(255,255,255,0.4)`,animation:"acGiPulse 2.4s ease-in-out infinite"}}>Gestión Integral</span>}
         {msg&&<span style={{fontSize:12,color:"#22c55e",fontWeight:600,animation:"ac_fade_in 200ms"}}>✓ {msg}</span>}
       </div>
-      {/* Acciones de la op (22/10/2026): sin DSI ni Reasignar cliente; facturar vive en Legajo (aéreo courier). */}
+      {/* Acciones de la op (22/10/2026): sin DSI; facturar vive en Legajo (aéreo courier). Cambiar cliente volvió el 24/12/2026. */}
       <div className="ac-op-acciones" style={{display:"flex",gap:6,flexWrap:"wrap"}}>
         {!op.channel?.includes("negro")&&items.length>0&&!llevaLegajo(op)&&<button type="button" className="ac-op-acc" onClick={()=>{window.__facturarOp=op.operation_code;window.dispatchEvent(new CustomEvent("ac_go_facturas"));}} title="Emite la Factura C real en ARCA (CAE), precargada con el cliente y los conceptos del presupuesto">🧾 Facturar</button>}
+        <button type="button" className="ac-op-acc" onClick={openReassign} title="Pasar esta operación a otro cliente">👤 Cambiar cliente</button>
         {op.lost_in_customs_at
           ?<button type="button" className="ac-op-acc" onClick={unmarkLostInCustoms} title="Quitar la marca de pérdida">{esExtravio(op)?"↩ Deshacer extravío":"↩ Deshacer pérdida en aduana"}</button>
           :<button type="button" className="ac-op-acc ac-op-acc-r" onClick={()=>setCustomsLossModal({reason:""})} title="La carga fue retenida y se abandona: el cliente no abona, la op se cierra como pérdida operativa">🚨 Perdida en aduana</button>}
@@ -2013,17 +2016,26 @@ function OperationEditor({op:initOp,token,initialTab,onBack,onDelete}){
 
     {/* Notas internas y el asistente "¿Qué falta para avanzar?" removidos (11/06/2026, pedido del usuario). */}
 
-    {showReassign&&<div style={{marginBottom:16,padding:"14px 16px",background:"rgba(184,149,106,0.06)",border:"1.5px solid rgba(184,149,106,0.25)",borderRadius:10}}>
-      <p style={{fontSize:12,fontWeight:700,color:IC,margin:"0 0 8px",textTransform:"uppercase",letterSpacing:"0.05em"}}>Reasignar cliente</p>
-      <p style={{fontSize:12,color:"rgba(255,255,255,0.6)",margin:"0 0 10px"}}>Cliente actual: <strong style={{color:"#fff"}}>{opClient?`${opClient.client_code} — ${opClient.first_name} ${opClient.last_name}`:"(sin cliente)"}</strong></p>
-      <div style={{display:"flex",gap:8,alignItems:"end",flexWrap:"wrap"}}>
-        <div style={{flex:1,minWidth:240}}>
-          <Sel label="Nuevo cliente" value={reassignToId} onChange={setReassignToId} options={allClients.filter(c=>c.id!==op.client_id).map(c=>({value:c.id,label:`${c.client_code} — ${c.first_name} ${c.last_name}`}))} ph="Seleccionar cliente"/>
+    {showReassign&&(()=>{
+      const sinAc=(t)=>String(t||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+      const pals=sinAc(reassignQ).split(/\s+/).filter(Boolean);
+      const halla=pals.length?allClients.filter(c=>c.id!==op.client_id&&pals.every(w=>sinAc(`${c.client_code} ${c.first_name} ${c.last_name}`).includes(w))).slice(0,8):[];
+      const elegido=allClients.find(c=>c.id===reassignToId);
+      return <div style={{marginBottom:16,padding:"14px 16px",background:"rgba(184,149,106,0.06)",border:"1.5px solid rgba(184,149,106,0.25)",borderRadius:10}}>
+        <p style={{fontSize:12,fontWeight:700,color:IC,margin:"0 0 10px",textTransform:"uppercase",letterSpacing:"0.05em"}}>Cambiar cliente</p>
+        <input autoFocus data-enter-libre value={reassignQ} onChange={e=>{setReassignQ(e.target.value);setReassignToId("");}} placeholder="Nombre o código del cliente" style={{width:"100%",maxWidth:420,boxSizing:"border-box",padding:"9px 12px",fontSize:13.5,borderRadius:9,border:"1px solid rgba(255,255,255,0.14)",background:"rgba(0,0,0,0.25)",color:"#fff",outline:"none",fontFamily:"inherit"}}/>
+        {halla.length>0&&<div style={{display:"flex",flexDirection:"column",gap:4,marginTop:8,maxWidth:420}}>
+          {halla.map(c=>{const on=c.id===reassignToId;return <button key={c.id} type="button" onClick={()=>setReassignToId(c.id)} style={{textAlign:"left",padding:"8px 12px",borderRadius:8,cursor:"pointer",fontFamily:"inherit",fontSize:13,border:`1px solid ${on?"rgba(232,208,152,0.6)":"rgba(255,255,255,0.08)"}`,background:on?"rgba(232,208,152,0.14)":"rgba(255,255,255,0.03)",color:"#fff"}}>
+            <span style={{fontFamily:"'JetBrains Mono','SF Mono',monospace",fontSize:12,color:GOLD_LIGHT,marginRight:8}}>{c.client_code}</span>{c.first_name} {c.last_name}
+          </button>;})}
+        </div>}
+        {pals.length>0&&halla.length===0&&<p style={{fontSize:12.5,color:"rgba(255,255,255,0.5)",margin:"8px 0 0"}}>{allClients.length?"Ningún cliente coincide.":"Cargando clientes…"}</p>}
+        <div style={{display:"flex",gap:8,marginTop:12,flexWrap:"wrap"}}>
+          <Btn small onClick={reassignClient} disabled={!reassignToId||reassigning}>{reassigning?"Cambiando…":elegido?`Pasar a ${elegido.client_code}`:"Confirmar"}</Btn>
+          <Btn small variant="secondary" onClick={()=>setShowReassign(false)} disabled={reassigning}>Cancelar</Btn>
         </div>
-        <Btn small onClick={reassignClient} disabled={!reassignToId||reassigning}>{reassigning?"Reasignando…":"Confirmar"}</Btn>
-        <Btn small variant="secondary" onClick={()=>setShowReassign(false)} disabled={reassigning}>Cancelar</Btn>
-      </div>
-    </div>}
+      </div>;
+    })()}
     {/* Banner: op marcada como perdida en aduana */}
     {op.lost_in_customs_at&&<div style={{marginBottom:16,padding:"14px 18px",background:"linear-gradient(135deg,rgba(239,68,68,0.18),rgba(239,68,68,0.06))",border:"1.5px solid rgba(239,68,68,0.45)",borderRadius:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,flexWrap:"wrap"}}>
       <div style={{flex:1,minWidth:220}}>
