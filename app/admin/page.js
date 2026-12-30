@@ -21758,11 +21758,19 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
   // recargo por valor). Nace en 'entregada' (LISTA PARA RETIRAR) y se manda el mail de
   // retiro al cliente — igual que el flujo manual createOperationFromShipments.
   const createOpsForContainer=async(c)=>{
-    const conShips=shipments.filter(s=>s.container_id===c.id&&!s.operation_id);
+    // Sin operar según la BASE, no según el estado: al reintentar después de un corte el estado puede
+    // estar viejo y se duplicarían operaciones.
+    const frescas=await dq("maritime_shipments",{token,filters:`?container_id=eq.${c.id}&operation_id=is.null&select=id`});
+    if(!Array.isArray(frescas))throw new Error("No se pudieron leer las cargas del contenedor");
+    const sinOp=new Set(frescas.map(x=>x.id));
+    const conShips=shipments.filter(s=>s.container_id===c.id&&sinOp.has(s.id));
+    // Un POST que falla por la red se reintenta una vez antes de darlo por perdido.
+    const reint=async(fn)=>{try{return await fn();}catch(e){await new Promise(r=>setTimeout(r,1500));return await fn();}};
+    const fallas=[];
     const byClient={};
     conShips.forEach(s=>{if(s.client_id)(byClient[s.client_id]=byClient[s.client_id]||[]).push(s);});
     const clientIds=Object.keys(byClient);
-    if(clientIds.length===0)return "";
+    if(clientIds.length===0)return {msg:"",ops:[]};
     const [tariffsR,cfgR]=await Promise.all([
       dq("tariffs",{token,filters:"?select=*"}),
       dq("calc_config",{token,filters:"?select=*"})
@@ -21774,6 +21782,8 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
     for(const cid of clientIds){
       const ships=byClient[cid];const ids=ships.map(s=>s.id);
       const client=allClients.find(x=>x.id===cid)||{};
+      // Cada cliente por separado: si uno falla (red, base) los demás se crean igual.
+      try{
       const origin=ships[0].origin==="usa"?"USA":"China";
       const [itR,pkR,ovR]=await Promise.all([
         dq("maritime_items",{token,filters:`?shipment_id=in.(${ids.join(",")})&select=*&order=shipment_id.asc,sort_order.asc`}),
@@ -21797,21 +21807,38 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
       {const pm=presuManualMaritimo(ships,s=>importeOfShip(s,ships));if(pm)Object.assign(opBody,pm);}
       const r=await dq("operations",{method:"POST",token,body:opBody,headers:{Prefer:"return=representation"}});
       const op=Array.isArray(r)?r[0]:r;
-      if(!op?.id)continue;
+      if(!op?.id){fallas.push(client.client_code||"cliente");continue;}
       for(const id of ids)await dq("maritime_shipments",{method:"PATCH",token,filters:`?id=eq.${id}`,body:{operation_id:op.id}});
       const trackByShipment={};ships.forEach(s=>{trackByShipment[s.id]=s.tracking_number||null;});const fotosBulto=mtFotosPrimerBulto(ships);
       let pkgNum=0;
-      for(const p of mPkgs){pkgNum++;await dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:pkgNum,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}});}
-      for(const it of mItems)await dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}});
+      for(const p of mPkgs){pkgNum++;const n=pkgNum;await reint(()=>dq("operation_packages",{method:"POST",token,body:{operation_id:op.id,package_number:n,quantity:Number(p.quantity||1),length_cm:p.length_cm||null,width_cm:p.width_cm||null,height_cm:p.height_cm||null,national_tracking:trackByShipment[p.shipment_id]||null,...fotosBulto(p.shipment_id)}}));}
+      for(const it of mItems)await reint(()=>dq("operation_items",{method:"POST",token,body:{operation_id:op.id,description:it.description||null,quantity:Number(it.quantity||0),unit_price_usd:Number(it.unit_price_usd||0),notes:it.notes||null}}));
       // Mail "lista para retirar" al cliente (igual que cualquier op que pasa a entregada).
       try{await fetch("/api/notify",{method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({op_id:op.id,trigger:"retiro"})});}catch(e){console.error("notify retiro auto",e);}
       const cbmOp=mPkgs.reduce((a,p)=>{const l=Number(p.length_cm||0),w=Number(p.width_cm||0),h=Number(p.height_cm||0),q=Number(p.quantity||1);return a+(l&&w&&h?(l*w*h/1000000)*q:0);},0);
       createdOps.push({id:op.id,code:newCode,clientName:`${client.first_name||""} ${client.last_name||""}`.trim()||ships[0].client_name_snapshot||"",budget:Number(opBody.budget_total||0),cost_flete:costoOp>0?costoOp:null,cbm:Math.round(cbmOp*10000)/10000});
       created++;
+      }catch(e){console.error("crear op del contenedor",client.client_code,e);fallas.push(client.client_code||"cliente");}
     }
-    return {msg:created>0?` · ✅ ${created} operación${created>1?"es":""} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"",ops:createdOps};
+    return {msg:(created>0?` · ✅ ${created} operación${created>1?"es":""} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"")+(fallas.length?` · ⚠️ falló ${fallas.join(", ")}: tocá «Crear ops» en el historial para reintentar`:""),ops:createdOps};
   };
   const [costModal,setCostModal]=useState(null); // {code, ops:[{id,code,clientName,budget}]} para cargar costos
+  // Cargas que quedaron sin operación en un contenedor ya recibido (la creación se cortó a mitad):
+  // mismo camino que el arribo, solo para las que faltan.
+  const crearOpsFaltantes=async(c)=>{
+    if(creatingOp)return;
+    const pend=shipments.filter(x=>x.container_id===c.id&&!x.operation_id&&x.client_id);
+    const nCli=new Set(pend.map(x=>x.client_id)).size;if(!nCli)return;
+    if(!await confirmDialog(`¿Crear ${nCli} operación${nCli>1?"es":""} con ${pend.length} carga${pend.length>1?"s":""} sin operar de "${c.code}"?\n\nNacen LISTAS PARA RETIRAR y se les manda el aviso de retiro. Después repartí de nuevo el costo del contenedor.`))return;
+    setCreatingOp(true);
+    try{
+      let extra="";
+      try{const r=await createOpsForContainer(c);extra=r?.msg||"";}catch(e){console.error("crear ops faltantes",e);extra=" · ⚠️ error creando ops, probá de nuevo";}
+      flash(`Contenedor ${c.code}${extra||" · no había operaciones para crear"}`);
+      await load();
+      if(!esEmpleado())await openCostModalForContainer(c,{silent:true});
+    }finally{setCreatingOp(false);}
+  };
   const setContainerStatus=async(c,status,opts=null)=>{
     if(creatingOp)return; // ya hay una creacion en curso: no duplicar
     // Confirmar el arribo ANTES: crea las ops y manda los mails, no es un cambio de estado mas.
@@ -22594,6 +22621,7 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
               {!abierto&&opCodes.length>0&&<div style={{display:"flex",gap:4,flexWrap:"wrap",marginTop:6}}>{opCodes.map(oc=>chipOp(oc,porCodigo[oc]))}</div>}
             </div>
             <div style={{display:"flex",gap:5,alignItems:"center"}} onClick={e=>e.stopPropagation()}>
+              {verPlata&&cShips.some(x=>!x.operation_id&&x.client_id)&&<button disabled={creatingOp} onClick={()=>crearOpsFaltantes(c)} title="Crear las operaciones de las cargas que quedaron sin operar" style={btnMini("#fbbf24")}>{creatingOp?"Creando…":"Crear ops"}</button>}
               {verPlata&&<button onClick={()=>openCostModalForContainer(c)} title="Cargar el costo de cada operación" style={btnMini("#4ade80")}>💲 Costos</button>}
               <button onClick={()=>setEditingContainer(c)} style={btnMini("#60a5fa",{padding:"5px 9px"})}>✎</button>
               <button onClick={()=>delContainer(c)} style={btnMini("#f87171",{padding:"5px 9px"})}>🗑</button>
