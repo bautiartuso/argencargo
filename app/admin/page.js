@@ -13227,17 +13227,39 @@ function FacturaDepModal({token,op,items=[],onClose,onSaved}){
   </div>;
 }
 
-function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,historial=[],tipo="china",onClose,onSaved}){
+function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,historial=[],tipo="china",onClose,onSaved,onCambio}){
   const esMiami=tipo==="miami";
-  historial=historial.filter(r=>(r.destino_tipo||"china")===tipo&&!r.destino_oculto);
+  // Depósitos guardados = los de reenvíos anteriores que no se marcaron "no guardar" ni se sacaron
+  // de la lista (destino_oculto). Sacar uno oculta sus reenvíos viejos de esta lista, no los borra.
+  const clave=(n)=>String(n||"").trim().toLowerCase();
+  const todoHist=historial.filter(r=>(r.destino_tipo||"china")===tipo);
+  const [borrados,setBorrados]=useState(()=>new Set());
+  historial=todoHist.filter(r=>!r.destino_oculto&&!borrados.has(clave(r.destino_nombre)));
   const [sel,setSel]=useState(()=>new Set(packages.map(p=>p.id)));
   const [destino,setDestino]=useState(esMiami?"DDP Miami":"");
   const [datos,setDatos]=useState(()=>esMiami?(historial.find(r=>r.destino_datos)?.destino_datos||""):"");
   const [mark,setMark]=useState(cliente?.client_code||"");
   const [nota,setNota]=useState("");
   const [g,setG]=useState(false);
+  const [guardarDep,setGuardarDep]=useState(true);
   const destinos=[];const vistos=new Set();
   historial.forEach(r=>{const k=String(r.destino_nombre||"").trim().toLowerCase();if(k&&!vistos.has(k)){vistos.add(k);destinos.push(r);}});
+  const yaGuardado=destinos.some(d=>clave(d.destino_nombre)===clave(destino));
+  const elegir=(d)=>{setDestino(d.destino_nombre);setDatos(d.destino_datos||"");
+    // El mark de ese depósito se reusa; si llevaba el código del cliente anterior, va el de este cliente.
+    const viejo=d.clients?.client_code;let mk=String(d.shipping_mark||"");if(viejo&&cliente?.client_code&&mk.includes(viejo))mk=mk.split(viejo).join(cliente.client_code);if(mk)setMark(mk);};
+  const borrarDestino=async(d)=>{
+    const k=clave(d.destino_nombre);
+    if(!await confirmDialog(`¿Sacar "${d.destino_nombre}" de los depósitos guardados?\n\nLos reenvíos ya pedidos a ese depósito no se tocan.`,{confirmText:"Sacar"}))return;
+    const ids=todoHist.filter(r=>clave(r.destino_nombre)===k&&!r.destino_oculto).map(r=>r.id);
+    for(let i=0;i<ids.length;i+=50){
+      const r=await dq("forward_requests",{method:"PATCH",token,filters:`?id=in.(${ids.slice(i,i+50).join(",")})`,body:{destino_oculto:true}});
+      if(!Array.isArray(r)){toast("No se pudo sacar el depósito: "+(r?.message||"error"),"error");return;}
+    }
+    setBorrados(prev=>new Set(prev).add(k));
+    if(clave(destino)===k){setDestino(esMiami?"DDP Miami":"");setDatos("");}
+    onCambio&&onCambio();
+  };
   const toggle=(id)=>setSel(p=>{const n=new Set(p);n.has(id)?n.delete(id):n.add(id);return n;});
   const guardar=async()=>{
     if(!sel.size){toast("Elegí al menos un bulto","error");return;}
@@ -13245,7 +13267,7 @@ function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,hist
     if(esMiami&&!datos.trim()){toast("Poné la dirección de Miami","error");return;}
     if(!mark.trim()){toast("Poné el shipping mark","error");return;}
     setG(true);
-    const r=await dq("forward_requests",{method:"POST",token,headers:{Prefer:"return=representation"},body:{agent_id:agentId||null,package_ids:[...sel],client_id:cliente?.id||null,operation_id:operationId||null,destino_nombre:destino.trim(),destino_datos:datos.trim()||null,shipping_mark:mark.trim(),note:nota.trim()||null,destino_tipo:tipo}});
+    const r=await dq("forward_requests",{method:"POST",token,headers:{Prefer:"return=representation"},body:{agent_id:agentId||null,package_ids:[...sel],client_id:cliente?.id||null,operation_id:operationId||null,destino_nombre:destino.trim(),destino_datos:datos.trim()||null,shipping_mark:mark.trim(),note:nota.trim()||null,destino_tipo:tipo,destino_oculto:yaGuardado?false:!guardarDep}});
     setG(false);
     const fila=Array.isArray(r)?r[0]:r;
     if(!fila?.id){alertDialog(String(r?.message||"").includes("forward_requests")?"Falta correr el SQL de reenvíos en Supabase (migrations/2026_10_15_reenvios.sql).":"No se pudo pedir el reenvío: "+(r?.message||"error"));return;}
@@ -13256,12 +13278,12 @@ function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,hist
   const inp=(k)=>({width:"100%",padding:"11px 13px",fontSize:14,boxSizing:"border-box",border:`1px solid ${foco===k?ac.bd:"rgba(255,255,255,0.1)"}`,borderRadius:11,background:foco===k?"rgba(0,0,0,0.3)":"rgba(0,0,0,0.22)",color:"#fff",outline:"none",fontFamily:"inherit",transition:"border-color .15s, background .15s",boxShadow:foco===k?`0 0 0 3px ${ac.soft}`:"none"});
   const foc=(k)=>({onFocus:()=>setFoco(k),onBlur:()=>setFoco("")});
   const lbl=(t,extra)=><div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",margin:"0 0 8px"}}><span style={{fontSize:10.5,fontWeight:800,color:"rgba(255,255,255,0.45)",textTransform:"uppercase",letterSpacing:"0.09em"}}>{t}</span>{extra}</div>;
-  const seccion={padding:"14px 16px",borderRadius:14,background:"rgba(255,255,255,0.025)",border:"1px solid rgba(255,255,255,0.06)"};
+  const seccion={padding:"16px 0 18px",borderBottom:"1px solid rgba(255,255,255,0.07)"};
   const todos=sel.size===packages.length;
   const kgSel=packages.filter(p=>sel.has(p.id)).reduce((a,p)=>a+(Number(p.gross_weight_kg)||0),0);
   return <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(2,6,16,0.72)",backdropFilter:"blur(6px)",zIndex:1200,display:"flex",alignItems:"center",justifyContent:"center",padding:20}}>
     <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:600,maxHeight:"92vh",display:"flex",flexDirection:"column",background:"linear-gradient(180deg,#132035,#0D172A)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:20,boxShadow:"0 30px 80px rgba(0,0,0,0.65)",overflow:"hidden"}}>
-      <div style={{padding:"18px 22px 14px",borderBottom:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:14,alignItems:"flex-start"}}>
+      <div style={{padding:"20px 24px 16px",borderBottom:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:14,alignItems:"flex-start"}}>
         <span style={{width:42,height:42,borderRadius:13,background:ac.bg,border:`1px solid ${ac.bd}`,display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0,color:ac.c}}>{esMiami?"✈":"↪"}</span>
         <div style={{flex:1,minWidth:0}}>
           <h3 style={{fontSize:17,fontWeight:900,color:"#fff",margin:0,letterSpacing:"-0.01em"}}>{esMiami?"Enviar a Miami · DDP":"Reenviar a otro depósito"}</h3>
@@ -13269,11 +13291,11 @@ function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,hist
         </div>
         <button type="button" onClick={onClose} aria-label="Cerrar" style={{width:32,height:32,borderRadius:10,border:"1px solid rgba(255,255,255,0.1)",background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.6)",fontSize:16,cursor:"pointer",lineHeight:1,fontFamily:"inherit"}}>✕</button>
       </div>
-      <div style={{padding:"16px 22px",overflowY:"auto",flex:1,minHeight:0,display:"flex",flexDirection:"column",gap:12}}>
+      <div style={{padding:"2px 24px 0",overflowY:"auto",flex:1,minHeight:0}}>
         <div style={seccion}>
           {lbl(`Bultos · ${sel.size} de ${packages.length}`,<span style={{display:"flex",gap:10,alignItems:"baseline"}}>{kgSel>0&&<span style={{fontSize:11.5,color:"rgba(255,255,255,0.45)",fontVariantNumeric:"tabular-nums"}}>{kgSel.toLocaleString("es-AR",{maximumFractionDigits:2})} kg</span>}{packages.length>1&&<button type="button" onClick={()=>setSel(todos?new Set():new Set(packages.map(p=>p.id)))} style={{background:"transparent",border:"none",padding:0,fontSize:11.5,fontWeight:800,color:ac.c,cursor:"pointer",fontFamily:"inherit"}}>{todos?"Ninguno":"Todos"}</button>}</span>)}
-          <div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:220,overflowY:"auto"}}>
-            {packages.map(p=>{const on=sel.has(p.id);const dim=p.length_cm&&p.width_cm&&p.height_cm?`${p.length_cm}×${p.width_cm}×${p.height_cm}`:"";return <button key={p.id} type="button" onClick={()=>toggle(p.id)} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 12px",borderRadius:11,border:`1px solid ${on?ac.bd:"rgba(255,255,255,0.08)"}`,background:on?ac.soft:"rgba(0,0,0,0.18)",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left",transition:"all .12s"}}>
+          <div style={{borderRadius:12,border:"1px solid rgba(255,255,255,0.08)",background:"rgba(0,0,0,0.16)",maxHeight:220,overflowY:"auto"}}>
+            {packages.map((p,i)=>{const on=sel.has(p.id);const dim=p.length_cm&&p.width_cm&&p.height_cm?`${p.length_cm}×${p.width_cm}×${p.height_cm}`:"";return <button key={p.id} type="button" onClick={()=>toggle(p.id)} style={{width:"100%",display:"flex",alignItems:"center",gap:12,padding:"11px 14px",border:"none",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none",background:on?ac.soft:"transparent",color:"#fff",cursor:"pointer",fontFamily:"inherit",textAlign:"left",transition:"background .12s"}}>
               <span style={{width:20,height:20,borderRadius:6,border:`2px solid ${on?ac.c:"rgba(255,255,255,0.25)"}`,background:on?ac.c:"transparent",color:"#0A1628",fontSize:12,fontWeight:900,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{on?"✓":""}</span>
               <span style={{flex:1,minWidth:0,display:"flex",alignItems:"baseline",gap:8,overflow:"hidden"}}>
                 {p.package_number&&<span style={{fontSize:11,fontWeight:800,color:"rgba(255,255,255,0.4)",flexShrink:0}}>#{p.package_number}</span>}
@@ -13285,23 +13307,29 @@ function ReenvioModal({token,agentId,agentName,cliente,operationId,packages,hist
         </div>
         <div style={seccion}>
           {lbl(esMiami?"Destino en Miami":"Depósito destino")}
-          {destinos.length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:10}}>
-            {destinos.slice(0,8).map(d=>{const on=destino===d.destino_nombre;return <button key={d.id} type="button" onClick={()=>{setDestino(d.destino_nombre);setDatos(d.destino_datos||"");
-              // El mark de ese depósito se reusa; si llevaba el código del cliente anterior, va el de este cliente.
-              const viejo=d.clients?.client_code;let mk=String(d.shipping_mark||"");if(viejo&&cliente?.client_code&&mk.includes(viejo))mk=mk.split(viejo).join(cliente.client_code);if(mk)setMark(mk);}} style={{padding:"6px 12px",fontSize:12,fontWeight:700,borderRadius:99,border:`1px solid ${on?ac.bd:"rgba(255,255,255,0.12)"}`,background:on?ac.bg:"rgba(255,255,255,0.03)",color:on?ac.c:"rgba(255,255,255,0.65)",cursor:"pointer",fontFamily:"inherit",transition:"all .12s"}}>{on?"✓ ":""}{d.destino_nombre}</button>;})}
+          {destinos.length>0&&<div style={{display:"flex",gap:6,flexWrap:"wrap",marginBottom:12}}>
+            {destinos.slice(0,12).map(d=>{const on=clave(destino)===clave(d.destino_nombre);return <span key={d.id} style={{display:"inline-flex",alignItems:"stretch",borderRadius:99,border:`1px solid ${on?ac.bd:"rgba(255,255,255,0.12)"}`,background:on?ac.bg:"rgba(255,255,255,0.03)",overflow:"hidden",transition:"all .12s"}}>
+              <button type="button" onClick={()=>elegir(d)} style={{padding:"7px 4px 7px 13px",fontSize:12,fontWeight:700,border:"none",background:"transparent",color:on?ac.c:"rgba(255,255,255,0.7)",cursor:"pointer",fontFamily:"inherit"}}>{d.destino_nombre}</button>
+              <button type="button" onClick={()=>borrarDestino(d)} aria-label={`Sacar ${d.destino_nombre} de los guardados`} title="Sacar de los guardados" style={{padding:"0 11px 1px 6px",fontSize:14,lineHeight:1,border:"none",background:"transparent",color:on?ac.c:"rgba(255,255,255,0.35)",cursor:"pointer",fontFamily:"inherit"}}>×</button>
+            </span>;})}
           </div>}
           <input value={destino} onChange={e=>setDestino(e.target.value)} {...foc("destino")} placeholder={esMiami?"Nombre del destino (ej: DDP Miami)":"Nombre del depósito (ej: Luna · Depo 1)"} style={{...inp("destino"),fontWeight:700,marginBottom:8}}/>
           <textarea value={datos} onChange={e=>setDatos(e.target.value)} {...foc("datos")} rows={Math.min(6,Math.max(3,String(datos).split("\n").length))} placeholder={esMiami?"Dirección, contacto y teléfono en Miami":"Dirección, contacto y teléfono del depósito"} style={{...inp("datos"),resize:"none",lineHeight:1.5,fontSize:13}}/>
+          {destino.trim()&&!yaGuardado&&<button type="button" role="switch" aria-checked={guardarDep} onClick={()=>setGuardarDep(v=>!v)} style={{marginTop:12,display:"flex",alignItems:"center",gap:10,padding:0,border:"none",background:"transparent",cursor:"pointer",fontFamily:"inherit",color:guardarDep?"#fff":"rgba(255,255,255,0.55)",fontSize:13,fontWeight:600}}>
+            <span style={{width:36,height:21,borderRadius:99,background:guardarDep?ac.c:"rgba(255,255,255,0.16)",position:"relative",transition:"background .15s",flexShrink:0}}><span style={{position:"absolute",top:2.5,left:guardarDep?17.5:2.5,width:16,height:16,borderRadius:"50%",background:"#fff",transition:"left .15s"}}/></span>
+            Guardar este depósito
+          </button>}
         </div>
-        <div style={seccion}>
+        <div style={{...seccion,borderBottom:"none"}}>
           {lbl("Shipping mark",<span style={{fontSize:11.5,color:"rgba(255,255,255,0.4)"}}>lo que escribe en la caja</span>)}
           <input value={mark} onChange={e=>setMark(e.target.value)} {...foc("mark")} placeholder="1607 BAUART" style={{...inp("mark"),fontFamily:"'JetBrains Mono',monospace",fontWeight:800,fontSize:18,letterSpacing:"0.04em",color:GOLD_LIGHT,marginBottom:10}}/>
           <input value={nota} onChange={e=>setNota(e.target.value)} {...foc("nota")} placeholder="Nota para el agente · ej: mandar por camión, no por courier" style={{...inp("nota"),fontSize:13}}/>
         </div>
       </div>
-      <div style={{padding:"12px 22px 16px",borderTop:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:8,justifyContent:"flex-end",alignItems:"center",background:"rgba(255,255,255,0.02)"}}>
-        <Btn variant="secondary" small onClick={onClose}>Cancelar</Btn>
-        <Btn small onClick={guardar} disabled={g||!sel.size}>{g?"Pidiendo…":`${esMiami?"Pedir envío a Miami":"Pedir reenvío"} · ${sel.size} bulto${sel.size!==1?"s":""}`}</Btn>
+      <div style={{padding:"14px 24px 18px",borderTop:"1px solid rgba(255,255,255,0.07)",display:"flex",gap:10,alignItems:"center",background:"rgba(255,255,255,0.02)"}}>
+        <span style={{flex:1,minWidth:0,fontSize:12.5,color:"rgba(255,255,255,0.5)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sel.size} bulto{sel.size!==1?"s":""}{destino.trim()&&<> → <b style={{color:"#fff",fontWeight:800}}>{destino.trim()}</b></>}</span>
+        <Btn variant="secondary" onClick={onClose}>Cancelar</Btn>
+        <Btn onClick={guardar} disabled={g||!sel.size}>{g?"Pidiendo…":esMiami?"Pedir envío a Miami":"Pedir reenvío"}</Btn>
       </div>
     </div>
   </div>;
@@ -14421,7 +14449,7 @@ function AgentsPanel({token}){
         </div>;
       });
       return <div>
-        {reenvioModal&&<ReenvioModal token={token} {...reenvioModal} historial={reenvios} onClose={()=>setReenvioModal(null)} onSaved={()=>{setReenvioModal(null);load();}}/>}
+        {reenvioModal&&<ReenvioModal token={token} {...reenvioModal} historial={reenvios} onClose={()=>setReenvioModal(null)} onSaved={()=>{setReenvioModal(null);load();}} onCambio={()=>load()}/>}
         {crearImpo&&<CrearImpoModal cliente={crearImpo.cl} packages={crearImpo.pk} onClose={()=>setCrearImpo(null)} onCrear={async(pk)=>{const ok=await crearPorCliente(crearImpo.clientId,pk,true);if(ok)setCrearImpo(null);return ok;}}/>}
         {facturaDep&&<FacturaDepModal token={token} op={facturaDep.op} items={facturaDep.items||[]} onClose={()=>setFacturaDep(null)} onSaved={()=>{setFacturaDep(null);load();}}/>}
         {reenviosAbiertos.length>0&&<button type="button" onClick={()=>setTab("reenvios")} style={{marginBottom:14,padding:"8px 14px",fontSize:12.5,fontWeight:700,borderRadius:10,border:"1px solid rgba(96,165,250,0.35)",background:"rgba(96,165,250,0.08)",color:"#93c5fd",cursor:"pointer",fontFamily:"inherit"}}>↪ {reenviosAbiertos.length} reenvío{reenviosAbiertos.length!==1?"s":""} pedido{reenviosAbiertos.length!==1?"s":""} al agente · ver en Reenvíos</button>}
@@ -21820,7 +21848,7 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
       created++;
       }catch(e){console.error("crear op del contenedor",client.client_code,e);fallas.push(client.client_code||"cliente");}
     }
-    return {msg:(created>0?` · ✅ ${created} operación${created>1?"es":""} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"")+(fallas.length?` · ⚠️ falló ${fallas.join(", ")}: tocá «Crear ops» en el historial para reintentar`:""),ops:createdOps};
+    return {msg:(created>0?` · ✅ ${created} ${created>1?"operaciones":"operación"} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"")+(fallas.length?` · ⚠️ falló ${fallas.join(", ")}: tocá «Crear ops» en el historial para reintentar`:""),ops:createdOps};
   };
   const [costModal,setCostModal]=useState(null); // {code, ops:[{id,code,clientName,budget}]} para cargar costos
   // Cargas que quedaron sin operación en un contenedor ya recibido (la creación se cortó a mitad):
@@ -21829,7 +21857,7 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
     if(creatingOp)return;
     const pend=shipments.filter(x=>x.container_id===c.id&&!x.operation_id&&x.client_id);
     const nCli=new Set(pend.map(x=>x.client_id)).size;if(!nCli)return;
-    if(!await confirmDialog(`¿Crear ${nCli} operación${nCli>1?"es":""} con ${pend.length} carga${pend.length>1?"s":""} sin operar de "${c.code}"?\n\nNacen LISTAS PARA RETIRAR y se les manda el aviso de retiro. Después repartí de nuevo el costo del contenedor.`))return;
+    if(!await confirmDialog(`¿Crear ${nCli} ${nCli>1?"operaciones":"operación"} con ${pend.length} carga${pend.length>1?"s":""} sin operar de "${c.code}"?\n\nNacen LISTAS PARA RETIRAR y se les manda el aviso de retiro. Después repartí de nuevo el costo del contenedor.`))return;
     setCreatingOp(true);
     try{
       let extra="";
@@ -21845,7 +21873,7 @@ function MaritimePanel({token,allClients=[],onSelectOp}){
     if(status==="arribado"&&!opts){
       const pend=shipments.filter(x=>x.container_id===c.id&&!x.operation_id&&x.client_id);
       const nCli=new Set(pend.map(x=>x.client_id)).size;
-      setArriboModal({c,desde:hoyAR(),texto:(`¿Recibiste "${c.code}"?${nCli>0?`\n\nSe crean ${nCli} operación${nCli>1?"es":""} (una por cliente, con ${pend.length} carga${pend.length>1?"s":""}), nacen LISTAS PARA RETIRAR y se les manda el mail de retiro. Después cargás los costos. Tarda unos segundos, no cierres la pantalla.`:""}`)});return;
+      setArriboModal({c,desde:hoyAR(),texto:(`¿Recibiste "${c.code}"?${nCli>0?`\n\nSe crean ${nCli} ${nCli>1?"operaciones":"operación"} (una por cliente, con ${pend.length} carga${pend.length>1?"s":""}), nacen LISTAS PARA RETIRAR y se les manda el mail de retiro. Después cargás los costos. Tarda unos segundos, no cierres la pantalla.`:""}`)});return;
     }
     setCreatingOp(true);
     try{
@@ -23597,7 +23625,7 @@ function MaritimePanel2({token,allClients=[]}){
       createdOps.push({id:op.id,code:newCode,clientName:`${client.first_name||""} ${client.last_name||""}`.trim()||ships[0].client_name_snapshot||"",budget:Number(opBody.budget_total||0),cost_flete:costoOp>0?costoOp:null,cbm:Math.round(cbmOp*10000)/10000});
       created++;
     }
-    return{msg:(created>0?` · ✅ ${created} operación${created>1?"es":""} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"")+(giVinc.length?` · 🔗 cargas vinculadas a ${giVinc.join(", ")} (GI)`:""),ops:createdOps};
+    return{msg:(created>0?` · ✅ ${created} ${created>1?"operaciones":"operación"} creada${created>1?"s":""} · LISTA${created>1?"S":""} PARA RETIRAR · mail enviado`:"")+(giVinc.length?` · 🔗 cargas vinculadas a ${giVinc.join(", ")} (GI)`:""),ops:createdOps};
   };
   const openCostModalForContainer=async(c,{silent=false}={})=>{
     const shR=await dq("maritime_shipments",{token,filters:`?container_id=eq.${c.id}&operation_id=not.is.null&select=id,operation_id`});
@@ -23618,7 +23646,7 @@ function MaritimePanel2({token,allClients=[]}){
       const eta=mtEffEta(c);const adelantado=eta&&diasDesde(eta)< -3;
       const nombres=clis.map(id=>clientOf(id)?.client_code||"").filter(Boolean).slice(0,6).join(", ");
       // Se confirma en un modal propio que además pide desde qué día el link deja coordinar el retiro.
-      setArriboModal({c,desde:mtHoy(),texto:(`¿Marcar "${c.code}" como ARRIBADO?${nCli>0?(plata?`\n\nSe crean ${nCli} operación${nCli>1?"es":""} (una por cliente, con ${pend.length} carga${pend.length>1?"s":""}), nacen LISTAS PARA RETIRAR y se les manda el mail de retiro${nombres?` a ${nombres}`:""}. Tarda unos segundos — no cierres la pantalla.`:`\n\nHay ${pend.length} ${mtPlural(pend.length,"carga sin operar","cargas sin operar")} de ${nCli} ${mtPlural(nCli,"cliente")}: las operaciones y el aviso de retiro los crea Bautista (quedan en la alerta "sin operar").`):""}${adelantado?`\n\n⚠ La ETA es ${mtFmtD(eta)}, ¿seguro que ya arribó?`:""}`)});return;
+      setArriboModal({c,desde:mtHoy(),texto:(`¿Marcar "${c.code}" como ARRIBADO?${nCli>0?(plata?`\n\nSe crean ${nCli} ${nCli>1?"operaciones":"operación"} (una por cliente, con ${pend.length} carga${pend.length>1?"s":""}), nacen LISTAS PARA RETIRAR y se les manda el mail de retiro${nombres?` a ${nombres}`:""}. Tarda unos segundos — no cierres la pantalla.`:`\n\nHay ${pend.length} ${mtPlural(pend.length,"carga sin operar","cargas sin operar")} de ${nCli} ${mtPlural(nCli,"cliente")}: las operaciones y el aviso de retiro los crea Bautista (quedan en la alerta "sin operar").`):""}${adelantado?`\n\n⚠ La ETA es ${mtFmtD(eta)}, ¿seguro que ya arribó?`:""}`)});return;
     }
     setCreatingOp(true);busyRef.current=true;
     try{

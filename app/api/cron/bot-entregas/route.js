@@ -75,7 +75,7 @@ export async function GET(req) {
 
   // ── Avisos de retiro automáticos ──
   const out = { avisos: [], avisos_enviados: 0, recordatorios: [], enviados: 0, wa: waConfigured(), hora_ar: horaAr };
-  const r0 = await sb(`/operations?status=eq.entregada&delivery_ready_at=is.null&delivery_completed_at=is.null&ri_entrega_directa=not.is.true&select=id,client_id,delivery_confirmed_at,operation_code,description,channel,budget_total,delivery_public_token,sent_notifications,office_received_at,ri_entrega_directa,mybox_op_id,clients(first_name,client_code,email,whatsapp,tax_condition)`);
+  const r0 = await sb(`/operations?status=eq.entregada&delivery_ready_at=is.null&delivery_completed_at=is.null&ri_entrega_directa=not.is.true&select=id,created_at,client_id,delivery_confirmed_at,operation_code,description,channel,budget_total,delivery_public_token,sent_notifications,office_received_at,ri_entrega_directa,mybox_op_id,clients(first_name,client_code,email,whatsapp,tax_condition)`);
   const cand = Array.isArray(r0.body) ? r0.body : [];
   // Sin NCM en algún producto, el presupuesto está incompleto (derechos 0 %): NO se avisa —
   // el cliente pagaría de menos (AC-0128, 04/09). Se avisa al admin una vez por día.
@@ -88,6 +88,9 @@ export async function GET(req) {
   for (const op of cand) {
     const c = op.clients || {};
     if (op.sent_notifications?.silenciada) continue; // op silenciada a mano: nunca se le escribe
+    // Recién creada: el panel todavía le está cargando productos y mandando su propio aviso. Si el
+    // cron la agarra en ese momento la ve "sin NCM", avisa de más y pisa el registro del aviso.
+    if (op.created_at && now - new Date(op.created_at).getTime() < 3 * 60 * 1000) continue;
     // Pasada desde MyBox sin aviso (15/12/2026): no sale sola; se avisa a mano desde la op.
     if (op.sent_notifications?.aviso_manual) continue;
     // La entrega directa por courier es solo del aéreo A (un RI en marítimo se avisa como cualquiera).
